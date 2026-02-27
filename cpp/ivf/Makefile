@@ -1,5 +1,5 @@
 CXX := g++
-CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fopenmp
+CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fopenmp -march=native -ffast-math
 
 TARGET := ivf_demo
 SRCS := main.cpp \

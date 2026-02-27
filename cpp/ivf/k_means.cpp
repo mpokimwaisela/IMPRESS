@@ -1,6 +1,7 @@
 #include "k_means.h"
 
 #include <algorithm>
+#include <iostream>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -199,6 +200,54 @@ void KMeansQuantizer::Train(const std::vector<float> &vectors, int n_samples)
             }
         }
     }
+}
+
+void KMeansQuantizer::TrainSubsampled(const std::vector<float> &vectors,
+                                      int n_samples,
+                                      int max_train_points)
+{
+    if (n_samples <= 0) {
+        throw std::invalid_argument("n_samples must be positive");
+    }
+    if (vectors.size() != static_cast<size_t>(n_samples) * dimension_) {
+        throw std::invalid_argument("vectors size must be n_samples * dimension");
+    }
+
+    // FAISS default: 256 * n_clusters training points
+    if (max_train_points <= 0) {
+        max_train_points = 256 * n_clusters_;
+    }
+
+    if (n_samples <= max_train_points) {
+        // Dataset is small enough — train on all of it
+        Train(vectors, n_samples);
+        return;
+    }
+
+    // --- Random subsample ---
+    std::vector<int> indices(static_cast<size_t>(n_samples));
+    std::iota(indices.begin(), indices.end(), 0);
+
+    // Fisher-Yates partial shuffle for the first max_train_points elements
+    for (int i = 0; i < max_train_points; ++i) {
+        std::uniform_int_distribution<int> dist(i, n_samples - 1);
+        std::swap(indices[static_cast<size_t>(i)],
+                  indices[static_cast<size_t>(dist(rng_))]);
+    }
+
+    std::vector<float> subset(static_cast<size_t>(max_train_points) * dimension_);
+    #pragma omp parallel for
+    for (int i = 0; i < max_train_points; ++i) {
+        const float *src = vectors.data()
+                           + static_cast<size_t>(indices[static_cast<size_t>(i)]) * dimension_;
+        float *dst = subset.data() + static_cast<size_t>(i) * dimension_;
+        std::copy(src, src + dimension_, dst);
+    }
+
+    std::cout << "Subsampled " << max_train_points << " / " << n_samples
+              << " vectors for training\n";
+
+    Train(subset, max_train_points);
 }
 
 void KMeansQuantizer::SetCentroids(const std::vector<float> &centroids)

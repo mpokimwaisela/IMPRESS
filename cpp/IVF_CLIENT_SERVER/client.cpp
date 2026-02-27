@@ -212,7 +212,7 @@ int main(int argc, char **argv) {
   std::string corpus_path;
   std::string queries_path;
   std::string qrels_path;
-  std::string centroids_out = "vector/data/msmarco_bge_m3_100k/ivf_centroids.f32";
+  std::string centroids_out;
   std::string centroids_path;
 
   int n_clusters = -1;
@@ -220,6 +220,7 @@ int main(int argc, char **argv) {
   int n_probe = 8;
   int k = 10;
   int max_queries = -1;
+  int max_corpus = -1;
   std::string metric_name = "ip";
   bool measure_recall = false;
 
@@ -251,6 +252,8 @@ int main(int argc, char **argv) {
       k = std::stoi(argv[++i]);
     } else if (arg == "--max-queries" && i + 1 < argc) {
       max_queries = std::stoi(argv[++i]);
+    } else if (arg == "--max-corpus" && i + 1 < argc) {
+      max_corpus = std::stoi(argv[++i]);
     } else if (arg == "--metric" && i + 1 < argc) {
       metric_name = argv[++i];
     } else if (arg == "--measure-recall") {
@@ -264,9 +267,22 @@ int main(int argc, char **argv) {
         throw std::runtime_error("--mode build requires --corpus");
       }
 
+      if (centroids_out.empty()) {
+        // Default: save centroids next to the corpus file
+        std::string dir = corpus_path;
+        auto pos = dir.find_last_of('/');
+        if (pos != std::string::npos) {
+          dir = dir.substr(0, pos + 1);
+        } else {
+          dir = "";
+        }
+        centroids_out = dir + "ivf_centroids.f32";
+      }
+
       int n_samples = 0;
       int dim = 0;
-      std::vector<float> corpus = LoadF32Matrix(corpus_path, &n_samples, &dim);
+      std::vector<float> corpus = LoadF32Matrix(corpus_path, &n_samples, &dim,
+                                                max_corpus);
 
       if (n_clusters <= 0) {
         n_clusters = CalculateOptimalClusters(n_samples, target_list_size);
@@ -276,7 +292,7 @@ int main(int argc, char **argv) {
                 << " dim=" << dim << " n_clusters=" << n_clusters << "\n";
 
       KMeansQuantizer quantizer(n_clusters, dim);
-      quantizer.Train(corpus, n_samples);
+      quantizer.TrainSubsampled(corpus, n_samples);
       const std::vector<float> &centroids = quantizer.centroids();
 
       WriteF32Matrix(centroids_out, centroids, n_clusters, dim);

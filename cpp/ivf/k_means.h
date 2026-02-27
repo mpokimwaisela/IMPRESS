@@ -8,6 +8,12 @@ public:
     KMeansQuantizer(int n_clusters, int dimension, int n_iter = 20);
 
     void Train(const std::vector<float> &vectors, int n_samples);
+
+    /// FAISS-style training: subsample min(n_samples, max_train_points) vectors
+    /// before running k-means.  Default max_train_points = 256 * n_clusters.
+    void TrainSubsampled(const std::vector<float> &vectors, int n_samples,
+                         int max_train_points = -1);
+
     void SetCentroids(const std::vector<float> &centroids);
     std::vector<int> Search(const std::vector<float> &query, int n_probe) const;
 

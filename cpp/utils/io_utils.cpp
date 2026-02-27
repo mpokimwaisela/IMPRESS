@@ -5,7 +5,8 @@
 #include <sstream>
 #include <stdexcept>
 
-std::vector<float> LoadF32Matrix(const std::string &path, int *out_rows, int *out_dim) {
+std::vector<float> LoadF32Matrix(const std::string &path, int *out_rows, int *out_dim,
+                                 int max_rows) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {
     throw std::runtime_error("Failed to open embeddings file: " + path);
@@ -16,6 +17,9 @@ std::vector<float> LoadF32Matrix(const std::string &path, int *out_rows, int *ou
   in.read(reinterpret_cast<char *>(&dim), sizeof(int32_t));
   if (!in || rows <= 0 || dim <= 0) {
     throw std::runtime_error("Invalid header in embeddings file: " + path);
+  }
+  if (max_rows > 0 && max_rows < rows) {
+    rows = max_rows;
   }
   size_t total = static_cast<size_t>(rows) * static_cast<size_t>(dim);
   std::vector<float> data(total);

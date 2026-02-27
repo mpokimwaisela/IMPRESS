@@ -1,5 +1,5 @@
 CXX := g++
-CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fopenmp
+CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fopenmp -march=native -ffast-math
 
 SERVER_TARGET := ivf_cs_server
 CLIENT_TARGET := ivf_cs_client
