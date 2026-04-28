@@ -100,7 +100,9 @@ std::vector<std::vector<int>> LoadQrelsInt(const std::string &path, int n_querie
       auto &dst = qrels[static_cast<size_t>(row)];
       dst.reserve(static_cast<size_t>(dim));
       for (int32_t col = 0; col < dim; ++col) {
-        dst.push_back(static_cast<int>(src[col]));
+        if (src[col] >= 0) {
+          dst.push_back(static_cast<int>(src[col]));
+        }
       }
     }
     return qrels;

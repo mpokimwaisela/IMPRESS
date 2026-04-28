@@ -1,8 +1,7 @@
 #include "protocol.h"
-#include "assignment.h"
+#include "balanced_kmeans.h"
+#include "centroid_index.h"
 #include "inverted_list_builder.h"
-#include "ivf_utils.h"
-#include "k_means.h"
 #include "net_utils.h"
 #include "ranking.h"
 
@@ -129,8 +128,7 @@ int main(int argc, char **argv) {
   std::string centroids_path;
 
   int n_clusters = -1;
-  int target_list_size = 1000;
-  int n_probe = 8;
+  constexpr int n_probe = 1;
   int k = 10;
   int max_queries = -1;
   int max_corpus = -1;
@@ -157,10 +155,6 @@ int main(int argc, char **argv) {
       centroids_path = argv[++i];
     } else if (arg == "--n-clusters" && i + 1 < argc) {
       n_clusters = std::stoi(argv[++i]);
-    } else if (arg == "--target-list-size" && i + 1 < argc) {
-      target_list_size = std::stoi(argv[++i]);
-    } else if (arg == "--n-probe" && i + 1 < argc) {
-      n_probe = std::stoi(argv[++i]);
     } else if (arg == "--k" && i + 1 < argc) {
       k = std::stoi(argv[++i]);
     } else if (arg == "--max-queries" && i + 1 < argc) {
@@ -198,21 +192,23 @@ int main(int argc, char **argv) {
                                                 max_corpus);
 
       if (n_clusters <= 0) {
-        n_clusters = CalculateOptimalClusters(n_samples, target_list_size);
+        n_clusters = SqrtPow2Clusters(n_samples);
+        std::cout << "Auto clusters: sqrt(" << n_samples
+                  << ") floored to previous power of 2 -> " << n_clusters
+                  << "\n";
       }
 
       std::cout << "Training quantizer: n_samples=" << n_samples
                 << " dim=" << dim << " n_clusters=" << n_clusters << "\n";
 
-      KMeansQuantizer quantizer(n_clusters, dim);
-      quantizer.TrainSubsampled(corpus, n_samples);
-      const std::vector<float> &centroids = quantizer.centroids();
+      BalancedKMeansResult bk =
+          BalancedKMeans(corpus, n_samples, dim, n_clusters);
+      const std::vector<float> &centroids = bk.centroids;
+      std::vector<int> assignments = std::move(bk.assignments);
 
       WriteF32Matrix(centroids_out, centroids, n_clusters, dim);
       std::cout << "Saved centroids to " << centroids_out << "\n";
 
-      std::vector<int> assignments = AssignVectorsToCentroids(
-          corpus, n_samples, dim, centroids, n_clusters);
       std::vector<InvertedList> lists =
           BuildInvertedLists(n_clusters, dim, corpus, n_samples, assignments);
 
@@ -252,11 +248,8 @@ int main(int argc, char **argv) {
       if (q_dim != c_dim) {
         throw std::runtime_error("queries dim does not match centroids dim");
       }
-      if (n_probe > c_rows) {
-        n_probe = c_rows;
-      }
 
-      KMeansQuantizer quantizer(c_rows, c_dim);
+      CentroidIndex quantizer(c_rows, c_dim);
       quantizer.SetCentroids(centroids);
 
       if (max_queries > 0 && max_queries < n_queries) {
@@ -298,6 +291,7 @@ int main(int argc, char **argv) {
       }
 
       double recall_sum = 0.0;
+      double mrr_sum = 0.0;
       int recall_count = 0;
 
       for (int i = 0; i < n_queries; ++i) {
@@ -327,10 +321,12 @@ int main(int argc, char **argv) {
           const auto &truth = qrels[static_cast<size_t>(i)];
           if (!truth.empty()) {
             recall_sum += RecallAtK(ranked, truth, k);
+            mrr_sum += MRRAtK(ranked, truth, k);
             recall_count++;
           }
         } else if (use_bruteforce_truth) {
           recall_sum += RecallAtK(ranked, truth_ids[static_cast<size_t>(i)], k);
+          mrr_sum += MRRAtK(ranked, truth_ids[static_cast<size_t>(i)], k);
           recall_count++;
         }
       }
@@ -340,6 +336,8 @@ int main(int argc, char **argv) {
       if (recall_count > 0) {
         std::cout << "Recall@" << k << " = "
                   << (recall_sum / static_cast<double>(recall_count)) << "\n";
+        std::cout << "MRR@" << k << " = "
+                  << (mrr_sum / static_cast<double>(recall_count)) << "\n";
       }
 
     } else {

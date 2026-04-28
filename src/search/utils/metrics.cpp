@@ -1,21 +1,64 @@
 #include "metrics.h"
 
 #include <algorithm>
+#include <unordered_set>
+
+namespace {
+
+std::unordered_set<int> BuildTruthSet(const std::vector<int> &truth) {
+  std::unordered_set<int> relevant;
+  relevant.reserve(truth.size());
+  for (int id : truth) {
+    if (id >= 0) {
+      relevant.insert(id);
+    }
+  }
+  return relevant;
+}
+
+}  // namespace
 
 double RecallAtK(const std::vector<int> &approx, const std::vector<int> &truth, int k) {
   if (truth.empty() || k <= 0) {
     return 0.0;
   }
-  int k_use = std::min(k, static_cast<int>(truth.size()));
+
+  const auto relevant = BuildTruthSet(truth);
+  if (relevant.empty()) {
+    return 0.0;
+  }
+
   int hits = 0;
+  std::unordered_set<int> seen;
+  seen.reserve(static_cast<size_t>(std::min(k, static_cast<int>(approx.size()))));
   for (int i = 0; i < std::min(k, static_cast<int>(approx.size())); ++i) {
     int id = approx[static_cast<size_t>(i)];
-    for (int j = 0; j < k_use; ++j) {
-      if (id == truth[static_cast<size_t>(j)]) {
-        hits++;
-        break;
-      }
+    if (!seen.insert(id).second) {
+      continue;
+    }
+    if (relevant.find(id) != relevant.end()) {
+      hits++;
     }
   }
-  return static_cast<double>(hits) / static_cast<double>(k_use);
+
+  return static_cast<double>(hits) / static_cast<double>(relevant.size());
+}
+
+double MRRAtK(const std::vector<int> &approx, const std::vector<int> &truth, int k) {
+  if (truth.empty() || k <= 0) {
+    return 0.0;
+  }
+
+  const auto relevant = BuildTruthSet(truth);
+  if (relevant.empty()) {
+    return 0.0;
+  }
+
+  for (int i = 0; i < std::min(k, static_cast<int>(approx.size())); ++i) {
+    int id = approx[static_cast<size_t>(i)];
+    if (relevant.find(id) != relevant.end()) {
+      return 1.0 / static_cast<double>(i + 1);
+    }
+  }
+  return 0.0;
 }

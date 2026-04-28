@@ -1,9 +1,11 @@
 set(SEARCH_CORE_SRCS
   core/assignment.cpp
+  core/balanced_kmeans.cpp
+  core/centroid_index.cpp
+  core/graph_partitioner.cpp
+  core/hnsw_router.cpp
   core/inverted_list_builder.cpp
   core/ivf_index.cpp
-  core/ivf_utils.cpp
-  core/k_means.cpp
 )
 
 set(SEARCH_UTILS_SRCS
@@ -26,6 +28,7 @@ target_include_directories(search_utils PUBLIC
 add_library(search_core STATIC ${SEARCH_CORE_SRCS})
 target_include_directories(search_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/core
+  ${CMAKE_SOURCE_DIR}/external
 )
 
 add_library(cs_encrypted_support STATIC ${CS_ENCRYPTED_SUPPORT_SRCS})

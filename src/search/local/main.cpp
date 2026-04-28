@@ -1,5 +1,5 @@
+#include "balanced_kmeans.h"
 #include "ivf_index.h"
-#include "ivf_utils.h"
 
 #include "bruteforce.h"
 #include "io_utils.h"
@@ -18,7 +18,7 @@ int main(int argc, char **argv) {
   int n_samples = 100000;
   int dimension = 748;
   int k = 5;
-  int n_probe = 4;
+  constexpr int n_probe = 1;
   int n_queries = 50;
   int max_queries = -1;
   std::string corpus_path;
@@ -36,8 +36,6 @@ int main(int argc, char **argv) {
       qrels_path = argv[++i];
     } else if (arg == "--k" && i + 1 < argc) {
       k = std::stoi(argv[++i]);
-    } else if (arg == "--n-probe" && i + 1 < argc) {
-      n_probe = std::stoi(argv[++i]);
     } else if (arg == "--n-queries" && i + 1 < argc) {
       n_queries = std::stoi(argv[++i]);
     } else if (arg == "--max-queries" && i + 1 < argc) {
@@ -91,11 +89,9 @@ int main(int argc, char **argv) {
     queries.resize(static_cast<size_t>(n_queries) * dimension);
   }
 
-  const int n_clusters = CalculateOptimalClusters(n_samples, 1000);
-  if (n_probe > n_clusters) {
-    n_probe = n_clusters;
-  }
-  std::cout << "Number of clusters: " << n_clusters << std::endl;
+  const int n_clusters = SqrtPow2Clusters(n_samples);
+  std::cout << "Number of clusters: " << n_clusters
+            << " (sqrt(" << n_samples << ") floored to prev power of 2)\n";
 
   const int recall_queries = std::min(n_queries, 10);
   bool use_qrels = !qrels_path.empty();
@@ -118,93 +114,62 @@ int main(int argc, char **argv) {
     PrintTiming("Brute-force avg", brute_ms / recall_queries);
   }
 
-  struct BenchConfig {
-    ClusteringMode mode;
-    const char *name;
-    int branching_factor;
-    float max_imbalance;
-  };
+  IVFIndex index(dimension, n_clusters, metric);
 
-  const std::vector<BenchConfig> configs = {
-      {ClusteringMode::KMeans, "KMeans", 32, 0.1f},
-      {ClusteringMode::HierarchicalKMeans, "Hierarchical", 32, 0.1f},
-      {ClusteringMode::Balanced, "Balanced", 32, 0.1f},
-  };
+  timer.Reset();
+  index.Train(data, n_samples);
+  PrintTiming("BalancedKMeans Train", timer.ElapsedMs());
 
-  std::vector<int> n_probe_sweep = {1, 8, 32, 128};
-  n_probe_sweep.erase(
-      std::remove_if(n_probe_sweep.begin(),
-                     n_probe_sweep.end(),
-                     [n_clusters](int v) { return v > n_clusters; }),
-      n_probe_sweep.end());
-  if (std::find(n_probe_sweep.begin(), n_probe_sweep.end(), n_probe) ==
-      n_probe_sweep.end()) {
-    n_probe_sweep.push_back(n_probe);
-  }
+  timer.Reset();
+  index.Add(data, n_samples);
+  PrintTiming("BalancedKMeans Add", timer.ElapsedMs());
 
-  for (const auto &config : configs) {
-    std::cout << "\n=== " << config.name << " ===" << std::endl;
-
-    IVFIndex mode_index(dimension, n_clusters, metric);
-    ClusteringOptions opts;
-    opts.mode = config.mode;
-    opts.branching_factor = config.branching_factor;
-    opts.max_imbalance = config.max_imbalance;
-
-    timer.Reset();
-    mode_index.Train(data, n_samples, opts);
-    PrintTiming(std::string(config.name) + " Train", timer.ElapsedMs());
-
-    timer.Reset();
-    mode_index.Add(data, n_samples);
-    PrintTiming(std::string(config.name) + " Add", timer.ElapsedMs());
-
-    for (int probe : n_probe_sweep) {
-      timer.Reset();
-      std::vector<float> last_distances;
-      std::vector<int> last_ids;
-      double recall_sum = 0.0;
-      int recall_count = 0;
-      for (int i = 0; i < n_queries; ++i) {
-        const float *q = queries.data() + static_cast<size_t>(i) * dimension;
-        std::vector<float> query(q, q + dimension);
-        auto result = mode_index.Search(query, k, probe);
-        last_distances = std::move(result.first);
-        last_ids = std::move(result.second);
-        if (use_qrels) {
-          const auto &rel = qrels[static_cast<size_t>(i)];
-          if (!rel.empty()) {
-            recall_sum += RecallAtK(last_ids, rel, k);
-            recall_count++;
-          }
-        } else if (i < recall_queries) {
-          recall_sum += RecallAtK(last_ids, truth_ids[static_cast<size_t>(i)], k);
-          recall_count++;
-        }
+  timer.Reset();
+  std::vector<float> last_distances;
+  std::vector<int> last_ids;
+  double recall_sum = 0.0;
+  double mrr_sum = 0.0;
+  int recall_count = 0;
+  for (int i = 0; i < n_queries; ++i) {
+    const float *q = queries.data() + static_cast<size_t>(i) * dimension;
+    std::vector<float> query(q, q + dimension);
+    auto result = index.Search(query, k, n_probe);
+    last_distances = std::move(result.first);
+    last_ids = std::move(result.second);
+    if (use_qrels) {
+      const auto &rel = qrels[static_cast<size_t>(i)];
+      if (!rel.empty()) {
+        recall_sum += RecallAtK(last_ids, rel, k);
+        mrr_sum += MRRAtK(last_ids, rel, k);
+        recall_count++;
       }
-      double total_search_ms = timer.ElapsedMs();
-      double avg_ms = total_search_ms / n_queries;
-      double qps = (avg_ms > 0.0) ? (1000.0 / avg_ms) : 0.0;
-
-      std::cout << "n_probe=" << std::setw(3) << probe
-                << " QPS=" << std::fixed << std::setprecision(1) << qps
-                << " latency=" << std::fixed << std::setprecision(3) << avg_ms
-                << " ms";
-      if (recall_count > 0) {
-        double recall = recall_sum / static_cast<double>(recall_count);
-        std::cout << " Recall@" << k << "=" << std::fixed
-                  << std::setprecision(4) << recall;
-      }
-      std::cout << std::endl;
-
-      if (probe == n_probe) {
-        std::cout << "Top " << k << " results (last query):" << std::endl;
-        for (size_t i = 0; i < last_distances.size(); ++i) {
-          std::cout << "  id=" << last_ids[i] << " dist=" << last_distances[i]
-                    << std::endl;
-        }
-      }
+    } else if (i < recall_queries) {
+      recall_sum += RecallAtK(last_ids, truth_ids[static_cast<size_t>(i)], k);
+      mrr_sum += MRRAtK(last_ids, truth_ids[static_cast<size_t>(i)], k);
+      recall_count++;
     }
+  }
+  double total_search_ms = timer.ElapsedMs();
+  double avg_ms = total_search_ms / n_queries;
+  double qps = (avg_ms > 0.0) ? (1000.0 / avg_ms) : 0.0;
+
+  std::cout << "n_probe=" << std::setw(3) << n_probe
+            << " QPS=" << std::fixed << std::setprecision(1) << qps
+            << " latency=" << std::fixed << std::setprecision(3) << avg_ms
+            << " ms";
+  if (recall_count > 0) {
+    double recall = recall_sum / static_cast<double>(recall_count);
+    double mrr = mrr_sum / static_cast<double>(recall_count);
+    std::cout << " Recall@" << k << "=" << std::fixed
+              << std::setprecision(4) << recall
+              << " MRR@" << k << "=" << std::setprecision(4) << mrr;
+  }
+  std::cout << std::endl;
+
+  std::cout << "Top " << k << " results (last query):" << std::endl;
+  for (size_t i = 0; i < last_distances.size(); ++i) {
+    std::cout << "  id=" << last_ids[i] << " dist=" << last_distances[i]
+              << std::endl;
   }
 
   return 0;

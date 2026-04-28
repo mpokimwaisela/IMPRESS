@@ -1,230 +1,43 @@
-#include "emvp/slsn_mvp.h"
+#include "slsn_mvp.h"
 
 #include <algorithm>
 #include <cstring>
-#include <immintrin.h>
-#include <limits>
 #include <stdexcept>
 
-#include "emvp/linear_code.h"
-#include "emvp/profiler.h"
-#include "mvp.h"
+#include "linear_code.h"
+#include "mvp/mvp.h"
 
 namespace emvp {
 
 namespace {
 
-inline uint32_t AddModP(uint32_t a, uint32_t b, uint32_t p) {
-  const uint64_t sum = static_cast<uint64_t>(a) + b;
-  return static_cast<uint32_t>((sum >= p) ? (sum - p) : sum);
+const std::vector<uint32_t>& EnsurePreloadedDualMatrix(SecretKey& sk,
+                                                       const SlsnParams& params) {
+  if (sk.pre_loaded_matrix.empty()) {
+    sk.pre_loaded_matrix = linear_code::Generate1DDualMatrix(
+        params.l, params.k, params.field, sk.linear_code_key);
+  }
+  return sk.pre_loaded_matrix;
 }
 
-void AddContiguousModP(const uint32_t* a,
-                       const uint32_t* b,
-                       uint32_t* dst,
-                       uint32_t length,
-                       uint32_t p) {
-#if defined(__AVX2__)
-  uint32_t i = 0;
-  if (p <= 0x80000000u) {
-    const __m256i vp = _mm256_set1_epi32(static_cast<int>(p));
-    const __m256i sign = _mm256_set1_epi32(static_cast<int>(0x80000000u));
-    const __m256i threshold =
-        _mm256_xor_si256(_mm256_set1_epi32(static_cast<int>(p - 1)), sign);
-
-    for (; i + 8 <= length; i += 8) {
-      const __m256i av =
-          _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i));
-      const __m256i bv =
-          _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + i));
-      const __m256i sum = _mm256_add_epi32(av, bv);
-      const __m256i sum_unsigned = _mm256_xor_si256(sum, sign);
-      const __m256i ge = _mm256_cmpgt_epi32(sum_unsigned, threshold);
-      const __m256i sub = _mm256_and_si256(ge, vp);
-      const __m256i res = _mm256_sub_epi32(sum, sub);
-      _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), res);
-    }
-  }
-
-  for (; i < length; ++i) {
-    dst[i] = AddModP(a[i], b[i], p);
-  }
-#else
-  for (uint32_t i = 0; i < length; ++i) {
-    dst[i] = AddModP(a[i], b[i], p);
-  }
-#endif
-}
-
-void BatchDualMatVecProduct(const uint32_t* dual_matrix,
-                            const std::vector<uint32_t>& coeff_batch,
-                            uint32_t batch_size,
-                            uint32_t l,
-                            uint32_t k,
-                            uint32_t p,
-                            std::vector<uint32_t>* out) {
-  if (batch_size == 0 || l == 0 || k == 0) {
-    out->clear();
-    return;
-  }
-
-  const uint32_t padded_batch =
-#if defined(__AVX2__)
-      (batch_size + 7u) & ~7u;
-#else
-      batch_size;
-#endif
-
-  std::vector<uint32_t> coeff_transposed(static_cast<size_t>(k) * padded_batch, 0);
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-  for (uint32_t col = 0; col < k; ++col) {
-    uint32_t* dst = coeff_transposed.data() + static_cast<size_t>(col) * padded_batch;
-    for (uint32_t qi = 0; qi < batch_size; ++qi) {
-      dst[qi] = coeff_batch[static_cast<size_t>(qi) * k + col];
-    }
-  }
-
-  out->assign(static_cast<size_t>(batch_size) * l, 0);
-
-  const unsigned __int128 max_elem =
-      static_cast<unsigned __int128>(p - 1) * static_cast<unsigned __int128>(p - 1);
-  const unsigned __int128 max_row_sum = static_cast<unsigned __int128>(k) * max_elem;
-  const bool can_use_u64_acc =
-      max_row_sum <= static_cast<unsigned __int128>(std::numeric_limits<uint64_t>::max());
-
-  if (can_use_u64_acc) {
-#if defined(_OPENMP)
-#pragma omp parallel
-#endif
-    {
-      std::vector<uint64_t> acc(padded_batch, 0);
-#if defined(_OPENMP)
-#pragma omp for schedule(static)
-#endif
-      for (uint32_t row = 0; row < l; ++row) {
-        std::fill(acc.begin(), acc.end(), 0);
-        const uint32_t* dual_row = dual_matrix + static_cast<size_t>(row) * k;
-
-        for (uint32_t col = 0; col < k; ++col) {
-          const uint64_t dual_val = dual_row[col];
-          const uint32_t* coeff_col =
-              coeff_transposed.data() + static_cast<size_t>(col) * padded_batch;
-
-#if defined(__AVX2__)
-          uint32_t qi = 0;
-          const __m256i dual64 = _mm256_set1_epi64x(static_cast<long long>(dual_val));
-          for (; qi + 8 <= padded_batch; qi += 8) {
-            const __m128i low128 = _mm_loadu_si128(
-                reinterpret_cast<const __m128i*>(coeff_col + qi));
-            const __m128i high128 = _mm_loadu_si128(
-                reinterpret_cast<const __m128i*>(coeff_col + qi + 4));
-            const __m256i coeff_low = _mm256_cvtepu32_epi64(low128);
-            const __m256i coeff_high = _mm256_cvtepu32_epi64(high128);
-            __m256i acc_low = _mm256_loadu_si256(
-                reinterpret_cast<const __m256i*>(acc.data() + qi));
-            __m256i acc_high = _mm256_loadu_si256(
-                reinterpret_cast<const __m256i*>(acc.data() + qi + 4));
-            acc_low = _mm256_add_epi64(acc_low, _mm256_mul_epu32(coeff_low, dual64));
-            acc_high = _mm256_add_epi64(acc_high, _mm256_mul_epu32(coeff_high, dual64));
-            _mm256_storeu_si256(reinterpret_cast<__m256i*>(acc.data() + qi), acc_low);
-            _mm256_storeu_si256(reinterpret_cast<__m256i*>(acc.data() + qi + 4), acc_high);
-          }
-          for (; qi < batch_size; ++qi) {
-            acc[qi] += dual_val * coeff_col[qi];
-          }
-#else
-          for (uint32_t qi = 0; qi < batch_size; ++qi) {
-            acc[qi] += dual_val * coeff_col[qi];
-          }
-#endif
-        }
-
-        for (uint32_t qi = 0; qi < batch_size; ++qi) {
-          (*out)[static_cast<size_t>(qi) * l + row] =
-              static_cast<uint32_t>(acc[qi] % p);
-        }
-      }
-    }
-    return;
-  }
-
-#if defined(_OPENMP)
-#pragma omp parallel
-#endif
-  {
-    std::vector<unsigned __int128> acc(batch_size, 0);
-#if defined(_OPENMP)
-#pragma omp for schedule(static)
-#endif
-    for (uint32_t row = 0; row < l; ++row) {
-      std::fill(acc.begin(), acc.end(), static_cast<unsigned __int128>(0));
-      const uint32_t* dual_row = dual_matrix + static_cast<size_t>(row) * k;
-
-      for (uint32_t col = 0; col < k; ++col) {
-        const unsigned __int128 dual_val = dual_row[col];
-        const uint32_t* coeff_col =
-            coeff_transposed.data() + static_cast<size_t>(col) * padded_batch;
-        for (uint32_t qi = 0; qi < batch_size; ++qi) {
-          acc[qi] += dual_val * coeff_col[qi];
-        }
-      }
-
-      for (uint32_t qi = 0; qi < batch_size; ++qi) {
-        (*out)[static_cast<size_t>(qi) * l + row] =
-            static_cast<uint32_t>(acc[qi] % p);
-      }
-    }
+void ApplyBlockCoefficients(const SlsnParams& params,
+                            const std::vector<uint32_t>& coeff,
+                            std::vector<uint32_t>* query_vector) {
+  for (uint32_t i = 0; i < params.s; ++i) {
+    params.field.MulVector(*query_vector,
+                           static_cast<size_t>(i) * params.b,
+                           *query_vector,
+                           static_cast<size_t>(i) * params.b,
+                           coeff[i],
+                           params.b);
   }
 }
 
-void MaterializeBlockRowMajorWithMask(const Matrix& input,
-                                      const std::vector<uint32_t>& coded,
-                                      const std::vector<uint32_t>& mask,
-                                      uint32_t l,
-                                      uint32_t k,
-                                      uint32_t s,
-                                      uint32_t p,
-                                      std::vector<uint32_t>* out) {
-  const uint32_t m = input.rows;
-  const uint32_t n = l + k;
-  const uint32_t b = n / s;
-
-  out->resize(static_cast<size_t>(m) * n);
-  uint32_t* out_data = out->data();
-
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-  for (uint32_t row = 0; row < m; ++row) {
-    const uint32_t* input_row = input.data.data() + static_cast<size_t>(row) * l;
-    const uint32_t* coded_row = coded.data() + static_cast<size_t>(row) * k;
-    const uint32_t* mask_row = mask.data() + static_cast<size_t>(row) * n;
-
-    for (uint32_t blk = 0; blk < s; ++blk) {
-      const uint32_t block_start = blk * b;
-      const uint32_t block_end = block_start + b;
-      uint32_t* dst = out_data + (static_cast<size_t>(blk) * m + row) * b;
-
-      const uint32_t identity_len =
-          (block_start < l) ? std::min<uint32_t>(b, l - block_start) : 0;
-      if (identity_len > 0) {
-        AddContiguousModP(input_row + block_start, mask_row + block_start, dst,
-                          identity_len, p);
-      }
-
-      if (block_end > l) {
-        const uint32_t coded_start = std::max(block_start, l);
-        const uint32_t coded_len = block_end - coded_start;
-        const uint32_t coded_row_offset = coded_start - l;
-        const uint32_t dst_offset = coded_start - block_start;
-        if (coded_len > 0) {
-          AddContiguousModP(coded_row + coded_row_offset, mask_row + coded_start,
-                            dst + dst_offset, coded_len, p);
-        }
-      }
-    }
+void ValidateAuxSizes(const SlsnParams& params,
+                      const SlsnAux& aux,
+                      const char* context) {
+  if (aux.coeff.size() < params.s || aux.masks.size() < params.m) {
+    throw std::invalid_argument(context);
   }
 }
 
@@ -264,75 +77,41 @@ Matrix SlsnMVP::Encode(const SecretKey& sk, const Matrix& input,
     throw std::invalid_argument("Encode mask length must be m*n");
   }
 
-  enum EncodeProfileStage : size_t {
-    kRlcPrepStage = 0,
-    kIdentityCopyStage = 1,
-    kMatMulStage = 2,
-    kAddMaskStage = 3,
-    kTransformLayoutStage = 4,
-    kTotalStage = 5,
-    kEncodeProfileStageCount = 6,
-  };
-
-  Profiler profiler(kEncodeProfileStageCount);
   std::vector<uint32_t> rlc_matrix;
   std::vector<uint32_t> coded;
   std::vector<uint32_t> blockwise_encoded;
 
-  {
-    Profiler::ScopedTimer total_timer(profiler, kTotalStage);
-    {
-      Profiler::ScopedTimer timer(profiler, kRlcPrepStage);
-      if (sk.pre_loaded_matrix.size() == static_cast<size_t>(params_.l) * params_.k) {
-        rlc_matrix = linear_code::Generate1DRLCMatrixFromDual(
-            params_.l, params_.k, params_.field, sk.pre_loaded_matrix);
-      } else {
-        rlc_matrix = linear_code::Generate1DRLCMatrix(
-            params_.l, params_.k, params_.field, sk.linear_code_key);
-      }
-    }
-
-    {
-      Profiler::ScopedTimer timer(profiler, kIdentityCopyStage);
-      coded.assign(static_cast<size_t>(input.rows) * params_.k, 0);
-    }
-
-    {
-      Profiler::ScopedTimer timer(profiler, kMatMulStage);
-      // Tiled matrix-matrix multiply for coded part, writing directly into the
-      // compact m x k coded tail.
-      MatMatProduct(
-          input.data.data(),
-          rlc_matrix.data(),
-          coded.data(),
-          input.rows,
-          params_.k,
-          params_.l,
-          params_.k,
-          params_.p);
-    }
-
-    {
-      Profiler::ScopedTimer timer(profiler, kAddMaskStage);
-      // Mask addition is fused into the blockwise materialization stage below.
-    }
-
-    {
-      Profiler::ScopedTimer timer(profiler, kTransformLayoutStage);
-      MaterializeBlockRowMajorWithMask(
-          input, coded, mask, params_.l, params_.k, params_.s, params_.p,
-          &blockwise_encoded);
-    }
+  if (sk.pre_loaded_matrix.size() == static_cast<size_t>(params_.l) * params_.k) {
+    rlc_matrix = linear_code::Generate1DRLCMatrixFromDual(
+        params_.l, params_.k, params_.field, sk.pre_loaded_matrix);
+  } else {
+    rlc_matrix = linear_code::Generate1DRLCMatrix(
+        params_.l, params_.k, params_.field, sk.linear_code_key);
   }
 
-  EncodeTiming timing;
-  timing.rlc_prep_ns = profiler.Get(kRlcPrepStage);
-  timing.identity_copy_ns = profiler.Get(kIdentityCopyStage);
-  timing.matmul_ns = profiler.Get(kMatMulStage);
-  timing.add_mask_ns = profiler.Get(kAddMaskStage);
-  timing.transform_layout_ns = profiler.Get(kTransformLayoutStage);
-  timing.total_ns = profiler.Get(kTotalStage);
-  last_encode_timing_ = timing;
+  coded.assign(static_cast<size_t>(input.rows) * params_.k, 0);
+  blockwise_encoded.resize(static_cast<size_t>(input.rows) * params_.n);
+
+  MatMatProduct(
+      input.data.data(),
+      rlc_matrix.data(),
+      coded.data(),
+      input.rows,
+      params_.k,
+      params_.l,
+      params_.k,
+      params_.p);
+
+  MaterializeBlockRowMajorWithMask(
+      input.data.data(),
+      coded.data(),
+      mask.data(),
+      input.rows,
+      params_.l,
+      params_.k,
+      params_.s,
+      params_.p,
+      blockwise_encoded.data());
 
   return Matrix(params_.m, params_.n, std::move(blockwise_encoded));
 }
@@ -343,103 +122,35 @@ std::pair<SlsnQuery, SlsnAux> SlsnMVP::Query(SecretKey& sk,
     throw std::invalid_argument("Query vector must have at least l entries");
   }
 
-  enum QueryProfileStage : size_t {
-    kDualPrepStage = 0,
-    kSampleNullspaceStage = 1,
-    kDualMatVecStage = 2,
-    kEmbedCoeffStage = 3,
-    kAddPlainQueryStage = 4,
-    kEvalMaskStage = 5,
-    kSampleScaleCoeffStage = 6,
-    kScaleBlocksStage = 7,
-    kTotalStage = 8,
-    kQueryProfileStageCount = 9,
-  };
-
-  Profiler profiler(kQueryProfileStageCount);
-  const std::vector<uint32_t>* dual_matrix = nullptr;
   std::vector<uint32_t> nullspace_coeff;
   std::vector<uint32_t> query_vector(params_.n, 0);
   std::vector<uint32_t> masks;
   std::vector<uint32_t> coeff;
 
-  {
-    Profiler::ScopedTimer total_timer(profiler, kTotalStage);
-    {
-      Profiler::ScopedTimer timer(profiler, kDualPrepStage);
-      if (sk.pre_loaded_matrix.empty()) {
-        sk.pre_loaded_matrix = linear_code::Generate1DDualMatrix(params_.l, params_.k,
-                                                                 params_.field, sk.linear_code_key);
-      }
-      dual_matrix = &sk.pre_loaded_matrix;
-    }
+  const std::vector<uint32_t>& dual_matrix = EnsurePreloadedDualMatrix(sk, params_);
 
-    {
-      Profiler::ScopedTimer timer(profiler, kSampleNullspaceStage);
-      nullspace_coeff = params_.field.SampleVector(params_.k);
-    }
+  nullspace_coeff = params_.field.SampleVector(params_.k);
 
-    {
-      Profiler::ScopedTimer timer(profiler, kDualMatVecStage);
-      MatVecProduct(
-          dual_matrix->data(),
-          nullspace_coeff.data(),
-          query_vector.data(),
-          params_.l,
-          params_.k,
-          params_.p);
-    }
+  MatVecProduct(
+      dual_matrix.data(),
+      nullspace_coeff.data(),
+      query_vector.data(),
+      params_.l,
+      params_.k,
+      params_.p);
 
-    {
-      Profiler::ScopedTimer timer(profiler, kEmbedCoeffStage);
-      std::copy(nullspace_coeff.begin(), nullspace_coeff.end(),
-                query_vector.begin() + params_.l);
-    }
+  std::copy(nullspace_coeff.begin(), nullspace_coeff.end(),
+            query_vector.begin() + params_.l);
 
-    {
-      Profiler::ScopedTimer timer(profiler, kAddPlainQueryStage);
-      params_.field.AddVectors(query_vector, 0, query_vector, 0, vec, 0, params_.l);
-    }
+  params_.field.AddVectors(query_vector, 0, query_vector, 0, vec, 0, params_.l);
 
-    {
-      Profiler::ScopedTimer timer(profiler, kEvalMaskStage);
-      masks = sk.tdm.EvaluationCircuit(query_vector);
-    }
+  masks = sk.tdm.EvaluationCircuit(query_vector);
 
-    {
-      Profiler::ScopedTimer timer(profiler, kSampleScaleCoeffStage);
-      coeff = params_.field.SampleInvertibleVec(params_.s);
-    }
-
-    {
-      Profiler::ScopedTimer timer(profiler, kScaleBlocksStage);
-      for (uint32_t i = 0; i < params_.s; ++i) {
-        params_.field.MulVector(query_vector,
-                                static_cast<size_t>(i) * params_.b,
-                                query_vector,
-                                static_cast<size_t>(i) * params_.b,
-                                coeff[i],
-                                params_.b);
-      }
-    }
-  }
-
-  QueryTiming timing;
-  timing.dual_prep_ns = profiler.Get(kDualPrepStage);
-  timing.sample_nullspace_ns = profiler.Get(kSampleNullspaceStage);
-  timing.dual_matvec_ns = profiler.Get(kDualMatVecStage);
-  timing.embed_coeff_ns = profiler.Get(kEmbedCoeffStage);
-  timing.add_plain_query_ns = profiler.Get(kAddPlainQueryStage);
-  timing.eval_mask_ns = profiler.Get(kEvalMaskStage);
-  timing.sample_scale_coeff_ns = profiler.Get(kSampleScaleCoeffStage);
-  timing.scale_blocks_ns = profiler.Get(kScaleBlocksStage);
-  timing.total_ns = profiler.Get(kTotalStage);
-
-  const std::chrono::nanoseconds dur{
-      static_cast<std::chrono::nanoseconds::rep>(timing.eval_mask_ns)};
+  coeff = params_.field.SampleInvertibleVec(params_.s);
+  ApplyBlockCoefficients(params_, coeff, &query_vector);
 
   SlsnQuery query{std::move(query_vector)};
-  SlsnAux aux{std::move(coeff), std::move(masks), dur, timing};
+  SlsnAux aux{std::move(coeff), std::move(masks)};
   return {std::move(query), std::move(aux)};
 }
 
@@ -456,7 +167,6 @@ std::pair<std::vector<SlsnQuery>, std::vector<SlsnAux>> SlsnMVP::QueryBatch(
   }
 
   const uint32_t batch_size = static_cast<uint32_t>(vecs.size());
-  const std::vector<uint32_t>* dual_matrix = nullptr;
   std::vector<uint32_t> coeff_batch(static_cast<size_t>(batch_size) * params_.k, 0);
   std::vector<uint32_t> dual_products(static_cast<size_t>(batch_size) * params_.l, 0);
   std::vector<SlsnQuery> queries;
@@ -464,128 +174,38 @@ std::pair<std::vector<SlsnQuery>, std::vector<SlsnAux>> SlsnMVP::QueryBatch(
   queries.reserve(batch_size);
   aux_list.reserve(batch_size);
 
-  uint64_t dual_prep_ns = 0;
-  uint64_t sample_nullspace_ns = 0;
-  uint64_t dual_matvec_ns = 0;
-
-  {
-    Profiler profiler(3);
-    enum BatchSharedStage : size_t {
-      kDualPrepStage = 0,
-      kSampleNullspaceStage = 1,
-      kDualMatMulStage = 2,
-    };
-
-    {
-      Profiler::ScopedTimer timer(profiler, kDualPrepStage);
-      if (sk.pre_loaded_matrix.empty()) {
-        sk.pre_loaded_matrix = linear_code::Generate1DDualMatrix(
-            params_.l, params_.k, params_.field, sk.linear_code_key);
-      }
-      dual_matrix = &sk.pre_loaded_matrix;
-    }
-
-    {
-      Profiler::ScopedTimer timer(profiler, kSampleNullspaceStage);
-      for (uint32_t qi = 0; qi < batch_size; ++qi) {
-        std::vector<uint32_t> coeff = params_.field.SampleVector(params_.k);
-        std::copy(coeff.begin(), coeff.end(),
-                  coeff_batch.begin() + static_cast<size_t>(qi) * params_.k);
-      }
-    }
-
-    {
-      Profiler::ScopedTimer timer(profiler, kDualMatMulStage);
-      BatchDualMatVecProduct(dual_matrix->data(), coeff_batch, batch_size,
-                             params_.l, params_.k, params_.p, &dual_products);
-    }
-
-    dual_prep_ns = profiler.Get(kDualPrepStage);
-    sample_nullspace_ns = profiler.Get(kSampleNullspaceStage);
-    dual_matvec_ns = profiler.Get(kDualMatMulStage);
-  }
-
-  const uint64_t dual_prep_share_ns = dual_prep_ns / batch_size;
-  const uint64_t sample_nullspace_share_ns = sample_nullspace_ns / batch_size;
-  const uint64_t dual_matvec_share_ns = dual_matvec_ns / batch_size;
+  const std::vector<uint32_t>& dual_matrix = EnsurePreloadedDualMatrix(sk, params_);
 
   for (uint32_t qi = 0; qi < batch_size; ++qi) {
-    enum QueryProfileStage : size_t {
-      kEmbedCoeffStage = 0,
-      kAddPlainQueryStage = 1,
-      kEvalMaskStage = 2,
-      kSampleScaleCoeffStage = 3,
-      kScaleBlocksStage = 4,
-      kTotalStage = 5,
-      kStageCount = 6,
-    };
+    std::vector<uint32_t> coeff = params_.field.SampleVector(params_.k);
+    std::copy(coeff.begin(), coeff.end(),
+              coeff_batch.begin() + static_cast<size_t>(qi) * params_.k);
+  }
 
-    Profiler profiler(kStageCount);
+  BatchDualMatVecProduct(dual_matrix.data(), coeff_batch.data(), batch_size,
+                         params_.l, params_.k, params_.p, dual_products.data());
+
+  for (uint32_t qi = 0; qi < batch_size; ++qi) {
     std::vector<uint32_t> query_vector(params_.n, 0);
     std::vector<uint32_t> masks;
     std::vector<uint32_t> coeff;
 
-    {
-      Profiler::ScopedTimer total_timer(profiler, kTotalStage);
-      const uint32_t* dual_row =
-          dual_products.data() + static_cast<size_t>(qi) * params_.l;
-      std::copy(dual_row, dual_row + params_.l, query_vector.begin());
+    const uint32_t* dual_row = dual_products.data() + static_cast<size_t>(qi) * params_.l;
+    std::copy(dual_row, dual_row + params_.l, query_vector.begin());
 
-      {
-        Profiler::ScopedTimer timer(profiler, kEmbedCoeffStage);
-        const uint32_t* coeff_row =
-            coeff_batch.data() + static_cast<size_t>(qi) * params_.k;
-        std::copy(coeff_row, coeff_row + params_.k,
-                  query_vector.begin() + params_.l);
-      }
+    const uint32_t* coeff_row = coeff_batch.data() + static_cast<size_t>(qi) * params_.k;
+    std::copy(coeff_row, coeff_row + params_.k, query_vector.begin() + params_.l);
 
-      {
-        Profiler::ScopedTimer timer(profiler, kAddPlainQueryStage);
-        params_.field.AddVectors(query_vector, 0, query_vector, 0, vecs[qi], 0,
-                                 params_.l);
-      }
+    params_.field.AddVectors(query_vector, 0, query_vector, 0, vecs[qi], 0,
+                             params_.l);
 
-      {
-        Profiler::ScopedTimer timer(profiler, kEvalMaskStage);
-        masks = sk.tdm.EvaluationCircuit(query_vector);
-      }
+    masks = sk.tdm.EvaluationCircuit(query_vector);
 
-      {
-        Profiler::ScopedTimer timer(profiler, kSampleScaleCoeffStage);
-        coeff = params_.field.SampleInvertibleVec(params_.s);
-      }
+    coeff = params_.field.SampleInvertibleVec(params_.s);
+    ApplyBlockCoefficients(params_, coeff, &query_vector);
 
-      {
-        Profiler::ScopedTimer timer(profiler, kScaleBlocksStage);
-        for (uint32_t i = 0; i < params_.s; ++i) {
-          params_.field.MulVector(query_vector,
-                                  static_cast<size_t>(i) * params_.b,
-                                  query_vector,
-                                  static_cast<size_t>(i) * params_.b,
-                                  coeff[i],
-                                  params_.b);
-        }
-      }
-    }
-
-    QueryTiming timing;
-    timing.dual_prep_ns = dual_prep_share_ns;
-    timing.sample_nullspace_ns = sample_nullspace_share_ns;
-    timing.dual_matvec_ns = dual_matvec_share_ns;
-    timing.embed_coeff_ns = profiler.Get(kEmbedCoeffStage);
-    timing.add_plain_query_ns = profiler.Get(kAddPlainQueryStage);
-    timing.eval_mask_ns = profiler.Get(kEvalMaskStage);
-    timing.sample_scale_coeff_ns = profiler.Get(kSampleScaleCoeffStage);
-    timing.scale_blocks_ns = profiler.Get(kScaleBlocksStage);
-    timing.total_ns = dual_prep_share_ns + sample_nullspace_share_ns +
-                      dual_matvec_share_ns + profiler.Get(kTotalStage);
-
-    const std::chrono::nanoseconds dur{
-        static_cast<std::chrono::nanoseconds::rep>(timing.eval_mask_ns)};
-
-    queries.push_back(SlsnQuery{std::move(query_vector)});
-    aux_list.push_back(
-        SlsnAux{std::move(coeff), std::move(masks), dur, timing});
+    queries.emplace_back(SlsnQuery{std::move(query_vector)});
+    aux_list.emplace_back(SlsnAux{std::move(coeff), std::move(masks)});
   }
 
   return {std::move(queries), std::move(aux_list)};
@@ -602,6 +222,7 @@ std::vector<uint32_t> SlsnMVP::Answer(const Matrix& encoded_matrix,
   }
 
   std::vector<uint32_t> result(static_cast<size_t>(params_.s) * params_.m, 0);
+
   BlockMatVecProductOmp(encoded_matrix.data.data(),
                         client_query.vec.data(),
                         result.data(),
@@ -613,20 +234,75 @@ std::vector<uint32_t> SlsnMVP::Answer(const Matrix& encoded_matrix,
   return result;
 }
 
+void SlsnMVP::AnswerBatch(const Matrix& encoded_matrix,
+                          const uint32_t* query_batch,
+                          uint32_t query_count,
+                          uint32_t* out_batch) const {
+  if (encoded_matrix.rows != params_.m || encoded_matrix.cols != params_.n) {
+    throw std::invalid_argument(
+        "AnswerBatch matrix dimensions do not match SlsnParams");
+  }
+  if (query_count == 0u) {
+    return;
+  }
+  if (query_batch == nullptr || out_batch == nullptr) {
+    throw std::invalid_argument("AnswerBatch received null buffer");
+  }
+
+  const uint32_t b = params_.n / params_.s;
+  const size_t query_stride = params_.n;
+  const size_t response_stride = static_cast<size_t>(params_.s) * params_.m;
+
+  std::vector<uint32_t> block_queries(static_cast<size_t>(query_count) * b, 0u);
+  std::vector<uint32_t> block_answers(static_cast<size_t>(params_.m) * query_count,
+                                      0u);
+
+  for (uint32_t blk = 0; blk < params_.s; ++blk) {
+    for (uint32_t qi = 0; qi < query_count; ++qi) {
+      const uint32_t* src =
+          query_batch + static_cast<size_t>(qi) * query_stride +
+          static_cast<size_t>(blk) * b;
+      std::memcpy(block_queries.data() + static_cast<size_t>(qi) * b,
+                  src,
+                  static_cast<size_t>(b) * sizeof(uint32_t));
+    }
+
+    const uint32_t* mat_block = encoded_matrix.data.data() + static_cast<size_t>(blk) * params_.m * b;
+    MatMatProduct(mat_block,
+                  block_queries.data(),
+                  block_answers.data(),
+                  params_.m,
+                  query_count,
+                  b,
+                  query_count,
+                  params_.p);
+
+    for (uint32_t qi = 0; qi < query_count; ++qi) {
+      uint32_t* dst =
+          out_batch + static_cast<size_t>(qi) * response_stride +
+          static_cast<size_t>(blk) * params_.m;
+      for (uint32_t row = 0; row < params_.m; ++row) {
+        dst[row] = block_answers[static_cast<size_t>(row) * query_count + qi];
+      }
+    }
+  }
+}
+
 std::vector<uint32_t> SlsnMVP::Decode(const SecretKey& /*sk*/,
                                       const std::vector<uint32_t>& response,
                                       const SlsnAux& aux) const {
-  if (response.size() < static_cast<size_t>(params_.s) * params_.m) {
+  const uint32_t* response_ptr = response.data();
+  const size_t response_len = response.size();
+
+  if (response_len < static_cast<size_t>(params_.s) * params_.m) {
     throw std::invalid_argument("Response length must be at least s*m");
   }
-  if (aux.coeff.size() < params_.s || aux.masks.size() < params_.m) {
-    throw std::invalid_argument("Auxiliary vectors have invalid sizes");
-  }
+  ValidateAuxSizes(params_, aux, "Auxiliary vectors have invalid sizes");
 
   std::vector<uint32_t> inv_coeff = params_.field.InvertVector(aux.coeff);
 
   std::vector<uint32_t> result(params_.m, 0);
-  BlockVecMatProduct(response.data(), inv_coeff.data(), result.data(),
+  BlockVecMatProduct(response_ptr, inv_coeff.data(), result.data(),
                      params_.s, params_.m, 1, params_.p);
 
   for (uint32_t i = 0; i < params_.m; ++i) {
@@ -636,12 +312,56 @@ std::vector<uint32_t> SlsnMVP::Decode(const SecretKey& /*sk*/,
   return result;
 }
 
-const SlsnParams& SlsnMVP::Params() const {
-  return params_;
+void SlsnMVP::DecodeBatch(const SecretKey& /*sk*/,
+                          const uint32_t* response_batch,
+                          uint32_t query_count,
+                          size_t response_stride,
+                          const std::vector<SlsnAux>& aux_list,
+                          uint32_t* out_batch) const {
+  if (query_count == 0u) {
+    return;
+  }
+  if (response_batch == nullptr || out_batch == nullptr) {
+    throw std::invalid_argument("DecodeBatch received null buffer");
+  }
+  if (response_stride < static_cast<size_t>(params_.s) * params_.m) {
+    throw std::invalid_argument("DecodeBatch response_stride must be at least s*m");
+  }
+  if (aux_list.size() < query_count) {
+    throw std::invalid_argument("DecodeBatch auxiliary list is too small");
+  }
+
+  std::vector<uint32_t> inv_coeff_batch(static_cast<size_t>(query_count) * params_.s);
+
+  for (uint32_t qi = 0; qi < query_count; ++qi) {
+    const SlsnAux& aux = aux_list[qi];
+    ValidateAuxSizes(params_, aux,
+                     "DecodeBatch auxiliary vectors have invalid sizes");
+    std::vector<uint32_t> inv_coeff = params_.field.InvertVector(aux.coeff);
+    std::copy(inv_coeff.begin(), inv_coeff.end(),
+              inv_coeff_batch.begin() + static_cast<size_t>(qi) * params_.s);
+  }
+
+  BlockVecMatProductBatch(response_batch,
+                          inv_coeff_batch.data(),
+                          out_batch,
+                          query_count,
+                          params_.s,
+                          params_.m,
+                          response_stride,
+                          params_.p);
+
+  for (uint32_t qi = 0; qi < query_count; ++qi) {
+    uint32_t* dst = out_batch + static_cast<size_t>(qi) * params_.m;
+    const auto& masks = aux_list[qi].masks;
+    for (uint32_t row = 0; row < params_.m; ++row) {
+      dst[row] = params_.field.Sub(dst[row], masks[row]);
+    }
+  }
 }
 
-EncodeTiming SlsnMVP::LastEncodeTiming() const {
-  return last_encode_timing_;
+const SlsnParams& SlsnMVP::Params() const {
+  return params_;
 }
 
 }  // namespace emvp

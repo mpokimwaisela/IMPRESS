@@ -6,12 +6,13 @@ BUILD_DIR="$ROOT_DIR/build/search"
 CLIENT_BIN="$BUILD_DIR/cs_encrypted_client"
 SERVER_BIN="$BUILD_DIR/cs_encrypted_server"
 
-DEFAULT_CLIENT_IP="127.0.0.1"
+DEFAULT_SERVER_IP="172.28.30.129"
 DEFAULT_PORT="9091"
-DEFAULT_THREADS="$(nproc)"
+#DEFAULT_THREADS="$(nproc)"
+DEFAULT_THREADS="16"
 DEFAULT_BACKEND="cpu"
 DEFAULT_PIM_DPUS="0"
-DEFAULT_PIM_BINARY="$ROOT_DIR/build/dpu_gemv_rns_pack8_seqread.bin"
+DEFAULT_PIM_BINARY="$ROOT_DIR/build/dpu_gemv_fermat.bin"
 
 DEFAULT_CORPUS="$ROOT_DIR/data/deep1B/base.10M.fbin"
 DEFAULT_QUERIES="$ROOT_DIR/data/deep1B/query.public.10K.fbin"
@@ -33,6 +34,7 @@ usage() {
 Usage:
   ./script/run.sh server
   ./script/run.sh build
+  ./script/run.sh upload
   ./script/run.sh search
   ./script/run.sh help
 
@@ -41,7 +43,7 @@ This script uses only the defaults defined inside:
 
 Current defaults:
   backend=$DEFAULT_BACKEND
-  client_ip=$DEFAULT_CLIENT_IP
+  server_ip=$DEFAULT_SERVER_IP
   port=$DEFAULT_PORT
   threads=$DEFAULT_THREADS
   corpus=$DEFAULT_CORPUS
@@ -99,7 +101,7 @@ run_build() {
 
   local -a args=(
     --mode build
-    --host "$DEFAULT_CLIENT_IP"
+    --host "$DEFAULT_SERVER_IP"
     --port "$DEFAULT_PORT"
     --threads "$DEFAULT_THREADS"
     --corpus "$DEFAULT_CORPUS"
@@ -117,6 +119,21 @@ run_build() {
   exec "$CLIENT_BIN" "${args[@]}"
 }
 
+run_upload() {
+  require_binary "$CLIENT_BIN"
+  require_file "$DEFAULT_STATE" "state"
+
+  local -a args=(
+    --mode upload
+    --host "$DEFAULT_SERVER_IP"
+    --port "$DEFAULT_PORT"
+    --threads "$DEFAULT_THREADS"
+    --state "$DEFAULT_STATE"
+  )
+
+  exec "$CLIENT_BIN" "${args[@]}"
+}
+
 run_search() {
   require_binary "$CLIENT_BIN"
   require_file "$DEFAULT_STATE" "state"
@@ -124,7 +141,7 @@ run_search() {
 
   local -a args=(
     --mode search
-    --host "$DEFAULT_CLIENT_IP"
+    --host "$DEFAULT_SERVER_IP"
     --port "$DEFAULT_PORT"
     --threads "$DEFAULT_THREADS"
     --state "$DEFAULT_STATE"
@@ -163,6 +180,9 @@ case "$cmd" in
     ;;
   build)
     run_build
+    ;;
+  upload)
+    run_upload
     ;;
   search)
     run_search

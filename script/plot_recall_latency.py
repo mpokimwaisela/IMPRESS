@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Plot recall vs latency from an existing CSV file."""
+"""Plot Recall@K vs latency from existing search benchmark CSV files."""
 
 from __future__ import annotations
 
 import argparse
 import csv
-import math
 from pathlib import Path
 
 from plot_bench import BasePlot, PlotStyle, Series, configure_matplotlib
@@ -13,23 +12,53 @@ from plot_bench import BasePlot, PlotStyle, Series, configure_matplotlib
 
 def parse_args() -> argparse.Namespace:
     repo_root = Path(__file__).resolve().parents[1]
-    default_csv = repo_root / "benchmark_results" / "search" / "latest" / "recall_latency.csv"
-    default_png = repo_root / "benchmark_results" / "search" / "latest" / "recall_latency.png"
+    default_search_csv = repo_root / "benchmarks" / "search" / "latest" / "recall_latency.csv"
+    default_search_png = repo_root / "benchmarks" / "search" / "latest" / "recall_latency.pdf"
+    default_compare_png = (
+        repo_root / "benchmarks" / "search_compare" / "latest" / "recall_latency.pdf"
+    )
+    default_msmarco_csv = (
+        repo_root / "benchmarks" / "search_msmarco" / "latest" / "recall_latency.csv"
+    )
 
     parser = argparse.ArgumentParser(
-        description="Plot recall vs latency from an existing CSV file."
+        description="Plot recall vs latency from existing benchmark CSV files."
     )
     parser.add_argument(
         "--csv-in",
-        required=True,
         help=(
-            "Input CSV with columns backend,n_probe,avg_total_ms,recall "
-            f"or n_probe,avg_total_ms,recall. Example: {default_csv}"
+            "Single-dataset CSV with columns backend,n_probe,avg_total_ms,recall. "
+            f"Example: {default_search_csv}"
         ),
     )
-    parser.add_argument("--png-out", default=str(default_png))
+    parser.add_argument(
+        "--deep-csv",
+        default=str(default_search_csv),
+        help="DEEP1B 10M recall/latency CSV for compare mode.",
+    )
+    parser.add_argument(
+        "--msmarco-csv",
+        default=str(default_msmarco_csv),
+        help="MS MARCO recall/latency CSV for compare mode.",
+    )
+    parser.add_argument(
+        "--png-out",
+        default=str(default_compare_png),
+        help=(
+            "Output PDF path. Defaults to the compare-plot location; "
+            f"single-dataset example output is {default_search_png}"
+        ),
+    )
     parser.add_argument("--k", type=int, default=10)
-    parser.add_argument("--title", default="Recall vs Latency")
+    parser.add_argument("--title", default="Recall@10 vs Latency")
+    parser.add_argument("--deep-title", default="(a) DEEP1B 10M")
+    parser.add_argument("--msmarco-title", default="(b) MS MARCO")
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "single", "compare"),
+        default="auto",
+        help="`single` plots one CSV, `compare` plots DEEP1B and MS MARCO side by side.",
+    )
     return parser.parse_args()
 
 
@@ -57,18 +86,12 @@ def read_csv(csv_path: Path) -> list[dict[str, float | str]]:
     return rows
 
 
-def probe_label(value: float) -> str:
-    if math.isfinite(value) and value.is_integer():
-        return f"{int(value)}"
-    return f"{value:g}"
-
-
 def backend_label(backend: str) -> str:
     if backend == "cpu":
         return "CPU"
     if backend == "pim":
         return "PIM"
-    return backend
+    return backend.upper()
 
 
 def backend_style(backend: str) -> Series:
@@ -76,21 +99,21 @@ def backend_style(backend: str) -> Series:
         return Series(
             label="CPU",
             values=[],
-            color="#D77447",
+            color="#356D9A",
             marker="o",
             linestyle="-",
-            linewidth=1.8,
-            markersize=4,
+            linewidth=3,
+            markersize=5,
         )
     if backend == "pim":
         return Series(
             label="PIM",
             values=[],
-            color="#4C78A8",
-            marker="s",
+            color="#D77447",
+            marker="^",
             linestyle="-",
-            linewidth=1.8,
-            markersize=4,
+            linewidth=3,
+            markersize=5,
         )
     return Series(
         label=backend_label(backend),
@@ -98,12 +121,85 @@ def backend_style(backend: str) -> Series:
         color="#2B2B2B",
         marker="o",
         linestyle="-",
-        linewidth=1.8,
-        markersize=4,
+        linewidth=3,
+        markersize=5,
     )
 
 
-def write_plot(rows: list[dict[str, float | str]], png_path: Path, title: str, k: int) -> bool:
+def ordered_backend_names(grouped: dict[str, list[dict[str, float | str]]]) -> list[str]:
+    return sorted(
+        grouped.keys(),
+        key=lambda backend: (
+            0 if backend == "cpu" else 1 if backend == "pim" else 2,
+            backend,
+        ),
+    )
+
+
+def recall_ylim(rows: list[dict[str, float | str]]) -> tuple[float, float]:
+    recalls = [float(row["recall"]) for row in rows]
+    lo = min(recalls)
+    hi = max(recalls)
+    span = hi - lo
+    margin = 0.02 if span > 0 else 0.05
+    margin = max(margin, span * 0.1)
+    return max(0.0, lo - margin), min(1.0, hi + margin)
+
+
+def draw_dataset_panel(
+    ax,
+    rows: list[dict[str, float | str]],
+    *,
+    dataset_title: str,
+    k: int,
+    style: PlotStyle,
+    show_legend: bool,
+) -> None:
+    grouped: dict[str, list[dict[str, float | str]]] = {}
+    for row in rows:
+        backend = str(row["backend"])
+        grouped.setdefault(backend, []).append(row)
+
+    ordered_backends = ordered_backend_names(grouped)
+
+    for backend in ordered_backends:
+        ordered_rows = sorted(
+            grouped[backend],
+            key=lambda row: (float(row["recall"]), float(row["avg_total_ms"])),
+        )
+        latencies = [float(row["avg_total_ms"]) for row in ordered_rows]
+        recalls = [float(row["recall"]) for row in ordered_rows]
+        series = backend_style(backend)
+
+        ax.plot(
+            latencies,
+            recalls,
+            marker=series.marker,
+            linestyle=series.linestyle,
+            linewidth=series.linewidth or style.linewidth,
+            color=series.color,
+            label=series.label,
+            markersize=series.markersize or style.markersize,
+        )
+
+    panel_plot = BasePlot(
+        title=dataset_title,
+        xlabel="Latency Avg (ms)",
+        ylabel=f"Recall@{k}",
+        style=style,
+    )
+    panel_plot.finish_axis(ax, title=dataset_title, grid_axis="both", legend=show_legend)
+    ylo, yhi = recall_ylim(rows)
+    ax.set_ylim(ylo, yhi)
+
+
+def write_single_plot(
+    rows: list[dict[str, float | str]],
+    png_path: Path,
+    *,
+    title: str,
+    k: int,
+) -> bool:
     try:
         import matplotlib.pyplot as plt
     except ImportError:
@@ -112,85 +208,107 @@ def write_plot(rows: list[dict[str, float | str]], png_path: Path, title: str, k
     configure_matplotlib()
     png_path.parent.mkdir(parents=True, exist_ok=True)
 
-    grouped: dict[str, list[dict[str, float | str]]] = {}
-    for row in rows:
-        backend = str(row["backend"])
-        grouped.setdefault(backend, []).append(row)
-
-    ordered_backends = sorted(
-        grouped.keys(),
-        key=lambda backend: (
-            0 if backend == "cpu" else 1 if backend == "pim" else 2,
-            backend,
-        ),
-    )
-
-    style = PlotStyle(
-        figsize=(10, 4.5),
-        grid_axis="both",
-        legend_ncol=max(1, len(ordered_backends)),
-    )
-    base_plot = BasePlot(
-        title=title,
-        xlabel=f"Recall@{k}",
-        ylabel="Latency Avg (ms)",
-        style=style,
-    )
-    fig, ax = base_plot.new_figure()
-
-    multi_backend = len(ordered_backends) > 1
-    for backend in ordered_backends:
-        ordered_rows = sorted(
-            grouped[backend],
-            key=lambda row: (float(row["recall"]), float(row["avg_total_ms"])),
-        )
-        recalls = [float(row["recall"]) for row in ordered_rows]
-        latencies = [float(row["avg_total_ms"]) for row in ordered_rows]
-        probes = [float(row["n_probe"]) for row in ordered_rows]
-        series = backend_style(backend)
-
-        ax.plot(
-            recalls,
-            latencies,
-            marker=series.marker,
-            linestyle=series.linestyle,
-            linewidth=series.linewidth or style.linewidth,
-            color=series.color,
-            label=series.label if multi_backend else "",
-            markersize=series.markersize or style.markersize,
-        )
-
-        for recall, latency, probe in zip(recalls, latencies, probes):
-            label = probe_label(probe)
-            if multi_backend:
-                label = f"{backend}:{label}"
-            ax.annotate(
-                label,
-                (recall, latency),
-                textcoords="offset points",
-                xytext=(6, 6),
-                fontsize=9,
-            )
-
-    base_plot.finish_axis(ax, grid_axis="both", legend=multi_backend)
-    base_plot.save(fig, png_path)
+    style = PlotStyle(figsize=(10, 4.5), grid_axis="both", legend_ncol=2)
+    fig, ax = plt.subplots(1, 1, figsize=style.figsize)
+    draw_dataset_panel(ax, rows, dataset_title=title, k=k, style=style, show_legend=True)
+    fig.tight_layout()
+    fig.savefig(png_path, dpi=style.dpi, bbox_inches="tight")
+    plt.close(fig)
     return True
+
+
+def write_compare_plot(
+    deep_rows: list[dict[str, float | str]],
+    msmarco_rows: list[dict[str, float | str]],
+    png_path: Path,
+    *,
+    title: str,
+    deep_title: str,
+    msmarco_title: str,
+    k: int,
+) -> bool:
+    try:
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return False
+
+    configure_matplotlib()
+    png_path.parent.mkdir(parents=True, exist_ok=True)
+
+    style = PlotStyle(figsize=(12, 5.5), grid_axis="both", legend_ncol=2)
+    fig, axes = plt.subplots(1, 2, figsize=style.figsize)
+
+    draw_dataset_panel(
+        axes[0],
+        deep_rows,
+        dataset_title=deep_title,
+        k=k,
+        style=style,
+        show_legend=True,
+    )
+    draw_dataset_panel(
+        axes[1],
+        msmarco_rows,
+        dataset_title=msmarco_title,
+        k=k,
+        style=style,
+        show_legend=False,
+    )
+
+    # fig.suptitle(title, y=0.99)
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
+    fig.savefig(png_path, dpi=style.dpi, bbox_inches="tight")
+    plt.close(fig)
+    return True
+
+
+def resolve_mode(args: argparse.Namespace) -> str:
+    if args.mode != "auto":
+        return args.mode
+    if args.csv_in:
+        return "single"
+    return "compare"
 
 
 def main() -> int:
     args = parse_args()
-    csv_path = Path(args.csv_in)
-    if not csv_path.exists():
-        raise FileNotFoundError(f"CSV input not found: {csv_path}")
-
-    rows = read_csv(csv_path)
+    mode = resolve_mode(args)
     png_path = Path(args.png_out)
 
-    if write_plot(rows, png_path, args.title, args.k):
+    if mode == "single":
+        if not args.csv_in:
+            raise ValueError("--csv-in is required in single mode")
+        csv_path = Path(args.csv_in)
+        if not csv_path.exists():
+            raise FileNotFoundError(f"CSV input not found: {csv_path}")
+        rows = read_csv(csv_path)
+        if write_single_plot(rows, png_path, title=args.title, k=args.k):
+            print(f"Wrote plot: {png_path}")
+        else:
+            print("matplotlib not installed; skipped PNG generation.")
+        return 0
+
+    deep_csv = Path(args.deep_csv)
+    msmarco_csv = Path(args.msmarco_csv)
+    if not deep_csv.exists():
+        raise FileNotFoundError(f"DEEP1B CSV input not found: {deep_csv}")
+    if not msmarco_csv.exists():
+        raise FileNotFoundError(f"MS MARCO CSV input not found: {msmarco_csv}")
+
+    deep_rows = read_csv(deep_csv)
+    msmarco_rows = read_csv(msmarco_csv)
+    if write_compare_plot(
+        deep_rows,
+        msmarco_rows,
+        png_path,
+        title=args.title,
+        deep_title=args.deep_title,
+        msmarco_title=args.msmarco_title,
+        k=args.k,
+    ):
         print(f"Wrote plot: {png_path}")
     else:
         print("matplotlib not installed; skipped PNG generation.")
-
     return 0
 
 

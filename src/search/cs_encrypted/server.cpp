@@ -1,14 +1,15 @@
 #include "enc_protocol.h"
 #include "enc_net_utils.h"
 
-#include "emvp/pim_accelerator.h"
-#include "emvp/slsn_mvp.h"
-#include "emvp/utils.h"
-#include "emvp/matrix.h"
+#include "pim_accelerator.h"
+#include "slsn_mvp.h"
+#include "utils.h"
+#include "mvp/matrix.h"
 
 #include "net_utils.h"
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -87,6 +88,8 @@ struct EncServerState {
   std::unique_ptr<emvp::SlsnMVP> mvp;
   std::unique_ptr<emvp::PimContext> pim;
   emvp::Matrix encoded_matrix;
+  std::vector<uint32_t> query_batch_buffer;
+  std::vector<uint32_t> response_batch_buffer;
   bool initialized = false;
 };
 
@@ -184,72 +187,108 @@ bool HandleEncSearch(int fd, EncServerState* state) {
 
   int32_t n_probe = 0;
   if (!ivf_cs::RecvI32(fd, &n_probe)) return false;
+  if (n_probe < 0) {
+    std::cerr << "Invalid EncSearch probe count: " << n_probe << "\n";
+    return false;
+  }
 
   size_t query_len = state->meta.n;
   size_t resp_len = static_cast<size_t>(state->meta.s) * state->meta.m;
-  (void)resp_len;
+  const size_t batch_query_len =
+      static_cast<size_t>(n_probe) * query_len;
+  const size_t batch_resp_len =
+      static_cast<size_t>(n_probe) * resp_len;
   double recv_ms = 0.0;
   double answer_ms = 0.0;
   double send_ms = 0.0;
+  double pim_total_ms = 0.0;
   double pim_pack_ms = 0.0;
   double pim_h2d_ms = 0.0;
+  double pim_d2h_prepare_ms = 0.0;
   double pim_kernel_ms = 0.0;
   double pim_d2h_ms = 0.0;
   double pim_reconstruct_ms = 0.0;
   double pim_unpack_ms = 0.0;
+  double pim_residual_ms = 0.0;
 
-  // Receive and process each encrypted query.
-  std::vector<std::vector<uint32_t>> responses;
-  responses.reserve(n_probe);
+  state->query_batch_buffer.resize(batch_query_len);
+  state->response_batch_buffer.resize(batch_resp_len);
 
-  for (int32_t pi = 0; pi < n_probe; ++pi) {
-    emvp::SlsnQuery query;
-    query.vec.resize(query_len);
-    const auto recv_start = std::chrono::high_resolution_clock::now();
-    if (!enc_ivf::RecvU32Buffer(fd, query.vec.data(), query_len)) {
-      std::cerr << "Failed to receive query " << pi << "\n";
+  const auto recv_start = std::chrono::high_resolution_clock::now();
+  if (batch_query_len > 0 &&
+      !enc_ivf::RecvU32Buffer(fd, state->query_batch_buffer.data(), batch_query_len)) {
+    std::cerr << "Failed to receive batched encrypted queries\n";
+    return false;
+  }
+  recv_ms = ElapsedMs(recv_start);
+
+  if (state->backend == AnswerBackend::kPim) {
+    if (!state->pim || !state->pim->IsLoaded()) {
+      std::cerr << "PIM backend selected but matrix is not loaded\n";
       return false;
     }
-    recv_ms += ElapsedMs(recv_start);
-
     const auto answer_start = std::chrono::high_resolution_clock::now();
-    std::vector<uint32_t> response;
     try {
-      if (state->backend == AnswerBackend::kPim) {
-        if (!state->pim || !state->pim->IsLoaded()) {
-          std::cerr << "PIM backend selected but matrix is not loaded\n";
-          return false;
-        }
-        response = state->pim->Answer(query.vec.data());
-        const auto timing = state->pim->LastAnswerTiming();
-        pim_pack_ms += static_cast<double>(timing.pack_query_ns) / 1'000'000.0;
-        pim_h2d_ms += static_cast<double>(timing.h2d_query_ns) / 1'000'000.0;
-        pim_kernel_ms += static_cast<double>(timing.kernel_ns) / 1'000'000.0;
-        pim_d2h_ms += static_cast<double>(timing.d2h_result_ns) / 1'000'000.0;
-        pim_reconstruct_ms +=
-            static_cast<double>(timing.result_reconstruct_ns) / 1'000'000.0;
-        pim_unpack_ms +=
-            static_cast<double>(timing.unpack_result_ns) / 1'000'000.0;
-      } else {
-        response = state->mvp->Answer(state->encoded_matrix, query);
+      if (n_probe > 0) {
+        state->pim->AnswerBatch(state->query_batch_buffer.data(),
+                                static_cast<uint32_t>(n_probe),
+                                state->response_batch_buffer.data());
+      }
+      const auto timing = state->pim->LastAnswerTiming();
+      pim_total_ms += static_cast<double>(timing.total_ns) / 1'000'000.0;
+      pim_pack_ms += static_cast<double>(timing.pack_query_ns) / 1'000'000.0;
+      pim_h2d_ms += static_cast<double>(timing.h2d_query_ns) / 1'000'000.0;
+      pim_d2h_prepare_ms +=
+          static_cast<double>(timing.d2h_prepare_ns) / 1'000'000.0;
+      pim_kernel_ms += static_cast<double>(timing.kernel_ns) / 1'000'000.0;
+      pim_d2h_ms += static_cast<double>(timing.d2h_result_ns) / 1'000'000.0;
+      pim_reconstruct_ms +=
+          static_cast<double>(timing.result_reconstruct_ns) / 1'000'000.0;
+      pim_unpack_ms +=
+          static_cast<double>(timing.unpack_result_ns) / 1'000'000.0;
+      const uint64_t accounted_ns =
+          timing.pack_query_ns + timing.h2d_query_ns + timing.d2h_prepare_ns +
+          timing.kernel_ns + timing.d2h_result_ns +
+          timing.result_reconstruct_ns + timing.unpack_result_ns;
+      if (timing.total_ns > accounted_ns) {
+        pim_residual_ms +=
+            static_cast<double>(timing.total_ns - accounted_ns) / 1'000'000.0;
       }
     } catch (const std::exception& ex) {
-      std::cerr << "Answer failed for probe " << pi << ": " << ex.what() << "\n";
+      std::cerr << "Batch answer failed: " << ex.what() << "\n";
       return false;
     }
-    answer_ms += ElapsedMs(answer_start);
-    responses.push_back(std::move(response));
+    answer_ms = ElapsedMs(answer_start);
+  } else {
+    const auto answer_start = std::chrono::high_resolution_clock::now();
+    try {
+      if (n_probe == 1) {
+        emvp::SlsnQuery query{state->query_batch_buffer};
+        std::vector<uint32_t> response =
+            state->mvp->Answer(state->encoded_matrix, query);
+        std::copy(response.begin(), response.end(),
+                  state->response_batch_buffer.begin());
+      } else if (n_probe > 1) {
+        state->mvp->AnswerBatch(state->encoded_matrix,
+                                state->query_batch_buffer.data(),
+                                static_cast<uint32_t>(n_probe),
+                                state->response_batch_buffer.data());
+      }
+    } catch (const std::exception& ex) {
+      std::cerr << "CPU batch answer failed: " << ex.what() << "\n";
+      return false;
+    }
+    answer_ms = ElapsedMs(answer_start);
   }
 
-  // Send EncSearchResult
   const auto send_start = std::chrono::high_resolution_clock::now();
   if (!ivf_cs::SendU32(fd, static_cast<uint32_t>(enc_ivf::MsgType::EncSearchResult)))
     return false;
   if (!ivf_cs::SendI32(fd, n_probe))
     return false;
-  for (const auto& resp : responses) {
-    if (!enc_ivf::SendU32Buffer(fd, resp.data(), resp.size()))
-      return false;
+  if (batch_resp_len > 0 &&
+      !enc_ivf::SendU32Buffer(fd, state->response_batch_buffer.data(), batch_resp_len)) {
+    return false;
   }
   send_ms = ElapsedMs(send_start);
 
@@ -266,12 +305,19 @@ bool HandleEncSearch(int fd, EncServerState* state) {
   }
   std::cout << "\n";
   if (state->backend == AnswerBackend::kPim && n_probe > 0) {
-    std::cout << "  pim_answer(ms): pack_query=" << pim_pack_ms
+    const double pim_non_kernel_ms = pim_total_ms - pim_kernel_ms;
+    std::cout << "  pim_answer(ms): total=" << pim_total_ms
+              << " non_kernel=" << pim_non_kernel_ms
+              << " pack_query=" << pim_pack_ms
               << " h2d_query=" << pim_h2d_ms
+              << " d2h_prepare=" << pim_d2h_prepare_ms
               << " kernel=" << pim_kernel_ms
               << " d2h_result=" << pim_d2h_ms
               << " result_reconstruct=" << pim_reconstruct_ms
               << " unpack=" << pim_unpack_ms
+              << " residual=" << pim_residual_ms
+              << " avg_total_per_probe="
+              << (pim_total_ms / static_cast<double>(n_probe))
               << " avg_kernel_per_probe="
               << (pim_kernel_ms / static_cast<double>(n_probe))
               << "\n";

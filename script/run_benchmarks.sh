@@ -4,40 +4,45 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_DIR="$ROOT_DIR/src"
 BUILD_DIR="$ROOT_DIR/build"
-RESULTS_DIR="$ROOT_DIR/benchmark_results/latest"
+RESULTS_DIR="$ROOT_DIR/benchmarks/pim"
 JSON_DIR="$RESULTS_DIR/json"
 PLOT_DIR="$RESULTS_DIR/plots"
 BENCH_BIN="$BUILD_DIR/emvp/slsn_mvp_bench"
 
 ENABLE_PIM="ON"
 BUILD_JOBS="$(nproc)"
-SIZE_FILTER='BM_(QueryDbPreset|AnswerDbPreset|DecodeDbPreset|PimAnswerDbPreset).*'
-SCALING_FILTER='BM_(AnswerThreadsScale|PimAnswerDpusScale).*'
+SIZE_FILTER='BM_(AnswerDbPreset|PimAnswerDbPreset).*'
+SCALING_FILTER='BM_PimAnswerDpusScale.*'
+TASKLET_FILTER='BM_PimTaskletScale.*'
+PROFILE_FILTER='BM_PimKernelProfile.*'
 SIZE_REPETITIONS="3"
 SCALING_REPETITIONS="3"
+TASKLET_REPETITIONS="3"
+PROFILE_REPETITIONS="1"
 SIZE_MIN_TIME="0.05"
 SCALING_MIN_TIME="0.05"
-OMP_PLACES_VALUE="cores"
-OMP_PROC_BIND_VALUE="close"
-OMP_DYNAMIC_VALUE="false"
+TASKLET_MIN_TIME="0.05"
+PROFILE_MIN_TIME="1x"
+SCALING_DB_GIB="1"
+PROFILE_DB_GIB="2"
+SCALING_DPU_COUNTS="64,128,256,509"
+TASKLET_COUNTS="1,2,4,8,12,16"
 
 usage() {
   cat <<EOF
 Usage:
   ./script/run_benchmarks.sh
 
-This script uses only the defaults defined inside:
-  /home/ubuntu/mpoki/IMPRESS/script/run_benchmarks.sh
-
 Current defaults:
-  src_dir=$SRC_DIR
-  build_dir=$BUILD_DIR
-  results_dir=$RESULTS_DIR
-  bench_bin=$BENCH_BIN
   enable_pim=$ENABLE_PIM
   build_jobs=$BUILD_JOBS
   size_repetitions=$SIZE_REPETITIONS
   scaling_repetitions=$SCALING_REPETITIONS
+  tasklet_repetitions=$TASKLET_REPETITIONS
+  scaling_db_gib=$SCALING_DB_GIB
+  profile_db_gib=$PROFILE_DB_GIB
+  scaling_dpu_counts=$SCALING_DPU_COUNTS
+  tasklet_counts=$TASKLET_COUNTS
 EOF
 }
 
@@ -96,24 +101,31 @@ if [[ ! -x "$BENCH_BIN" ]]; then
   exit 1
 fi
 
-export OMP_PLACES="$OMP_PLACES_VALUE"
-export OMP_PROC_BIND="$OMP_PROC_BIND_VALUE"
-export OMP_DYNAMIC="$OMP_DYNAMIC_VALUE"
+export EMVP_BENCH_SCALE_DB_GIB="$SCALING_DB_GIB"
+export EMVP_BENCH_DPU_COUNTS="$SCALING_DPU_COUNTS"
+export EMVP_BENCH_TASKLET_COUNTS="$TASKLET_COUNTS"
+export EMVP_BENCH_PROFILE_DB_GIB="$PROFILE_DB_GIB"
 
 SIZE_MIN_TIME="$(normalize_benchmark_time "$SIZE_MIN_TIME")"
 SCALING_MIN_TIME="$(normalize_benchmark_time "$SCALING_MIN_TIME")"
+TASKLET_MIN_TIME="$(normalize_benchmark_time "$TASKLET_MIN_TIME")"
 
 echo "Output directory: $RESULTS_DIR"
 
 run_group "$SIZE_FILTER" "$JSON_DIR/db_size.json" "$SIZE_REPETITIONS" "$SIZE_MIN_TIME"
 run_group "$SCALING_FILTER" "$JSON_DIR/scaling.json" "$SCALING_REPETITIONS" "$SCALING_MIN_TIME"
+run_group "$TASKLET_FILTER" "$JSON_DIR/tasklet.json" "$TASKLET_REPETITIONS" "$TASKLET_MIN_TIME"
+run_group "$PROFILE_FILTER" "$JSON_DIR/profile.json" "$PROFILE_REPETITIONS" "$PROFILE_MIN_TIME"
 
-python3 "$ROOT_DIR/script/plot_bench.py" \
+python3 "$ROOT_DIR/script/plot_pim_evaluation.py" \
   --results-dir "$JSON_DIR" \
   --output-dir "$PLOT_DIR"
 
 echo "JSON files:"
 echo "  $JSON_DIR/db_size.json"
 echo "  $JSON_DIR/scaling.json"
-echo "Plots and summary:"
-echo "  $PLOT_DIR"
+echo "  $JSON_DIR/tasklet.json"
+echo "  $JSON_DIR/profile.json"
+echo "Plots:"
+echo "  $PLOT_DIR/pim_evaluation.pdf"
+echo "  $PLOT_DIR/pim_evaluation.png"

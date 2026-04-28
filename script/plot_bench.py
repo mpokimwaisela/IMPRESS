@@ -342,7 +342,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--results-dir",
         type=Path,
-        default=repo_root / "benchmark_results" / "latest",
+        default=repo_root / "benchmarks" / "latest",
         help="Directory containing db_size/scaling data directly or under json/",
     )
     parser.add_argument(
@@ -358,7 +358,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=repo_root / "benchmark_results" / "latest" / "plots",
+        default=repo_root / "benchmarks" / "latest" / "plots",
         help="Directory for plots and summary files",
     )
     return parser.parse_args()
@@ -373,16 +373,16 @@ def configure_matplotlib() -> None:
         {
             "font.family": "serif",
             "font.serif": ["EB Garamond", "Garamond", "DejaVu Serif"],
-            "font.size": 11,
+            "font.size": 16,
             "text.color": "black",
             "axes.labelcolor": "black",
             "axes.edgecolor": "black",
             "axes.titlecolor": "black",
             "xtick.color": "black",
             "ytick.color": "black",
-            "axes.titlesize": 13,
-            "axes.labelsize": 11,
-            "legend.fontsize": 10,
+            "axes.titlesize": 16,
+            "axes.labelsize": 16,
+            "legend.fontsize": 16,
         }
     )
 
@@ -496,8 +496,21 @@ def label_db_size(db_gib: float) -> str:
     return f"{int(round(db_gib))}" if abs(db_gib - round(db_gib)) < 1e-6 else f"{db_gib:.1f}"
 
 
-def format_db_tick_label(plain_gib: float, encoded_gib: float) -> str:
-    return f"{label_db_size(plain_gib)} ({encoded_gib:.1f})"
+def format_db_tick_label(plain_gib: float) -> str:
+    return label_db_size(plain_gib)
+
+
+def collect_db_axis(*record_groups: Sequence[BenchRecord]) -> tuple[list[float], list[str]]:
+    labels_by_db: dict[float, str] = {}
+    for records in record_groups:
+        for record in records:
+            db_gib = record.metric("db_gib")
+            if not math.isfinite(db_gib):
+                continue
+            labels_by_db.setdefault(db_key(db_gib), format_db_tick_label(db_gib))
+
+    db_sizes = sorted(labels_by_db)
+    return db_sizes, [labels_by_db[size] for size in db_sizes]
 
 
 def annotate_bars(ax: plt.Axes, bars, suffix: str = "") -> None:
@@ -550,7 +563,7 @@ def plot_answer_size_comparison(
     rns_by_db = indexed_by_metric(pim_rns_records, "db_gib")
     db_sizes = sorted(set(cpu_by_db) & set(normal_by_db) & set(fixed_by_db) & set(rns_by_db))
     tick_labels = [
-        format_db_tick_label(cpu_by_db[size].metric("db_gib"), cpu_by_db[size].metric("encoded_gib"))
+        format_db_tick_label(cpu_by_db[size].metric("db_gib"))
         for size in db_sizes
     ]
 
@@ -565,7 +578,7 @@ def plot_answer_size_comparison(
 
     plot = GroupedBarPlot(
         title=f"Encrypted Matrix Vector Product ({dpu_label})",
-        xlabel="DB Size GiB [plaintext (encoded)]",
+        xlabel="DB Size",
         ylabel="Time (ms)",
         x_labels=tick_labels,
         series=[
@@ -597,7 +610,7 @@ def plot_online_breakdown(
     pim_by_db = indexed_by_metric(pim_records, "db_gib")
     db_sizes = sorted(set(query_by_db) & set(cpu_by_db) & set(decode_by_db) & set(pim_by_db))
     tick_labels = [
-        format_db_tick_label(cpu_by_db[size].metric("db_gib"), cpu_by_db[size].metric("encoded_gib"))
+        format_db_tick_label(cpu_by_db[size].metric("db_gib"))
         for size in db_sizes
     ]
 
@@ -608,7 +621,7 @@ def plot_online_breakdown(
 
     plot = StackedBarPlot(
         title="Online Breakdown: Query + Answer + Decode",
-        xlabel="DB Size GiB [plaintext (encoded)]",
+        xlabel="DB Size",
         ylabel="Time (ms)",
         x_labels=tick_labels,
         bars=[
@@ -650,54 +663,98 @@ def plot_online_breakdown(
     plot.save(fig, output_path)
 
 
-def plot_scaling(
+def plot_answer_scaling(
     output_path: Path,
     cpu_records: Sequence[BenchRecord],
-    pim_records: Sequence[BenchRecord],
+    pim_normal_records: Sequence[BenchRecord],
+    pim_fixed_records: Sequence[BenchRecord],
+    pim_rns_records: Sequence[BenchRecord],
+    pim_scale_records: Sequence[BenchRecord],
 ) -> None:
-    cpu_sorted = sorted(cpu_records, key=lambda record: record.metric("threads"))
-    pim_sorted = sorted(pim_records, key=lambda record: record.metric("nr_dpus"))
-    if not cpu_sorted or not pim_sorted:
-        raise ValueError("Scaling plot requires both CPU-thread and PIM-DPU benchmark families.")
+    db_sizes, tick_labels = collect_db_axis(
+        cpu_records,
+        pim_normal_records,
+        pim_fixed_records,
+        pim_rns_records,
+    )
+    pim_sorted = sorted(pim_scale_records, key=lambda record: record.metric("nr_dpus"))
+    if not db_sizes or not pim_sorted:
+        raise ValueError("Answer scaling plot requires DB-size families and PIM-DPU scaling data.")
 
-    cpu_threads = [int(round(record.metric("threads"))) for record in cpu_sorted]
-    cpu_times = [record.time_ms for record in cpu_sorted]
+    cpu_by_db = indexed_by_metric(cpu_records, "db_gib")
+    normal_by_db = indexed_by_metric(pim_normal_records, "db_gib")
+    fixed_by_db = indexed_by_metric(pim_fixed_records, "db_gib")
+    rns_by_db = indexed_by_metric(pim_rns_records, "db_gib")
+    db_positions = np.arange(len(db_sizes), dtype=float) + 0.5
+
     pim_dpus = [int(round(record.metric("nr_dpus"))) for record in pim_sorted]
     pim_times = [record.time_ms for record in pim_sorted]
     pim_kernel = [record.metric("kernel_ms") for record in pim_sorted]
-    cpu_positions = np.arange(len(cpu_threads), dtype=float) + 0.5
     pim_positions = np.arange(len(pim_dpus) + 1, dtype=float) + 0.5
     projected_position = float(pim_positions[-1])
     projected_dpus = 2560
     projected_total = power_law_projection(pim_dpus, pim_times, projected_dpus)
     projected_kernel = power_law_projection(pim_dpus, pim_kernel, projected_dpus)
 
-    style = PlotStyle(figsize=(10, 4.5), grid_axis="both")
-    fig, axes = plt.subplots(1, 2, figsize=style.figsize, sharey=True)
-    ax_cpu, ax_pim = axes
+    style = PlotStyle(figsize=(12, 5.5), grid_axis="both")
+    fig, axes = plt.subplots(1, 2, figsize=style.figsize)
+    ax_db, ax_pim = axes
 
     LinePlot(
-        "CPU Thread Scaling",
-        "OpenMP Threads",
+        "(a) Latency vs DB Size",
+        "DB Size",
         "Time (ms)",
-        cpu_positions,
-        [Series("Total", cpu_times, "#356D9A")],
+        db_positions,
+        [
+            Series(
+                "CPU",
+                [cpu_by_db[size].time_ms if size in cpu_by_db else math.nan for size in db_sizes],
+                "#356D9A",
+                marker="o",
+                markersize=5,
+                linewidth=3,
+            ),
+            Series(
+                "DPU Naive",
+                [normal_by_db[size].time_ms if size in normal_by_db else math.nan for size in db_sizes],
+                "#9FBE71",
+                marker="s",
+                markersize=5,
+                linewidth=3,
+            ),
+            Series(
+                "DPU Opt 17-bit",
+                [fixed_by_db[size].time_ms if size in fixed_by_db else math.nan for size in db_sizes],
+                "#D77447",
+                marker="^",
+                markersize=5,
+                linewidth=3,
+            ),
+            Series(
+                "DPU RNS",
+                [rns_by_db[size].time_ms if size in rns_by_db else math.nan for size in db_sizes],
+                "#7A2F15",
+                marker="D",
+                markersize=5,
+                linewidth=3,
+            ),
+        ],
         style,
-        xticks=cpu_positions,
-        xticklabels=[str(value) for value in cpu_threads],
-    ).draw(ax_cpu)
-    ax_cpu.set_xlim(0, cpu_positions[-1] + 0.5)
-    ax_cpu.spines["bottom"].set_bounds(*ax_cpu.get_xlim())
-    ax_cpu.legend().remove()
+        xticks=db_positions,
+        xticklabels=tick_labels,
+    ).draw(ax_db)
+    ax_db.set_xlim(0, db_positions[-1] + 0.5)
+    ax_db.spines["bottom"].set_bounds(*ax_db.get_xlim())
 
     LinePlot(
-        "PIM DPU Scaling",
+        # f"DPU Scaling at {label_db_size(pim_sorted[0].metric('db_gib'))} GiB DB",
+        f"(b) Latency vs DPU Count",
         "DPUs",
         "Time (ms)",
         pim_positions[:-1],
         [
-            Series("Total", pim_times, "#D77447", marker="o" ,linewidth=1.8),
-            Series("Kernel only", pim_kernel, "#7A2F15", marker="^", linestyle="--", linewidth=1.8),
+            Series("Total", pim_times, "#D77447", marker="o",markersize=5, linewidth=3),
+            Series("Kernel only", pim_kernel, "#7A2F15", marker="^",markersize=5, linestyle="--", linewidth=3),
         ],
         style,
         xticks=pim_positions,
@@ -708,7 +765,7 @@ def plot_scaling(
         [pim_times[-1], projected_total],
         color="#D77447",
         linestyle=":",
-        linewidth=1.8,
+        linewidth=3,
     )
     ax_pim.text(
         pim_positions[len(pim_dpus) - 1],
@@ -716,14 +773,14 @@ def plot_scaling(
         f"  {pim_times[-1]:.1f}",
         ha="left",
         va="center",
-        fontsize=6,
+        fontsize=10,
         color="black",
     )
     ax_pim.plot(
         [projected_position],
         [projected_total],
         marker="o",
-        markersize=4,
+        markersize=5,
         color="#D77447",
     )
     ax_pim.plot(
@@ -731,13 +788,13 @@ def plot_scaling(
         [pim_kernel[-1], projected_kernel],
         color="#7A2F15",
         linestyle=":",
-        linewidth=1.6,
+        linewidth=3,
     )
     ax_pim.plot(
         [projected_position],
         [projected_kernel],
         marker="^",
-        markersize=4,
+        markersize=5,
         color="#7A2F15",
     )
     ax_pim.text(
@@ -746,20 +803,13 @@ def plot_scaling(
         f"  {projected_total:.1f}",
         ha="left",
         va="center",
-        fontsize=6,
+        fontsize=10,
         color="black",
     )
     ax_pim.set_xlim(0, projected_position + 0.5)
     ax_pim.spines["bottom"].set_bounds(*ax_pim.get_xlim())
 
-    # cpu_speedup = safe_div(cpu_times[0], cpu_times[-1])
-    # pim_speedup = safe_div(pim_times[0], pim_times[-1])
-    # if math.isfinite(cpu_speedup):
-    #     ax_cpu.text(0.03, 0.94, f"{cpu_speedup:.1f}x", transform=ax_cpu.transAxes, va="top")
-    # if math.isfinite(pim_speedup):
-    #     ax_pim.text(0.03, 0.94, f"{pim_speedup:.1f}x", transform=ax_pim.transAxes, va="top")
-
-    fig.suptitle(f"Answer Scaling at {label_db_size(cpu_sorted[0].metric('db_gib'))} GiB DB")
+    # fig.suptitle("Answer Scaling")
     fig.tight_layout()
     fig.savefig(output_path, dpi=style.dpi, bbox_inches="tight")
     plt.close(fig)
@@ -920,7 +970,7 @@ def require_families(
         FAMILY_ANSWER_PIM_DB_NORMAL,
         FAMILY_ANSWER_PIM_DB_RNS,
     ]
-    required_scaling = [FAMILY_ANSWER_THREADS, FAMILY_ANSWER_DPUS]
+    required_scaling = [FAMILY_ANSWER_DPUS]
     missing = [
         family
         for family in [*required_db, *required_scaling]
@@ -961,9 +1011,12 @@ def main() -> None:
         db_families[FAMILY_DECODE_DB],
         db_families[FAMILY_ANSWER_PIM_DB],
     )
-    plot_scaling(
-        args.output_dir / "answer_scaling.png",
-        scaling_families[FAMILY_ANSWER_THREADS],
+    plot_answer_scaling(
+        args.output_dir / "answer_scaling.pdf",
+        db_families[FAMILY_ANSWER_CPU_DB],
+        db_families[FAMILY_ANSWER_PIM_DB_NORMAL],
+        db_families[FAMILY_ANSWER_PIM_DB],
+        db_families[FAMILY_ANSWER_PIM_DB_RNS],
         scaling_families[FAMILY_ANSWER_DPUS],
     )
     write_summary(
@@ -972,7 +1025,7 @@ def main() -> None:
         db_families[FAMILY_ANSWER_CPU_DB],
         db_families[FAMILY_DECODE_DB],
         db_families[FAMILY_ANSWER_PIM_DB],
-        scaling_families[FAMILY_ANSWER_THREADS],
+        scaling_families.get(FAMILY_ANSWER_THREADS, []),
         scaling_families[FAMILY_ANSWER_DPUS],
     )
 

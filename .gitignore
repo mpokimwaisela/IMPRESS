@@ -1,2 +1,7 @@
-data/*
+**/data/
 **/build/
+.vscode/
+.claude/
+**/benchmarks/
+
+__pycache__/

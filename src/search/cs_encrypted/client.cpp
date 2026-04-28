@@ -3,15 +3,15 @@
 #include "matrix_builder.h"
 #include "quantize.h"
 
-#include "assignment.h"
-#include "ivf_utils.h"
-#include "k_means.h"
+#include "balanced_kmeans.h"
+#include "centroid_index.h"
 #include "net_utils.h"
 #include "ranking.h"
 
-#include "emvp/slsn_mvp.h"
-#include "emvp/matrix.h"
-#include "emvp/utils.h"
+#include "ring_slsn_mvp.h"
+#include "slsn_mvp.h"
+#include "mvp/matrix.h"
+#include "utils.h"
 
 #include "bruteforce.h"
 #include "io_utils.h"
@@ -19,6 +19,7 @@
 #include "timing_utils.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -86,6 +87,200 @@ struct BuildState {
   std::vector<float>    centroids;
 };
 
+struct DecodeReplayDump {
+  uint32_t query_index = 0;
+  uint32_t probe_index = 0;
+  std::vector<uint32_t> response;
+  emvp::SlsnAux aux;
+};
+
+struct StageTotals {
+  double copy_ms = 0.0;
+  double coarse_ms = 0.0;
+  double quantize_ms = 0.0;
+  double extend_ms = 0.0;
+  double query_ms = 0.0;
+  double send_ms = 0.0;
+  double recv_ms = 0.0;
+  double decode_ms = 0.0;
+  double rank_ms = 0.0;
+  double total_ms = 0.0;
+  double query_eval_mask_ms = 0.0;
+  double query_dual_matvec_ms = 0.0;
+  double decode_core_ms = 0.0;
+  double decode_extract_ms = 0.0;
+};
+
+double PercentileMs(std::vector<double> values, double percentile) {
+  if (values.empty()) {
+    return 0.0;
+  }
+  if (percentile <= 0.0) {
+    return *std::min_element(values.begin(), values.end());
+  }
+  if (percentile >= 100.0) {
+    return *std::max_element(values.begin(), values.end());
+  }
+  std::sort(values.begin(), values.end());
+  const double position =
+      (percentile / 100.0) * static_cast<double>(values.size() - 1);
+  const size_t lower = static_cast<size_t>(std::floor(position));
+  const size_t upper = static_cast<size_t>(std::ceil(position));
+  const double weight = position - static_cast<double>(lower);
+  if (lower == upper) {
+    return values[lower];
+  }
+  return values[lower] + (values[upper] - values[lower]) * weight;
+}
+
+StageTotals AverageStageTotals(const std::vector<StageTotals>& all,
+                               size_t begin_index) {
+  StageTotals avg;
+  if (begin_index >= all.size()) {
+    return avg;
+  }
+  const double denom = static_cast<double>(all.size() - begin_index);
+  for (size_t i = begin_index; i < all.size(); ++i) {
+    avg.copy_ms += all[i].copy_ms;
+    avg.coarse_ms += all[i].coarse_ms;
+    avg.quantize_ms += all[i].quantize_ms;
+    avg.extend_ms += all[i].extend_ms;
+    avg.query_ms += all[i].query_ms;
+    avg.send_ms += all[i].send_ms;
+    avg.recv_ms += all[i].recv_ms;
+    avg.decode_ms += all[i].decode_ms;
+    avg.rank_ms += all[i].rank_ms;
+    avg.total_ms += all[i].total_ms;
+  avg.query_eval_mask_ms += all[i].query_eval_mask_ms;
+  avg.query_dual_matvec_ms += all[i].query_dual_matvec_ms;
+  avg.decode_core_ms += all[i].decode_core_ms;
+  avg.decode_extract_ms += all[i].decode_extract_ms;
+  }
+  avg.copy_ms /= denom;
+  avg.coarse_ms /= denom;
+  avg.quantize_ms /= denom;
+  avg.extend_ms /= denom;
+  avg.query_ms /= denom;
+  avg.send_ms /= denom;
+  avg.recv_ms /= denom;
+  avg.decode_ms /= denom;
+  avg.rank_ms /= denom;
+  avg.total_ms /= denom;
+  avg.query_eval_mask_ms /= denom;
+  avg.query_dual_matvec_ms /= denom;
+  avg.decode_core_ms /= denom;
+  avg.decode_extract_ms /= denom;
+  return avg;
+}
+
+void PrintStageTotals(const char* label, const StageTotals& avg) {
+  std::cout << label << " stages(ms): copy=" << avg.copy_ms
+            << " coarse=" << avg.coarse_ms
+            << " quant=" << avg.quantize_ms
+            << " extend=" << avg.extend_ms
+            << " query=" << avg.query_ms
+            << " send=" << avg.send_ms
+            << " recv=" << avg.recv_ms
+            << " decode=" << avg.decode_ms
+            << " rank=" << avg.rank_ms
+            << " total=" << avg.total_ms << "\n";
+}
+
+void PrintQueryInternals(const char* label, const StageTotals& avg) {
+  std::cout << label << " query internals(ms): dual_matvec="
+            << avg.query_dual_matvec_ms
+            << " eval_mask=" << avg.query_eval_mask_ms << "\n";
+  std::cout << label << " decode internals(ms): core="
+            << avg.decode_core_ms
+            << " extract=" << avg.decode_extract_ms << "\n";
+}
+
+std::string EncodedMatrixPathForState(const std::string& state_path) {
+  return state_path + ".encoded.bin";
+}
+
+void SaveDecodeReplayDump(const std::string& path,
+                          uint32_t query_index,
+                          uint32_t probe_index,
+                          const uint32_t* response,
+                          size_t response_len,
+                          const emvp::SlsnAux& aux) {
+  constexpr uint32_t kMagic = 0x44525031u;  // DRP1
+  constexpr uint32_t kVersion = 1u;
+
+  std::ofstream out(path, std::ios::binary);
+  if (!out) {
+    throw std::runtime_error("Failed to open decode replay dump: " + path);
+  }
+
+  const uint32_t response_count = static_cast<uint32_t>(response_len);
+  const uint32_t coeff_count = static_cast<uint32_t>(aux.coeff.size());
+  const uint32_t mask_count = static_cast<uint32_t>(aux.masks.size());
+
+  out.write(reinterpret_cast<const char*>(&kMagic), sizeof(kMagic));
+  out.write(reinterpret_cast<const char*>(&kVersion), sizeof(kVersion));
+  out.write(reinterpret_cast<const char*>(&query_index), sizeof(query_index));
+  out.write(reinterpret_cast<const char*>(&probe_index), sizeof(probe_index));
+  out.write(reinterpret_cast<const char*>(&response_count), sizeof(response_count));
+  out.write(reinterpret_cast<const char*>(&coeff_count), sizeof(coeff_count));
+  out.write(reinterpret_cast<const char*>(&mask_count), sizeof(mask_count));
+  out.write(reinterpret_cast<const char*>(response),
+            static_cast<std::streamsize>(response_count * sizeof(uint32_t)));
+  out.write(reinterpret_cast<const char*>(aux.coeff.data()),
+            static_cast<std::streamsize>(coeff_count * sizeof(uint32_t)));
+  out.write(reinterpret_cast<const char*>(aux.masks.data()),
+            static_cast<std::streamsize>(mask_count * sizeof(uint32_t)));
+  if (!out) {
+    throw std::runtime_error("Failed writing decode replay dump: " + path);
+  }
+}
+
+DecodeReplayDump LoadDecodeReplayDump(const std::string& path) {
+  constexpr uint32_t kMagic = 0x44525031u;  // DRP1
+  constexpr uint32_t kVersion = 1u;
+
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    throw std::runtime_error("Failed to open decode replay dump: " + path);
+  }
+
+  uint32_t magic = 0;
+  uint32_t version = 0;
+  DecodeReplayDump dump;
+  uint32_t response_count = 0;
+  uint32_t coeff_count = 0;
+  uint32_t mask_count = 0;
+
+  in.read(reinterpret_cast<char*>(&magic), sizeof(magic));
+  in.read(reinterpret_cast<char*>(&version), sizeof(version));
+  in.read(reinterpret_cast<char*>(&dump.query_index), sizeof(dump.query_index));
+  in.read(reinterpret_cast<char*>(&dump.probe_index), sizeof(dump.probe_index));
+  in.read(reinterpret_cast<char*>(&response_count), sizeof(response_count));
+  in.read(reinterpret_cast<char*>(&coeff_count), sizeof(coeff_count));
+  in.read(reinterpret_cast<char*>(&mask_count), sizeof(mask_count));
+  if (!in) {
+    throw std::runtime_error("Failed reading decode replay dump header: " + path);
+  }
+  if (magic != kMagic || version != kVersion) {
+    throw std::runtime_error("Invalid decode replay dump format: " + path);
+  }
+
+  dump.response.resize(response_count);
+  dump.aux.coeff.resize(coeff_count);
+  dump.aux.masks.resize(mask_count);
+
+  in.read(reinterpret_cast<char*>(dump.response.data()),
+          static_cast<std::streamsize>(dump.response.size() * sizeof(uint32_t)));
+  in.read(reinterpret_cast<char*>(dump.aux.coeff.data()),
+          static_cast<std::streamsize>(dump.aux.coeff.size() * sizeof(uint32_t)));
+  in.read(reinterpret_cast<char*>(dump.aux.masks.data()),
+          static_cast<std::streamsize>(dump.aux.masks.size() * sizeof(uint32_t)));
+  if (!in) {
+    throw std::runtime_error("Failed reading decode replay dump payload: " + path);
+  }
+  return dump;
+}
+
 void SaveBuildState(const std::string& path, const BuildState& st) {
   std::ofstream out(path, std::ios::binary);
   if (!out) throw std::runtime_error("Failed to open state file: " + path);
@@ -144,6 +339,56 @@ BuildState LoadBuildState(const std::string& path) {
   return st;
 }
 
+void SaveEncodedMatrix(const std::string& path, const emvp::Matrix& encoded) {
+  std::ofstream out(path, std::ios::binary);
+  if (!out) throw std::runtime_error("Failed to open encoded matrix file: " + path);
+
+  out.write(reinterpret_cast<const char*>(&encoded.rows), sizeof(encoded.rows));
+  out.write(reinterpret_cast<const char*>(&encoded.cols), sizeof(encoded.cols));
+  out.write(reinterpret_cast<const char*>(encoded.data.data()),
+            encoded.data.size() * sizeof(uint32_t));
+}
+
+emvp::Matrix LoadEncodedMatrix(const std::string& path,
+                               uint32_t expected_rows,
+                               uint32_t expected_cols) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) throw std::runtime_error("Failed to open encoded matrix file: " + path);
+
+  uint32_t rows = 0;
+  uint32_t cols = 0;
+  in.read(reinterpret_cast<char*>(&rows), sizeof(rows));
+  in.read(reinterpret_cast<char*>(&cols), sizeof(cols));
+  if (!in) {
+    throw std::runtime_error("Failed reading encoded matrix header: " + path);
+  }
+  if (rows != expected_rows || cols != expected_cols) {
+    throw std::runtime_error("Encoded matrix shape mismatch in " + path);
+  }
+
+  emvp::Matrix encoded(rows, cols);
+  in.read(reinterpret_cast<char*>(encoded.data.data()),
+          encoded.data.size() * sizeof(uint32_t));
+  if (!in) {
+    throw std::runtime_error("Failed reading encoded matrix payload: " + path);
+  }
+  return encoded;
+}
+
+enc_ivf::EncIvfMeta BuildMetaFromState(const BuildState& st) {
+  enc_ivf::EncIvfMeta meta;
+  meta.m = st.m;
+  meta.n = st.n;
+  meta.s = st.s;
+  meta.b = st.b;
+  meta.p = st.p;
+  meta.K = st.K;
+  meta.D = st.D;
+  meta.l = st.l;
+  meta.k_crypto = st.k_crypto;
+  return meta;
+}
+
 // ---- Protocol send helpers -------------------------------------------------
 
 void SendEncUploadMatrix(int fd, const enc_ivf::EncIvfMeta& meta,
@@ -165,15 +410,39 @@ void SendEncSearch(int fd, int n_probe,
     throw std::runtime_error("Failed to send EncSearch type");
   if (!ivf_cs::SendI32(fd, static_cast<int32_t>(n_probe)))
     throw std::runtime_error("Failed to send n_probe");
-  for (const auto& q : queries) {
-    if (!enc_ivf::SendU32Buffer(fd, q.vec.data(), q.vec.size()))
-      throw std::runtime_error("Failed to send encrypted query");
+
+  if (n_probe < 0 || static_cast<size_t>(n_probe) != queries.size()) {
+    throw std::runtime_error("EncSearch query batch size mismatch");
   }
+  if (queries.empty()) {
+    return;
+  }
+
+  const size_t query_len = queries.front().vec.size();
+  for (const auto& q : queries) {
+    if (q.vec.size() != query_len) {
+      throw std::runtime_error("Encrypted queries must have identical lengths");
+    }
+  }
+
+  std::vector<uint32_t> flat_queries(static_cast<size_t>(n_probe) * query_len);
+  for (int i = 0; i < n_probe; ++i) {
+    std::memcpy(flat_queries.data() + static_cast<size_t>(i) * query_len,
+                queries[static_cast<size_t>(i)].vec.data(),
+                query_len * sizeof(uint32_t));
+  }
+  if (!enc_ivf::SendU32Buffer(fd, flat_queries.data(), flat_queries.size()))
+    throw std::runtime_error("Failed to send encrypted query batch");
 }
 
 struct EncSearchResponse {
-  int32_t n_probe;
-  std::vector<std::vector<uint32_t>> responses;
+  int32_t n_probe = 0;
+  uint32_t resp_size = 0;
+  std::vector<uint32_t> responses;
+
+  const uint32_t* ResponseData(int32_t probe_index) const {
+    return responses.data() + static_cast<size_t>(probe_index) * resp_size;
+  }
 };
 
 EncSearchResponse RecvEncSearchResult(int fd, uint32_t resp_size) {
@@ -188,11 +457,14 @@ EncSearchResponse RecvEncSearchResult(int fd, uint32_t resp_size) {
   if (!ivf_cs::RecvI32(fd, &result.n_probe))
     throw std::runtime_error("Failed reading response n_probe");
 
-  result.responses.resize(result.n_probe);
-  for (int32_t pi = 0; pi < result.n_probe; ++pi) {
-    result.responses[pi].resize(resp_size);
-    if (!enc_ivf::RecvU32Buffer(fd, result.responses[pi].data(), resp_size))
-      throw std::runtime_error("Failed reading encrypted response");
+  result.resp_size = resp_size;
+  if (result.n_probe < 0) {
+    throw std::runtime_error("Invalid negative response n_probe");
+  }
+  if (result.n_probe > 0) {
+    result.responses.resize(static_cast<size_t>(result.n_probe) * resp_size);
+    if (!enc_ivf::RecvU32Buffer(fd, result.responses.data(), result.responses.size()))
+      throw std::runtime_error("Failed reading encrypted response batch");
   }
   return result;
 }
@@ -227,18 +499,19 @@ int main(int argc, char** argv) {
   std::string state_path = "enc_ivf_state.bin";
 
   int n_clusters = -1;
-  int target_list_size = 1000;
-  int n_probe = 8;
+  constexpr int n_probe = 1;
   int k = 10;
   int max_queries = -1;
   int max_corpus = -1;
-  int max_plaintext_width = 32768;
-  int rebalance_iters = 4;
+  int decode_replay_iterations = 100;
+  int dump_query_index = 0;
+  int dump_probe_index = 0;
   int threads = 0;
   int64_t seed = 42;
-  float max_imbalance = 0.25f;
+  float max_imbalance = 0.05f;
   bool measure_recall = false;
-  bool balanced_clustering = false;
+  std::string decode_replay_dump_path;
+  std::string decode_replay_input_path;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -252,19 +525,21 @@ int main(int argc, char** argv) {
     else if (arg == "--centroids" && i + 1 < argc)        centroids_path = argv[++i];
     else if (arg == "--state" && i + 1 < argc)            state_path = argv[++i];
     else if (arg == "--n-clusters" && i + 1 < argc)       n_clusters = std::stoi(argv[++i]);
-    else if (arg == "--target-list-size" && i + 1 < argc) target_list_size = std::stoi(argv[++i]);
-    else if (arg == "--n-probe" && i + 1 < argc)          n_probe = std::stoi(argv[++i]);
     else if (arg == "--k" && i + 1 < argc)                k = std::stoi(argv[++i]);
     else if (arg == "--max-queries" && i + 1 < argc)      max_queries = std::stoi(argv[++i]);
     else if (arg == "--max-corpus" && i + 1 < argc)       max_corpus = std::stoi(argv[++i]);
-    else if (arg == "--max-plaintext-width" && i + 1 < argc)
-                                                          max_plaintext_width = std::stoi(argv[++i]);
-    else if (arg == "--rebalance-iters" && i + 1 < argc)  rebalance_iters = std::stoi(argv[++i]);
+    else if (arg == "--decode-replay-iterations" && i + 1 < argc)
+                                                          decode_replay_iterations = std::stoi(argv[++i]);
+    else if (arg == "--dump-query-index" && i + 1 < argc) dump_query_index = std::stoi(argv[++i]);
+    else if (arg == "--dump-probe-index" && i + 1 < argc) dump_probe_index = std::stoi(argv[++i]);
     else if (arg == "--threads" && i + 1 < argc)          threads = std::stoi(argv[++i]);
     else if (arg == "--max-imbalance" && i + 1 < argc)    max_imbalance = std::stof(argv[++i]);
     else if (arg == "--seed" && i + 1 < argc)             seed = std::stoll(argv[++i]);
+    else if (arg == "--decode-replay-dump" && i + 1 < argc)
+                                                          decode_replay_dump_path = argv[++i];
+    else if (arg == "--decode-replay-input" && i + 1 < argc)
+                                                          decode_replay_input_path = argv[++i];
     else if (arg == "--measure-recall")                    measure_recall = true;
-    else if (arg == "--balanced-clustering")               balanced_clustering = true;
   }
 
   try {
@@ -286,48 +561,31 @@ int main(int argc, char** argv) {
       auto corpus = LoadF32Matrix(corpus_path, &n_samples, &dim, max_corpus);
 
       if (n_clusters <= 0) {
-        const int size_based_clusters =
-            CalculateOptimalClusters(n_samples, target_list_size);
-        n_clusters = CalculateEncryptedOptimalClusters(
-            n_samples, dim, target_list_size, max_plaintext_width);
-        if (n_clusters != size_based_clusters && max_plaintext_width > 0) {
-          std::cout << "Auto cluster cap: reduced from " << size_based_clusters
-                    << " to " << n_clusters
-                    << " to keep plaintext width <= " << max_plaintext_width
-                    << "\n";
-        }
+        n_clusters = SqrtPow2Clusters(n_samples);
+        std::cout << "Auto clusters: sqrt(" << n_samples
+                  << ") floored to previous power of 2 -> " << n_clusters
+                  << "\n";
       }
 
       std::cout << "Corpus: " << n_samples << " x " << dim
                 << "  Clusters: " << n_clusters << "\n";
 
-      // 2. Train k-means
+      // 2. Balanced k-means (penalty-based BKM+ + greedy rebalance)
       Timer timer;
-      KMeansQuantizer quantizer(n_clusters, dim);
-      quantizer.TrainSubsampled(corpus, n_samples);
-      std::cout << "K-means training: " << timer.ElapsedMs() << " ms\n";
+      BalancedKMeansOptions bk_opts;
+      bk_opts.eps = max_imbalance;
+      bk_opts.seed = seed;
+      bk_opts.verbose = true;
+      BalancedKMeansResult bk =
+          BalancedKMeans(corpus, n_samples, dim, n_clusters, bk_opts);
+      std::vector<int> assignments = std::move(bk.assignments);
+      std::cout << "Balanced k-means: " << timer.ElapsedMs() << " ms (cap="
+                << bk.max_cluster_size << ")\n";
 
-      // 3. Assign vectors
-      std::cout << "Assigning corpus vectors to centroids...\n";
-      timer.Reset();
-      auto assignments = AssignVectorsToCentroids(
-          corpus, n_samples, dim, quantizer.centroids(), n_clusters);
-      std::cout << "Vector assignment: " << timer.ElapsedMs() << " ms\n";
+      CentroidIndex centroid_index(n_clusters, dim);
+      centroid_index.SetCentroids(bk.centroids);
 
-      if (balanced_clustering) {
-        std::cout << "Rebalancing clusters with max imbalance "
-                  << max_imbalance << " for up to "
-                  << rebalance_iters << " iterations...\n";
-        timer.Reset();
-        auto balanced = AdvancedCentroidSelection::RebalanceClustering(
-            corpus, n_samples, dim, quantizer.centroids(), assignments,
-            max_imbalance, rebalance_iters);
-        quantizer.SetCentroids(balanced.first);
-        assignments = std::move(balanced.second);
-        std::cout << "Cluster rebalance: " << timer.ElapsedMs() << " ms\n";
-      }
-
-      WriteF32Matrix(centroids_out, quantizer.centroids(), n_clusters, dim);
+      WriteF32Matrix(centroids_out, centroid_index.centroids(), n_clusters, dim);
       std::cout << "Saved centroids to " << centroids_out << "\n";
 
       // 4. Build IVF matrix (input vectors are assumed pre-normalized)
@@ -384,14 +642,31 @@ int main(int argc, char** argv) {
       params.k = derived.k;  params.l = derived.l;
       params.n = derived.n;  params.m = derived.m;
 
-      emvp::SlsnMVP mvp(params);
+      emvp::RingSlsnMVP mvp(params);
       emvp::SecretKey sk = mvp.KeyGen(seed);
       auto tdm_mask = mvp.GenerateTDM(sk);
       auto encoded = mvp.Encode(sk, plaintext_matrix, tdm_mask);
       std::cout << "EMVP encode: " << timer.ElapsedMs() << " ms\n";
-      std::cout << "Encoded matrix: " << encoded.rows << " x " << encoded.cols
-                << " (" << (static_cast<double>(encoded.rows) * encoded.cols * 4)
-                   / (1024.0 * 1024.0) << " MiB)\n";
+
+      // Size expansion: raw corpus -> padded plaintext -> encrypted matrix.
+      const double MiB = 1024.0 * 1024.0;
+      const double raw_bytes    = static_cast<double>(n_samples) * dim * 4.0;
+      const double padded_bytes = static_cast<double>(ivf_data.M_max)
+                                  * static_cast<double>(KD) * 4.0;
+      const double enc_bytes    = static_cast<double>(encoded.rows)
+                                  * static_cast<double>(encoded.cols) * 4.0;
+      std::cout << "\n=== SIZE EXPANSION ===\n"
+                << "Raw corpus          : " << n_samples << " x " << dim
+                << " f32 = " << raw_bytes / MiB << " MiB\n"
+                << "Padded plaintext    : " << ivf_data.M_max << " x ("
+                << ivf_data.K << "*" << ivf_data.D << ") u32 = "
+                << padded_bytes / MiB << " MiB  (x"
+                << padded_bytes / raw_bytes << " vs raw)\n"
+                << "Encoded (encrypted) : " << encoded.rows << " x "
+                << encoded.cols << " u32 = " << enc_bytes / MiB
+                << " MiB  (x" << enc_bytes / padded_bytes
+                << " EMVP overhead, x" << enc_bytes / raw_bytes
+                << " vs raw)\n\n";
 
       // 8. Save build state
       BuildState bs;
@@ -402,26 +677,109 @@ int main(int argc, char** argv) {
       bs.K = ivf_data.K;  bs.D = ivf_data.D;  bs.M_max = ivf_data.M_max;
       bs.cluster_sizes = ivf_data.cluster_sizes;
       bs.id_map_flat = ivf_data.id_map_flat;
-      bs.centroids = quantizer.centroids();
+      bs.centroids = centroid_index.centroids();
       SaveBuildState(state_path, bs);
       std::cout << "Saved build state to " << state_path << "\n";
+      const std::string encoded_path = EncodedMatrixPathForState(state_path);
+      SaveEncodedMatrix(encoded_path, encoded);
+      std::cout << "Saved encoded matrix to " << encoded_path << "\n";
 
       // 9. Upload to server
       timer.Reset();
       int fd = ivf_cs::ConnectTcp(host, port);
       if (fd < 0) throw std::runtime_error("Failed to connect to server");
 
-      enc_ivf::EncIvfMeta meta;
-      meta.m = derived.m;  meta.n = derived.n;
-      meta.s = derived.s;  meta.b = derived.b;
-      meta.p = qp.p;
-      meta.K = ivf_data.K;  meta.D = ivf_data.D;
-      meta.l = derived.l;  meta.k_crypto = derived.k;
-
+      enc_ivf::EncIvfMeta meta = BuildMetaFromState(bs);
       SendEncUploadMatrix(fd, meta, encoded);
       close(fd);
       std::cout << "Upload to server: " << timer.ElapsedMs() << " ms\n";
       std::cout << "Build complete.\n";
+
+    } else if (mode == "upload") {
+      if (state_path.empty())
+        throw std::runtime_error("--mode upload requires --state");
+
+      auto bs = LoadBuildState(state_path);
+      const std::string encoded_path = EncodedMatrixPathForState(state_path);
+      auto encoded = LoadEncodedMatrix(encoded_path, bs.m, bs.n);
+      std::cout << "Loaded upload artifact: state=" << state_path
+                << " encoded=" << encoded_path
+                << " matrix=" << encoded.rows << " x " << encoded.cols << "\n";
+
+      Timer timer;
+      int fd = ivf_cs::ConnectTcp(host, port);
+      if (fd < 0) throw std::runtime_error("Failed to connect to server");
+
+      const auto meta = BuildMetaFromState(bs);
+      SendEncUploadMatrix(fd, meta, encoded);
+      close(fd);
+      std::cout << "Upload to server: " << timer.ElapsedMs() << " ms\n";
+      std::cout << "Upload complete.\n";
+
+    } else if (mode == "decode-replay") {
+      if (state_path.empty()) {
+        throw std::runtime_error("--mode decode-replay requires --state");
+      }
+      if (decode_replay_input_path.empty()) {
+        throw std::runtime_error(
+            "--mode decode-replay requires --decode-replay-input");
+      }
+      if (decode_replay_iterations <= 0) {
+        throw std::runtime_error("--decode-replay-iterations must be > 0");
+      }
+
+      auto bs = LoadBuildState(state_path);
+      emvp::SlsnParams params(bs.p);
+      params.m = bs.m;
+      params.n = bs.n;
+      params.l = bs.l;
+      params.k = bs.k_crypto;
+      params.s = bs.s;
+      params.b = bs.b;
+
+      emvp::RingSlsnMVP mvp(params);
+      emvp::SecretKey sk = mvp.KeyGen(bs.seed);
+      auto dump = LoadDecodeReplayDump(decode_replay_input_path);
+
+      if (dump.response.size() < static_cast<size_t>(bs.s) * bs.m) {
+        throw std::runtime_error("Decode replay dump response is too short");
+      }
+      if (dump.aux.coeff.size() < bs.s || dump.aux.masks.size() < bs.m) {
+        throw std::runtime_error("Decode replay dump aux dimensions are invalid");
+      }
+
+      // Warm once before timing.
+      volatile uint64_t checksum_sink = 0;
+      {
+        auto warm = mvp.Decode(sk, dump.response, dump.aux);
+        if (!warm.empty()) {
+          checksum_sink += warm.front();
+          checksum_sink += warm.back();
+        }
+      }
+
+      std::vector<double> samples_ms;
+      samples_ms.reserve(static_cast<size_t>(decode_replay_iterations));
+      for (int it = 0; it < decode_replay_iterations; ++it) {
+        Timer timer;
+        auto decoded = mvp.Decode(sk, dump.response, dump.aux);
+        const double elapsed_ms = timer.ElapsedMs();
+        samples_ms.push_back(elapsed_ms);
+        if (!decoded.empty()) {
+          checksum_sink += decoded[static_cast<size_t>(it) % decoded.size()];
+        }
+      }
+
+      const double avg_ms =
+          std::accumulate(samples_ms.begin(), samples_ms.end(), 0.0) /
+          static_cast<double>(samples_ms.size());
+      std::cout << "Decode replay: query=" << dump.query_index
+                << " probe=" << dump.probe_index
+                << " iterations=" << decode_replay_iterations << "\n";
+      std::cout << "Decode replay stats(ms): avg=" << avg_ms
+                << " median=" << PercentileMs(samples_ms, 50.0)
+                << " p95=" << PercentileMs(samples_ms, 95.0) << "\n";
+      std::cout << "Decode replay checksum: " << checksum_sink << "\n";
 
     } else if (mode == "search") {
       if (state_path.empty())
@@ -441,7 +799,7 @@ int main(int argc, char** argv) {
       params.l = bs.l;  params.k = bs.k_crypto;
       params.s = bs.s;  params.b = bs.b;
 
-      emvp::SlsnMVP mvp(params);
+      emvp::RingSlsnMVP mvp(params);
       emvp::SecretKey sk = mvp.KeyGen(bs.seed);
 
       enc_ivf::QuantParams qp = enc_ivf::DefaultQuantParams(static_cast<int>(bs.D));
@@ -455,8 +813,8 @@ int main(int argc, char** argv) {
         n_queries_total = max_queries;
 
       // 4. Setup centroid search
-      KMeansQuantizer quantizer(static_cast<int>(bs.K), static_cast<int>(bs.D));
-      quantizer.SetCentroids(bs.centroids);
+      CentroidIndex centroid_index(static_cast<int>(bs.K), static_cast<int>(bs.D));
+      centroid_index.SetCentroids(bs.centroids);
 
       // 5. Optional: load truth for recall measurement
       std::vector<std::vector<int>> qrels;
@@ -488,6 +846,7 @@ int main(int argc, char** argv) {
 
       uint32_t resp_size = static_cast<uint32_t>(bs.s) * bs.m;
       double recall_sum = 0.0;
+      double mrr_sum = 0.0;
       int recall_count = 0;
       double avg_copy_ms = 0.0;
       double avg_coarse_ms = 0.0;
@@ -501,6 +860,11 @@ int main(int argc, char** argv) {
       double avg_total_ms = 0.0;
       double avg_query_eval_mask_ms = 0.0;
       double avg_query_dual_matvec_ms = 0.0;
+      double avg_decode_core_ms = 0.0;
+      double avg_decode_extract_ms = 0.0;
+      std::vector<StageTotals> query_stage_totals;
+      query_stage_totals.reserve(n_queries_total);
+      bool decode_replay_dump_saved = false;
 
       for (int qi = 0; qi < n_queries_total; ++qi) {
         Timer query_timer;
@@ -513,7 +877,7 @@ int main(int argc, char** argv) {
 
         // (b) Find probe clusters
         stage_timer.Reset();
-        auto probe_clusters = quantizer.Search(q, n_probe);
+        auto probe_clusters = centroid_index.Search(q, n_probe);
         int actual_probes = static_cast<int>(probe_clusters.size());
         const double coarse_ms = stage_timer.ElapsedMs();
 
@@ -543,12 +907,6 @@ int main(int argc, char** argv) {
         stage_timer.Reset();
         auto [batch_queries, batch_aux] = mvp.QueryBatch(sk, extended_queries);
         query_build_ms += stage_timer.ElapsedMs();
-        for (auto& aux : batch_aux) {
-          query_eval_mask_ms +=
-              static_cast<double>(aux.timing.eval_mask_ns) / 1'000'000.0;
-          query_dual_matvec_ms +=
-              static_cast<double>(aux.timing.dual_matvec_ns) / 1'000'000.0;
-        }
         enc_queries = std::move(batch_queries);
         aux_list = std::move(batch_aux);
 
@@ -562,20 +920,73 @@ int main(int argc, char** argv) {
         auto result = RecvEncSearchResult(fd, resp_size);
         const double recv_ms = stage_timer.ElapsedMs();
 
+        if (!decode_replay_dump_path.empty() && !decode_replay_dump_saved &&
+            qi == dump_query_index) {
+          if (dump_probe_index < 0 || dump_probe_index >= actual_probes) {
+            throw std::runtime_error("Requested dump probe index is out of range");
+          }
+          SaveDecodeReplayDump(
+              decode_replay_dump_path,
+              static_cast<uint32_t>(qi),
+              static_cast<uint32_t>(dump_probe_index),
+              result.ResponseData(dump_probe_index),
+              result.resp_size,
+              aux_list[static_cast<size_t>(dump_probe_index)]);
+          decode_replay_dump_saved = true;
+          std::cout << "Wrote decode replay dump: "
+                    << decode_replay_dump_path << "\n";
+        }
+
         // (g) Decode and extract scores
         stage_timer.Reset();
         std::vector<int32_t> candidate_ids;
         std::vector<int32_t> candidate_scores;
+        double decode_core_ms = 0.0;
+        double decode_extract_ms = 0.0;
+        if (actual_probes == 1) {
+          Timer decode_probe_timer;
+          auto decoded = mvp.Decode(sk, result.responses, aux_list[0]);
+          decode_core_ms += decode_probe_timer.ElapsedMs();
 
-        for (int pi = 0; pi < actual_probes; ++pi) {
-          auto decoded = mvp.Decode(sk, result.responses[pi], aux_list[pi]);
-
-          int c = probe_clusters[pi];
-          uint32_t sz = bs.cluster_sizes[c];
+          Timer extract_probe_timer;
+          const int c = probe_clusters[0];
+          const uint32_t sz = bs.cluster_sizes[c];
           for (uint32_t row = 0; row < sz; ++row) {
-            int32_t orig_id = bs.id_map_flat[static_cast<size_t>(c) * bs.M_max + row];
+            int32_t orig_id =
+                bs.id_map_flat[static_cast<size_t>(c) * bs.M_max + row];
             candidate_ids.push_back(orig_id);
-            candidate_scores.push_back(enc_ivf::FpToSignedScore(decoded[row], bs.p));
+            candidate_scores.push_back(
+                enc_ivf::FpToSignedScore(decoded[row], bs.p));
+          }
+          decode_extract_ms += extract_probe_timer.ElapsedMs();
+        } else {
+          std::vector<uint32_t> decoded_batch(
+              static_cast<size_t>(actual_probes) * bs.m, 0u);
+          {
+            Timer decode_batch_timer;
+            mvp.DecodeBatch(sk,
+                            result.responses.data(),
+                            static_cast<uint32_t>(actual_probes),
+                            result.resp_size,
+                            aux_list,
+                            decoded_batch.data());
+            decode_core_ms += decode_batch_timer.ElapsedMs();
+          }
+
+          for (int pi = 0; pi < actual_probes; ++pi) {
+            Timer extract_probe_timer;
+            int c = probe_clusters[pi];
+            uint32_t sz = bs.cluster_sizes[c];
+            const uint32_t* decoded =
+                decoded_batch.data() + static_cast<size_t>(pi) * bs.m;
+            for (uint32_t row = 0; row < sz; ++row) {
+              int32_t orig_id =
+                  bs.id_map_flat[static_cast<size_t>(c) * bs.M_max + row];
+              candidate_ids.push_back(orig_id);
+              candidate_scores.push_back(
+                  enc_ivf::FpToSignedScore(decoded[row], bs.p));
+            }
+            decode_extract_ms += extract_probe_timer.ElapsedMs();
           }
         }
         const double decode_ms = stage_timer.ElapsedMs();
@@ -599,6 +1010,23 @@ int main(int argc, char** argv) {
         avg_total_ms += query_ms;
         avg_query_eval_mask_ms += query_eval_mask_ms;
         avg_query_dual_matvec_ms += query_dual_matvec_ms;
+        avg_decode_core_ms += decode_core_ms;
+        avg_decode_extract_ms += decode_extract_ms;
+        query_stage_totals.push_back(
+            StageTotals{copy_ms,
+                        coarse_ms,
+                        quantize_ms,
+                        extend_ms,
+                        query_build_ms,
+                        send_ms,
+                        recv_ms,
+                        decode_ms,
+                        rank_ms,
+                        query_ms,
+                        query_eval_mask_ms,
+                        query_dual_matvec_ms,
+                        decode_core_ms,
+                        decode_extract_ms});
 
         if (qi == n_queries_total - 1 || qi < 3) {
           std::cout << "Query " << qi << ": total=" << query_ms << " ms\n";
@@ -614,6 +1042,9 @@ int main(int argc, char** argv) {
           std::cout << "  query internals(ms): dual_matvec="
                     << query_dual_matvec_ms
                     << " eval_mask=" << query_eval_mask_ms << "\n";
+          std::cout << "  decode internals(ms): core="
+                    << decode_core_ms
+                    << " extract=" << decode_extract_ms << "\n";
         }
 
         // (i) Recall measurement
@@ -621,41 +1052,72 @@ int main(int argc, char** argv) {
           const auto& truth = qrels[qi];
           if (!truth.empty()) {
             recall_sum += RecallAtK(ranked, truth, k);
+            mrr_sum += MRRAtK(ranked, truth, k);
             recall_count++;
           }
         } else if (use_bf && static_cast<size_t>(qi) < truth_ids.size()) {
           recall_sum += RecallAtK(ranked, truth_ids[qi], k);
+          mrr_sum += MRRAtK(ranked, truth_ids[qi], k);
           recall_count++;
         }
       }
 
       close(fd);
 
-      if (n_queries_total > 0) {
-        const double denom = static_cast<double>(n_queries_total);
-        std::cout << "Average stages(ms): copy=" << (avg_copy_ms / denom)
-                  << " coarse=" << (avg_coarse_ms / denom)
-                  << " quant=" << (avg_quantize_ms / denom)
-                  << " extend=" << (avg_extend_ms / denom)
-                  << " query=" << (avg_query_ms / denom)
-                  << " send=" << (avg_send_ms / denom)
-                  << " recv=" << (avg_recv_ms / denom)
-                  << " decode=" << (avg_decode_ms / denom)
-                  << " rank=" << (avg_rank_ms / denom)
-                  << " total=" << (avg_total_ms / denom) << "\n";
-        std::cout << "Average query internals(ms): dual_matvec="
-                  << (avg_query_dual_matvec_ms / denom)
-                  << " eval_mask=" << (avg_query_eval_mask_ms / denom) << "\n";
+      if (!decode_replay_dump_path.empty() && !decode_replay_dump_saved) {
+        throw std::runtime_error(
+            "Failed to save decode replay dump for the requested query/probe");
       }
 
-      if (recall_count > 0) {
-        std::cout << "Recall@" << k << " = "
-                  << (recall_sum / static_cast<double>(recall_count)) << "\n";
+      if (n_queries_total > 0) {
+        const double denom = static_cast<double>(n_queries_total);
+        const StageTotals avg_all{avg_copy_ms / denom,
+                                  avg_coarse_ms / denom,
+                                  avg_quantize_ms / denom,
+                                  avg_extend_ms / denom,
+                                  avg_query_ms / denom,
+                                  avg_send_ms / denom,
+                                  avg_recv_ms / denom,
+                                  avg_decode_ms / denom,
+                                  avg_rank_ms / denom,
+                                  avg_total_ms / denom,
+                                  avg_query_eval_mask_ms / denom,
+                                  avg_query_dual_matvec_ms / denom,
+                                  avg_decode_core_ms / denom,
+                                  avg_decode_extract_ms / denom};
+        PrintStageTotals("Average", avg_all);
+        PrintQueryInternals("Average", avg_all);
+
+        const size_t steady_begin = query_stage_totals.size() > 1u ? 1u : 0u;
+        const StageTotals avg_steady =
+            AverageStageTotals(query_stage_totals, steady_begin);
+        PrintStageTotals("Steady-state average", avg_steady);
+        PrintQueryInternals("Steady-state average", avg_steady);
+
+        std::vector<double> steady_total_ms;
+        steady_total_ms.reserve(query_stage_totals.size() - steady_begin);
+        for (size_t i = steady_begin; i < query_stage_totals.size(); ++i) {
+          steady_total_ms.push_back(query_stage_totals[i].total_ms);
+        }
+        std::cout << "Steady-state latency(ms): median="
+                  << PercentileMs(steady_total_ms, 50.0)
+                  << " p95=" << PercentileMs(steady_total_ms, 95.0)
+                  << " samples=" << steady_total_ms.size()
+                  << " warmup_discarded=" << steady_begin << "\n";
+      }
+
+      if (n_queries_total > 0) {
+        // bge.py divides by total queries (len(gt)), not just queries with truth.
+        const double denom_q = static_cast<double>(n_queries_total);
+        std::cout << "Recall@" << k << " = " << (recall_sum / denom_q)
+                  << " (queries with truth: " << recall_count << "/"
+                  << n_queries_total << ")\n";
+        std::cout << "MRR@" << k << " = " << (mrr_sum / denom_q) << "\n";
       }
       std::cout << "Search complete.\n";
 
     } else {
-      throw std::runtime_error("Use --mode build or --mode search");
+      throw std::runtime_error("Use --mode build, --mode upload, or --mode search");
     }
   } catch (const std::exception& ex) {
     std::cerr << "Error: " << ex.what() << "\n";

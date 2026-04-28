@@ -6,36 +6,44 @@ CLIENT_BIN="$ROOT_DIR/build/search/cs_encrypted_client"
 SERVER_BIN="$ROOT_DIR/build/search/cs_encrypted_server"
 PLOT_SCRIPT="$ROOT_DIR/script/plot_recall_latency.py"
 
-DEFAULT_SERVER_MODE="localhost"  # "localhost" or "remote"
-DEFAULT_LOCAL_IP="127.0.0.1"
-DEFAULT_LOCAL_PORT="9091"
-DEFAULT_CPU_IP="127.0.0.1"
-DEFAULT_CPU_PORT="9091"
-DEFAULT_PIM_IP="127.0.0.1"
-DEFAULT_PIM_PORT="9091"
-DEFAULT_THREADS="$(nproc)"
-DEFAULT_BACKENDS=("cpu" "pim")
-DEFAULT_PIM_DPUS="0"
-DEFAULT_PIM_BINARY="$ROOT_DIR/build/dpu_gemv_rns_pack8_seqread.bin"
+DEFAULT_SERVER_MODE="${SEARCH_BENCH_SERVER_MODE:-localhost}"  # "localhost" or "remote"
+DEFAULT_LOCAL_IP="${SEARCH_BENCH_LOCAL_IP:-127.0.0.1}"
+DEFAULT_LOCAL_PORT="${SEARCH_BENCH_LOCAL_PORT:-9091}"
+DEFAULT_CPU_IP="${SEARCH_BENCH_CPU_IP:-172.28.30.129}" #Cervino-2.maas
+DEFAULT_CPU_PORT="${SEARCH_BENCH_CPU_PORT:-9091}"
+DEFAULT_PIM_IP="${SEARCH_BENCH_PIM_IP:-172.28.100.133}" #Muveran-1.maas
+DEFAULT_PIM_PORT="${SEARCH_BENCH_PIM_PORT:-9091}"
+DEFAULT_THREADS="${SEARCH_BENCH_THREADS:-$(nproc)}"
+#DEFAULT_THREADS="16"
+DEFAULT_PIM_DPUS="${SEARCH_BENCH_PIM_DPUS:-0}"
+DEFAULT_PIM_BINARY="${SEARCH_BENCH_PIM_BINARY:-$ROOT_DIR/build/dpu_gemv_batched_fermat.bin}"
 
-DEFAULT_CORPUS="$ROOT_DIR/data/deep1B/base.10M.fbin"
-DEFAULT_QUERIES="$ROOT_DIR/data/deep1B/query.public.10K.fbin"
-DEFAULT_STATE="$ROOT_DIR/data/deep1B/enc_ivf_state.bin"
-DEFAULT_CENTROIDS_OUT="$ROOT_DIR/data/deep1B/enc_ivf_centroids.f32"
-DEFAULT_QRELS=""
+DEFAULT_CORPUS="${SEARCH_BENCH_CORPUS:-$ROOT_DIR/data/deep1B/base.10M.fbin}"
+DEFAULT_QUERIES="${SEARCH_BENCH_QUERIES:-$ROOT_DIR/data/deep1B/query.public.10K.fbin}"
+DEFAULT_STATE="${SEARCH_BENCH_STATE:-$ROOT_DIR/data/deep1B/enc_ivf_state.bin}"
+DEFAULT_CENTROIDS_OUT="${SEARCH_BENCH_CENTROIDS_OUT:-$ROOT_DIR/data/deep1B/enc_ivf_centroids.f32}"
+DEFAULT_QRELS="${SEARCH_BENCH_QRELS:-}"
 
-DEFAULT_N_CLUSTERS="128"
-DEFAULT_MAX_IMBALANCE="0.25"
-DEFAULT_REBALANCE_ITERS="4"
-DEFAULT_BALANCED_CLUSTERING="1"
+DEFAULT_N_CLUSTERS="${SEARCH_BENCH_N_CLUSTERS:-128}"
+DEFAULT_MAX_IMBALANCE="${SEARCH_BENCH_MAX_IMBALANCE:-0.25}"
+DEFAULT_REBALANCE_ITERS="${SEARCH_BENCH_REBALANCE_ITERS:-4}"
+DEFAULT_BALANCED_CLUSTERING="${SEARCH_BENCH_BALANCED_CLUSTERING:-1}"
 
-DEFAULT_K="10"
-DEFAULT_MAX_QUERIES="50"
-DEFAULT_N_PROBES="1 2 4 8"
-DEFAULT_OUT_DIR="$ROOT_DIR/benchmark_results/search/latest"
-DEFAULT_CSV_OUT="$DEFAULT_OUT_DIR/recall_latency.csv"
-DEFAULT_PNG_OUT="$DEFAULT_OUT_DIR/recall_latency.png"
-DEFAULT_TITLE="Recall@10 vs Latency"
+DEFAULT_K="${SEARCH_BENCH_K:-10}"
+DEFAULT_MAX_QUERIES="${SEARCH_BENCH_MAX_QUERIES:-50}"
+DEFAULT_N_PROBES="${SEARCH_BENCH_N_PROBES:-1 2 4 8}"
+DEFAULT_MEASURE_RECALL="${SEARCH_BENCH_MEASURE_RECALL:-1}"
+DEFAULT_OUT_DIR="${SEARCH_BENCH_OUT_DIR:-$ROOT_DIR/benchmarks/search/latest}"
+DEFAULT_CSV_OUT="${SEARCH_BENCH_CSV_OUT:-$DEFAULT_OUT_DIR/recall_latency.csv}"
+DEFAULT_PNG_OUT="${SEARCH_BENCH_PNG_OUT:-$DEFAULT_OUT_DIR/recall_latency.png}"
+DEFAULT_TITLE="${SEARCH_BENCH_TITLE:-Recall@10 vs Latency}"
+DEFAULT_LOG_DIR="${SEARCH_BENCH_LOG_DIR:-$DEFAULT_OUT_DIR/logs}"
+
+if [[ -n "${SEARCH_BENCH_BACKENDS:-}" ]]; then
+  read -r -a DEFAULT_BACKENDS <<< "${SEARCH_BENCH_BACKENDS//,/ }"
+else
+  DEFAULT_BACKENDS=("cpu" "pim")
+fi
 
 SERVER_PID=""
 SERVER_LOG=""
@@ -70,6 +78,7 @@ Current defaults:
   rebalance_iters=$DEFAULT_REBALANCE_ITERS
   k=$DEFAULT_K
   max_queries=$DEFAULT_MAX_QUERIES
+  measure_recall=$DEFAULT_MEASURE_RECALL
   n_probes=$DEFAULT_N_PROBES
   csv_out=$DEFAULT_CSV_OUT
   png_out=$DEFAULT_PNG_OUT
@@ -92,6 +101,14 @@ require_binary() {
     echo "Missing $label: $path" >&2
     exit 1
   fi
+}
+
+encoded_matrix_path() {
+  printf '%s.encoded.bin' "$DEFAULT_STATE"
+}
+
+have_upload_artifacts() {
+  [[ -f "$DEFAULT_STATE" && -f "$(encoded_matrix_path)" ]]
 }
 
 parse_probe_values() {
@@ -159,10 +176,6 @@ stop_local_server() {
     wait "$SERVER_PID" 2>/dev/null || true
   fi
   SERVER_PID=""
-
-  if [[ -n "$SERVER_LOG" && -f "$SERVER_LOG" ]]; then
-    rm -f "$SERVER_LOG"
-  fi
   SERVER_LOG=""
 }
 
@@ -209,7 +222,8 @@ start_local_server() {
     exit 1
   fi
 
-  SERVER_LOG="$(mktemp)"
+  SERVER_LOG="$DEFAULT_LOG_DIR/server_${backend}.log"
+  : > "$SERVER_LOG"
   local -a args=(
     --port "$port"
     --threads "$DEFAULT_THREADS"
@@ -222,7 +236,7 @@ start_local_server() {
   fi
 
   echo "[server] start backend=$backend mode=localhost port=$port"
-  "$SERVER_BIN" "${args[@]}" >"$SERVER_LOG" 2>&1 &
+  stdbuf -oL -eL "$SERVER_BIN" "${args[@]}" > >(tee "$SERVER_LOG") 2>&1 &
   SERVER_PID=$!
   wait_for_local_server "$backend" "$port"
 }
@@ -234,9 +248,11 @@ run_build_upload() {
   local build_log
   host="$(endpoint_host "$backend")"
   port="$(endpoint_port "$backend")"
-  build_log="$(mktemp)"
+  build_log="$DEFAULT_LOG_DIR/build_${backend}.log"
+  : > "$build_log"
 
   echo "[build] backend=$backend host=$host port=$port"
+  echo "[upload] backend=$backend host=$host port=$port source=build"
 
   local -a args=(
     --mode build
@@ -258,11 +274,35 @@ run_build_upload() {
   if ! "$CLIENT_BIN" "${args[@]}" >"$build_log" 2>&1; then
     echo "Build/upload failed for backend=$backend" >&2
     cat "$build_log" >&2
-    rm -f "$build_log"
     exit 1
   fi
+}
 
-  rm -f "$build_log"
+run_upload_only() {
+  local backend="$1"
+  local host
+  local port
+  local upload_log
+  host="$(endpoint_host "$backend")"
+  port="$(endpoint_port "$backend")"
+  upload_log="$DEFAULT_LOG_DIR/upload_${backend}.log"
+  : > "$upload_log"
+
+  echo "[upload] backend=$backend host=$host port=$port"
+
+  local -a args=(
+    --mode upload
+    --host "$host"
+    --port "$port"
+    --threads "$DEFAULT_THREADS"
+    --state "$DEFAULT_STATE"
+  )
+
+  if ! "$CLIENT_BIN" "${args[@]}" >"$upload_log" 2>&1; then
+    echo "Upload failed for backend=$backend" >&2
+    cat "$upload_log" >&2
+    exit 1
+  fi
 }
 
 collect_backend() {
@@ -283,30 +323,48 @@ collect_backend() {
     --queries "$DEFAULT_QUERIES"
     --k "$DEFAULT_K"
     --max-queries "$DEFAULT_MAX_QUERIES"
-    --measure-recall
   )
 
-  if [[ -n "$DEFAULT_QRELS" ]]; then
-    common_args+=(--qrels "$DEFAULT_QRELS")
-  else
-    common_args+=(--corpus "$DEFAULT_CORPUS")
+  if [[ "$DEFAULT_MEASURE_RECALL" == "1" ]]; then
+    common_args+=(--measure-recall)
+    if [[ -n "$DEFAULT_QRELS" ]]; then
+      common_args+=(--qrels "$DEFAULT_QRELS")
+    else
+      common_args+=(--corpus "$DEFAULT_CORPUS")
+    fi
   fi
 
   for n_probe in "${PROBES[@]}"; do
     echo "[collect] backend=$backend n_probe=$n_probe"
     local tmp_log
-    tmp_log="$(mktemp)"
+    tmp_log="$DEFAULT_LOG_DIR/search_${backend}_nprobe${n_probe}.log"
+    : > "$tmp_log"
 
-    if ! "$CLIENT_BIN" "${common_args[@]}" --n-probe "$n_probe" >"$tmp_log" 2>&1; then
+    if ! "$CLIENT_BIN" "${common_args[@]}" --n-probe "$n_probe" 2>&1 | tee "$tmp_log"; then
       echo "Search failed for backend=$backend n_probe=$n_probe" >&2
       cat "$tmp_log" >&2
-      rm -f "$tmp_log"
       exit 1
     fi
 
     local parsed
     if ! parsed="$(
       awk '
+        /Steady-state average stages\(ms\):/ {
+          for (i = 1; i <= NF; ++i) {
+            if ($i ~ /^total=/) {
+              split($i, parts, "=")
+              steady_latency = parts[2]
+            }
+          }
+        }
+        /Steady-state latency\(ms\):/ {
+          for (i = 1; i <= NF; ++i) {
+            if ($i ~ /^p95=/) {
+              split($i, parts, "=")
+              p95_latency = parts[2]
+            }
+          }
+        }
         /Average stages\(ms\):/ {
           for (i = 1; i <= NF; ++i) {
             if ($i ~ /^total=/) {
@@ -318,24 +376,37 @@ collect_backend() {
         /Recall@[0-9]+ =/ {
           recall = $3
         }
+        /MRR@[0-9]+ =/ {
+          mrr = $3
+        }
         END {
-          if (latency == "" || recall == "") {
+          if (steady_latency != "") {
+            latency = steady_latency
+          }
+          if (latency == "" || p95_latency == "") {
             exit 1
           }
-          printf "%s,%s\n", latency, recall
+          printf "%s,%s,%s,%s\n", latency, p95_latency, recall, mrr
         }
       ' "$tmp_log"
     )"; then
-      echo "Failed to parse latency/recall for backend=$backend n_probe=$n_probe" >&2
+      echo "Failed to parse latency stats for backend=$backend n_probe=$n_probe" >&2
       cat "$tmp_log" >&2
       rm -f "$tmp_log"
       exit 1
     fi
 
-    local avg_total_ms recall
-    IFS=, read -r avg_total_ms recall <<< "$parsed"
-    printf '%s,%s,%s,%s\n' "$backend" "$n_probe" "$avg_total_ms" "$recall" >> "$DEFAULT_CSV_OUT"
-    rm -f "$tmp_log"
+    local avg_total_ms p95_ms recall mrr
+    IFS=, read -r avg_total_ms p95_ms recall mrr <<< "$parsed"
+    if [[ "$DEFAULT_MEASURE_RECALL" == "1" ]]; then
+      printf '%s,%s,%s,%s,%s,%s\n' \
+        "$backend" "$n_probe" "$avg_total_ms" "$p95_ms" "$recall" "$mrr" \
+        >> "$DEFAULT_CSV_OUT"
+    else
+      printf '%s,%s,%s,%s\n' \
+        "$backend" "$n_probe" "$avg_total_ms" "$p95_ms" \
+        >> "$DEFAULT_CSV_OUT"
+    fi
   done
 }
 
@@ -364,8 +435,18 @@ fi
 
 parse_probe_values "$DEFAULT_N_PROBES"
 
-mkdir -p "$(dirname "$DEFAULT_CSV_OUT")" "$(dirname "$DEFAULT_PNG_OUT")"
-printf 'backend,n_probe,avg_total_ms,recall\n' > "$DEFAULT_CSV_OUT"
+mkdir -p "$(dirname "$DEFAULT_CSV_OUT")" "$(dirname "$DEFAULT_PNG_OUT")" "$DEFAULT_LOG_DIR"
+if [[ "$DEFAULT_MEASURE_RECALL" == "1" ]]; then
+  printf 'backend,n_probe,avg_total_ms,p95_ms,recall,mrr\n' > "$DEFAULT_CSV_OUT"
+else
+  printf 'backend,n_probe,avg_total_ms,p95_ms\n' > "$DEFAULT_CSV_OUT"
+fi
+
+build_done=0
+if have_upload_artifacts; then
+  echo "[reuse] using existing build artifacts state=$DEFAULT_STATE encoded=$(encoded_matrix_path)"
+  build_done=1
+fi
 
 for backend in "${DEFAULT_BACKENDS[@]}"; do
   echo "[backend] $backend mode=$DEFAULT_SERVER_MODE endpoint=$(endpoint_host "$backend"):$(endpoint_port "$backend")"
@@ -374,18 +455,26 @@ for backend in "${DEFAULT_BACKENDS[@]}"; do
   else
     echo "[server] expect-remote backend=$backend endpoint=$(endpoint_host "$backend"):$(endpoint_port "$backend")"
   fi
-  run_build_upload "$backend"
+  if [[ "$build_done" -eq 0 ]]; then
+    run_build_upload "$backend"
+    build_done=1
+  else
+    run_upload_only "$backend"
+  fi
   collect_backend "$backend"
   if [[ "$DEFAULT_SERVER_MODE" == "localhost" ]]; then
     stop_local_server
   fi
 done
 
-python3 "$PLOT_SCRIPT" \
-  --csv-in "$DEFAULT_CSV_OUT" \
-  --png-out "$DEFAULT_PNG_OUT" \
-  --k "$DEFAULT_K" \
-  --title "$DEFAULT_TITLE"
-
 echo "CSV: $DEFAULT_CSV_OUT"
-echo "Plot: $DEFAULT_PNG_OUT"
+if [[ "$DEFAULT_MEASURE_RECALL" == "1" ]]; then
+  python3 "$PLOT_SCRIPT" \
+    --csv-in "$DEFAULT_CSV_OUT" \
+    --png-out "$DEFAULT_PNG_OUT" \
+    --k "$DEFAULT_K" \
+    --title "$DEFAULT_TITLE"
+  echo "Plot: $DEFAULT_PNG_OUT"
+else
+  echo "Plot skipped: SEARCH_BENCH_MEASURE_RECALL=0"
+fi
