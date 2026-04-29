@@ -76,13 +76,15 @@ void ConfigureOpenMpThreads(int threads) {
 
 double QueryPrepMs(const StageTotals& totals) {
   return totals.copy_ms + totals.coarse_ms + totals.quantize_ms +
-         totals.extend_ms + totals.query_ms + totals.decode_ms;
+         totals.extend_ms + totals.query_ms;
 }
 
 void PrintClientStageTotals(const char* label, const StageTotals& totals) {
-  std::cout << label << " stages(ms): query_prep=" << QueryPrepMs(totals)
+  std::cout << label << " stages(ms): total=" << totals.total_ms
+            << " query_prep=" << QueryPrepMs(totals)
             << " send=" << totals.send_ms
             << " recv=" << totals.recv_ms
+            << " decode=" << totals.decode_ms
             << " ranking=" << totals.rank_ms << "\n";
 }
 
@@ -296,6 +298,7 @@ int main(int argc, char** argv) {
   std::string centroids_out;
   std::string centroids_path;
   std::string state_path = "impress_state.bin";
+  std::string payload_path;
   std::string partitioner = "kmeans";
   std::string gp_prefix;
   std::string ogp_clusters_path;
@@ -330,6 +333,8 @@ int main(int argc, char** argv) {
     else if (arg == "--centroids-out" && i + 1 < argc)    centroids_out = argv[++i];
     else if (arg == "--centroids" && i + 1 < argc)        centroids_path = argv[++i];
     else if (arg == "--state" && i + 1 < argc)            state_path = argv[++i];
+    else if ((arg == "--payload" || arg == "--payload-path") && i + 1 < argc)
+                                                          payload_path = argv[++i];
     else if (arg == "--partitioner" && i + 1 < argc)      partitioner = argv[++i];
     else if (arg == "--gp-prefix" && i + 1 < argc)        gp_prefix = argv[++i];
     else if (arg == "--ogp-clusters" && i + 1 < argc)     ogp_clusters_path = argv[++i];
@@ -627,13 +632,14 @@ int main(int argc, char** argv) {
 
     } else if (mode == "upload") {
       if (state_path.empty())
-        throw std::runtime_error("--mode upload requires --state");
+        throw std::runtime_error("--mode upload requires --state for metadata");
 
       auto bs = LoadBuildState(state_path);
-      const std::string payload_path = MatrixPathForState(state_path);
-      auto payload = LoadMatrixPayload(payload_path, bs.m, bs.n);
+      const std::string upload_payload_path =
+          payload_path.empty() ? MatrixPathForState(state_path) : payload_path;
+      auto payload = LoadMatrixPayload(upload_payload_path, bs.m, bs.n);
       std::cout << "Loaded upload artifact: state=" << state_path
-                << " payload=" << payload_path
+                << " payload=" << upload_payload_path
                 << " matrix=" << payload.rows << " x " << payload.cols << "\n";
 
       Timer timer;
@@ -986,10 +992,11 @@ int main(int argc, char** argv) {
         query_stage_totals.push_back(stage_totals);
 
         if (qi == n_queries_total - 1 || qi < 3) {
-          std::cout << "Query " << qi << ": query_prep="
-                    << QueryPrepMs(stage_totals)
+          std::cout << "Query " << qi << ": total=" << query_ms
+                    << " ms query_prep=" << QueryPrepMs(stage_totals)
                     << " ms send=" << send_ms
                     << " ms recv=" << recv_ms
+                    << " ms decode=" << decode_ms
                     << " ms ranking=" << rank_ms << " ms\n";
         }
 
