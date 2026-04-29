@@ -24,6 +24,12 @@ class RingSlsnMVP {
 
   Matrix Encode(const SecretKey& sk, const Matrix& input,
                 const std::vector<uint32_t>& mask) const;
+  void EncodeInto(const SecretKey& sk, const Matrix& input,
+                  const std::vector<uint32_t>& mask,
+                  uint32_t* block_row_major_out) const;
+  void EncodeWithTdmSliceInto(SecretKey& sk, const Matrix& input,
+                              int64_t slice_num,
+                              uint32_t* block_row_major_out) const;
 
   // slice_num selects which TDM slice's masks to put into the returned aux.
   // Default 0 matches the legacy single-payload path. For multi-payload

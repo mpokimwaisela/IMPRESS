@@ -21,6 +21,8 @@ class TDM {
 
   std::vector<uint32_t> GenerateFlattenedTrapDooredMatrix();
   std::vector<uint32_t> GenerateFlattenedTrapDooredMatrixPerSlice(int64_t slice_num);
+  void AddFlattenedTrapDooredMatrixPerSliceToBlockRowMajor(
+      int64_t slice_num, uint32_t s, uint32_t b, uint32_t* block_row_major);
 
   std::vector<uint32_t> EvaluationCircuit(const std::vector<uint32_t>& v);
   std::vector<uint32_t> EvaluationCircuitPerSlice(const std::vector<uint32_t>& v, int64_t slice_num);

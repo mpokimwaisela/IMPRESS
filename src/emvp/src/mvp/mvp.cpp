@@ -102,6 +102,52 @@ void MaterializeBlockRowMajorWithMask(const uint32_t* input,
     }
 }
 
+void MaterializeBlockRowMajorNoMask(const uint32_t* input,
+                                    const uint32_t* coded,
+                                    uint32_t m,
+                                    uint32_t l,
+                                    uint32_t k,
+                                    uint32_t s,
+                                    uint32_t* out) {
+    const uint32_t n = l + k;
+    const uint32_t b = n / s;
+
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (uint32_t row = 0; row < m; ++row) {
+        const uint32_t* input_row = input + static_cast<size_t>(row) * l;
+        const uint32_t* coded_row = coded + static_cast<size_t>(row) * k;
+
+        for (uint32_t blk = 0; blk < s; ++blk) {
+            const uint32_t block_start = blk * b;
+            const uint32_t block_end = block_start + b;
+            uint32_t* dst = out + (static_cast<size_t>(blk) * m + row) * b;
+
+            const uint32_t identity_len =
+                (block_start < l) ? std::min<uint32_t>(b, l - block_start) : 0;
+            if (identity_len > 0) {
+                std::memcpy(dst, input_row + block_start,
+                            static_cast<size_t>(identity_len) *
+                                sizeof(uint32_t));
+            }
+
+            if (block_end > l) {
+                const uint32_t coded_start = std::max(block_start, l);
+                const uint32_t coded_len = block_end - coded_start;
+                const uint32_t coded_row_offset = coded_start - l;
+                const uint32_t dst_offset = coded_start - block_start;
+                if (coded_len > 0) {
+                    std::memcpy(dst + dst_offset,
+                                coded_row + coded_row_offset,
+                                static_cast<size_t>(coded_len) *
+                                    sizeof(uint32_t));
+                }
+            }
+        }
+    }
+}
+
 extern "C" {
 
 // Optimized block matrix-vector product: single OpenMP region + AVX2.

@@ -33,6 +33,11 @@ void MaterializeBlockRowMajorWithMask(const uint32_t* input,
                                       uint32_t l, uint32_t k, uint32_t s,
                                       uint32_t p, uint32_t* out);
 
+void MaterializeBlockRowMajorNoMask(const uint32_t* input,
+                                    const uint32_t* coded, uint32_t m,
+                                    uint32_t l, uint32_t k, uint32_t s,
+                                    uint32_t* out);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif

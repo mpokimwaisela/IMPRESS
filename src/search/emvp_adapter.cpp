@@ -247,15 +247,11 @@ void ChunkedRingMVP::Encode(MatrixData&& matrix, emvp::SecretKey& sk) {
       }
     }
 
-    std::vector<uint32_t> mask =
-        sk.tdm.GenerateFlattenedTrapDooredMatrixPerSlice(
-            static_cast<int64_t>(b));
-
-    emvp::Matrix encoded = ring_->Encode(sk, chunk_plain, mask);
-
-    std::memcpy(combined_payload_.data.data() + b * per_chunk_data,
-                encoded.data.data(),
-                per_chunk_data * sizeof(uint32_t));
+    ring_->EncodeWithTdmSliceInto(
+        sk,
+        chunk_plain,
+        static_cast<int64_t>(b),
+        combined_payload_.data.data() + b * per_chunk_data);
   }
 
   // Free the source matrix.

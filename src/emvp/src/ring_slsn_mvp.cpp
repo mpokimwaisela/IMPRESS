@@ -60,8 +60,9 @@ std::vector<uint32_t> RingSlsnMVP::GenerateTDM(SecretKey& sk) const {
   return sk.tdm.GenerateFlattenedTrapDooredMatrix();
 }
 
-Matrix RingSlsnMVP::Encode(const SecretKey& /*sk*/, const Matrix& input,
-                           const std::vector<uint32_t>& mask) const {
+void RingSlsnMVP::EncodeInto(const SecretKey& /*sk*/, const Matrix& input,
+                             const std::vector<uint32_t>& mask,
+                             uint32_t* block_row_major_out) const {
   const SlsnParams& p = slsn_.Params();
   if (input.rows != p.m || input.cols != p.l) {
     throw std::invalid_argument(
@@ -69,6 +70,9 @@ Matrix RingSlsnMVP::Encode(const SecretKey& /*sk*/, const Matrix& input,
   }
   if (mask.size() != static_cast<size_t>(p.m) * p.n) {
     throw std::invalid_argument("RingSlsnMVP::Encode mask length must be m*n");
+  }
+  if (block_row_major_out == nullptr) {
+    throw std::invalid_argument("RingSlsnMVP::EncodeInto output is null");
   }
 
   // Build the coded portion (M x K row-major) via NTT-based EncodeDual.
@@ -85,9 +89,6 @@ Matrix RingSlsnMVP::Encode(const SecretKey& /*sk*/, const Matrix& input,
                 static_cast<size_t>(p.k) * sizeof(uint32_t));
   }
 
-  std::vector<uint32_t> blockwise_encoded(static_cast<size_t>(input.rows) *
-                                          p.n);
-
   MaterializeBlockRowMajorWithMask(
       input.data.data(),
       coded.data(),
@@ -97,9 +98,57 @@ Matrix RingSlsnMVP::Encode(const SecretKey& /*sk*/, const Matrix& input,
       p.k,
       p.s,
       p.p,
-      blockwise_encoded.data());
+      block_row_major_out);
+}
 
-  return Matrix(p.m, p.n, std::move(blockwise_encoded));
+Matrix RingSlsnMVP::Encode(const SecretKey& sk, const Matrix& input,
+                           const std::vector<uint32_t>& mask) const {
+  const SlsnParams& p = slsn_.Params();
+  Matrix blockwise_encoded(p.m, p.n);
+  EncodeInto(sk, input, mask, blockwise_encoded.data.data());
+
+  return blockwise_encoded;
+}
+
+void RingSlsnMVP::EncodeWithTdmSliceInto(
+    SecretKey& sk,
+    const Matrix& input,
+    int64_t slice_num,
+    uint32_t* block_row_major_out) const {
+  const SlsnParams& p = slsn_.Params();
+  if (input.rows != p.m || input.cols != p.l) {
+    throw std::invalid_argument(
+        "RingSlsnMVP::EncodeWithTdmSliceInto input dimensions do not match "
+        "SlsnParams");
+  }
+  if (block_row_major_out == nullptr) {
+    throw std::invalid_argument(
+        "RingSlsnMVP::EncodeWithTdmSliceInto output is null");
+  }
+
+  // Build the coded portion (M x K row-major) via NTT-based EncodeDual.
+  std::vector<uint32_t> coded(static_cast<size_t>(input.rows) * p.k);
+
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+  for (uint32_t row = 0; row < input.rows; ++row) {
+    std::vector<uint32_t> enc = encoder_.EncodeDual(
+        input.data.data() + static_cast<size_t>(row) * p.l);
+    std::memcpy(coded.data() + static_cast<size_t>(row) * p.k,
+                enc.data(),
+                static_cast<size_t>(p.k) * sizeof(uint32_t));
+  }
+
+  MaterializeBlockRowMajorNoMask(input.data.data(),
+                                 coded.data(),
+                                 input.rows,
+                                 p.l,
+                                 p.k,
+                                 p.s,
+                                 block_row_major_out);
+  sk.tdm.AddFlattenedTrapDooredMatrixPerSliceToBlockRowMajor(
+      slice_num, p.s, p.b, block_row_major_out);
 }
 
 std::pair<SlsnQuery, SlsnAux> RingSlsnMVP::Query(

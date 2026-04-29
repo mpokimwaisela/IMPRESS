@@ -431,6 +431,8 @@ int main(int argc, char** argv) {
 
         auto matrix = IMPRESS::BuildMatrixFromClusters(
             corpus.data(), n_samples, dim, oc.clusters(), qp);
+        std::vector<float>().swap(corpus);
+        oc = OverlappingClusters{};
         std::cout << "IMPRESS matrix: " << matrix.M_max << " x ("
                   << matrix.K << " * " << matrix.D << " = "
                   << matrix.K * matrix.D << ")\n";

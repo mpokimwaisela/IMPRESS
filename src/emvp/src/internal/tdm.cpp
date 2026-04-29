@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <numeric>
+#include <stdexcept>
 #include <vector>
 
 #include "NTT.h"
@@ -12,6 +13,11 @@
 
 namespace emvp {
 namespace {
+
+inline uint32_t AddMod(uint32_t a, uint32_t b, uint32_t q) {
+  const uint64_t sum = static_cast<uint64_t>(a) + b;
+  return static_cast<uint32_t>((sum >= q) ? (sum - q) : sum);
+}
 
 std::vector<uint32_t> GetPermutation(uint32_t n, int64_t seed) {
   std::vector<uint32_t> perm(n);
@@ -334,6 +340,68 @@ std::vector<uint32_t> TDM::GenerateFlattenedTrapDooredMatrixPerSlice(int64_t sli
   }
 
   return result;
+}
+
+void TDM::AddFlattenedTrapDooredMatrixPerSliceToBlockRowMajor(
+    int64_t slice_num, uint32_t s, uint32_t b, uint32_t* block_row_major) {
+  if (block_row_major == nullptr) {
+    throw std::invalid_argument(
+        "TDM::AddFlattenedTrapDooredMatrixPerSliceToBlockRowMajor: null output");
+  }
+  if (s == 0 || b == 0 || static_cast<uint64_t>(s) * b != N) {
+    throw std::invalid_argument(
+        "TDM::AddFlattenedTrapDooredMatrixPerSliceToBlockRowMajor: bad layout");
+  }
+
+  UpdateInternalUseParams();
+  const uint32_t num_row_blocks = m_ / block_;
+  const uint32_t num_col_blocks = n_ / block_;
+  const int64_t shift = slice_num * kSliceSeedShift;
+
+  for (uint32_t i = 0; i < num_row_blocks; ++i) {
+    const uint32_t row_base = i * block_;
+    if (row_base >= M) {
+      continue;
+    }
+    const uint32_t rows =
+        std::min<uint32_t>(block_, static_cast<uint32_t>(M - row_base));
+
+    for (uint32_t j = 0; j < num_col_blocks; ++j) {
+      const uint32_t col_base = j * block_;
+      if (col_base >= N) {
+        continue;
+      }
+      const uint32_t cols =
+          std::min<uint32_t>(block_, static_cast<uint32_t>(N - col_base));
+      const int64_t seed = static_cast<int64_t>(i * num_row_blocks + j);
+      const std::vector<std::vector<uint32_t>> block_tdm =
+          GenerateBasicTrapDooredMatrix(SeedL + shift + seed,
+                                        SeedPL + shift + seed,
+                                        SeedC + shift + seed,
+                                        SeedPR + shift + seed,
+                                        SeedR + shift + seed);
+
+      for (uint32_t local_row = 0; local_row < rows; ++local_row) {
+        const uint32_t row = row_base + local_row;
+        const uint32_t* src = block_tdm[local_row].data();
+        uint32_t local_col = 0;
+        while (local_col < cols) {
+          const uint32_t col = col_base + local_col;
+          const uint32_t out_block = col / b;
+          const uint32_t block_offset = col - out_block * b;
+          const uint32_t run =
+              std::min<uint32_t>(cols - local_col, b - block_offset);
+          uint32_t* dst =
+              block_row_major +
+              (static_cast<size_t>(out_block) * M + row) * b + block_offset;
+          for (uint32_t t = 0; t < run; ++t) {
+            dst[t] = AddMod(dst[t], src[local_col + t], Q);
+          }
+          local_col += run;
+        }
+      }
+    }
+  }
 }
 
 std::vector<uint32_t> TDM::EvaluationCircuit(const std::vector<uint32_t>& v) {
