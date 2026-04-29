@@ -6,13 +6,10 @@
 # qrels.ibin   — 8-byte header [Q, K] as uint32, then Q*K int32 values.
 #                Row i holds the corpus indices relevant to query i. K=1 for MSMARCO
 #                (one positive per query). -1 means no relevant passage.
-# ivf_index.faiss — FAISS IVF index built from corpus.fbin.
 
 import os
 import struct
-import time
 
-import faiss
 import numpy as np
 import torch
 from datasets import load_dataset
@@ -23,15 +20,6 @@ from tqdm.auto import tqdm
 MODEL = "BAAI/bge-small-en-v1.5"
 QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages:"
 OUT_DIR = "data/bge-small-en-v1.5"
-NUM_EVAL_QUERIES = 1000
-NLIST = 4096
-
-
-# I/O utilities
-def read_fbin(path):
-    with open(path, "rb") as f:
-        n, d = struct.unpack("<II", f.read(8))
-    return np.memmap(path, dtype=np.float32, mode="r", offset=8, shape=(n, d)), n, d
 
 
 def fbin_ready(path):
@@ -53,13 +41,6 @@ def write_ibin(path, gt):
         f.write(gt.astype(np.int32).tobytes())
 
 
-def read_ibin(path):
-    with open(path, "rb") as f:
-        n, k = struct.unpack("<II", f.read(8))
-        return np.frombuffer(f.read(), dtype=np.int32).reshape(n, k)
-
-
-# Encoding 
 def encode_to_fbin(model, texts, out_fbin, batch_size, label, is_query=False):
     """Encode texts with FlagModel, write to fbin. Returns (count, dim)."""
     os.makedirs(os.path.dirname(out_fbin), exist_ok=True)
@@ -97,29 +78,6 @@ def encode_to_fbin(model, texts, out_fbin, batch_size, label, is_query=False):
 
     print(f"{label}: {count} vectors x {dim} dims -> {out_fbin}")
     return count, dim
-
-
-# Evaluation metrics recall and MRR
-def calc_recall_at_k(results, gt, k):
-    hits = 0
-    for i in range(len(gt)):
-        truth = set(gt[i][gt[i] >= 0])
-        if truth:
-            hits += len(set(results[i, :k]) & truth) / len(truth)
-    return hits / len(gt)
-
-
-def calc_mrr_at_k(results, gt, k):
-    mrr = 0.0
-    for i in range(len(gt)):
-        truth = set(gt[i][gt[i] >= 0])
-        if not truth:
-            continue
-        for rank, idx in enumerate(results[i, :k], 1):
-            if idx in truth:
-                mrr += 1.0 / rank
-                break
-    return mrr / len(gt)
 
 
 def embed():
@@ -185,102 +143,11 @@ def embed():
         torch.cuda.empty_cache()
 
 
-def search():
-    """Build/load FAISS index and run nprobe sweep with Recall@10 + MRR@100."""
-    corpus_fbin = os.path.join(OUT_DIR, "corpus.fbin")
-    queries_fbin = os.path.join(OUT_DIR, "queries.fbin")
-    qrels_ibin = os.path.join(OUT_DIR, "qrels.ibin")
-    index_path = os.path.join(OUT_DIR, "ivf_index.faiss")
-
-    for path in (corpus_fbin, queries_fbin, qrels_ibin):
-        if not os.path.exists(path):
-            print(f"Missing {path}. Run with --embed first.")
-            return
-
-    corpus_mm, corpus_count, dim = read_fbin(corpus_fbin)
-    queries_mm, query_count, _ = read_fbin(queries_fbin)
-
-    # Select eval queries (first N with valid ground truth)
-    full_gt = read_ibin(qrels_ibin)
-    valid_indices = [i for i in range(query_count) if full_gt[i, 0] >= 0]
-    eval_indices = valid_indices[:NUM_EVAL_QUERIES]
-    eval_gt = full_gt[eval_indices]
-    eval_queries = np.asarray(queries_mm[eval_indices], dtype=np.float32)
-    del queries_mm
-    print(f"Evaluating on {len(eval_indices)} queries")
-
-    # Build or load IVF index
-    if os.path.exists(index_path):
-        print(f"Loading IVF index: {index_path}")
-        ivf = faiss.read_index(index_path)
-    else:
-        ivf = faiss.index_factory(dim, f"IVF{NLIST},Flat", faiss.METRIC_INNER_PRODUCT)
-        sample_n = min(256 * NLIST, corpus_count)
-        print(f"Training IVF on {sample_n} samples...")
-        ivf.train(np.asarray(corpus_mm[:sample_n], dtype=np.float32))
-
-        print("Adding corpus to index...")
-        for start in tqdm(range(0, corpus_count, 50_000), desc="Indexing"):
-            end = min(start + 50_000, corpus_count)
-            ivf.add(np.asarray(corpus_mm[start:end], dtype=np.float32))
-        faiss.write_index(ivf, index_path)
-        print(f"Saved IVF index: {index_path}")
-
-    del corpus_mm
-    print(f"Index: {ivf.ntotal} vectors")
-
-    # nprobe sweep
-    k = 100
-    print(f"\n{'nprobe':>8}  {'Recall@10':>10}  {'MRR@100':>8}  {'QPS':>8}")
-    print("-" * 44)
-
-    for nprobe in [16, 32, 64, 128, 256, 512, 1024]:
-        ivf.nprobe = nprobe
-        t0 = time.time()
-        _, I = ivf.search(eval_queries, k)
-        qps = len(eval_queries) / (time.time() - t0)
-
-        recall10 = calc_recall_at_k(I, eval_gt, 10)
-        mrr100 = calc_mrr_at_k(I, eval_gt, 100)
-        print(f"{nprobe:>8}  {recall10:>10.4f}  {mrr100:>8.4f}  {qps:>8.1f}")
-
-    # Exact search (recall ceiling)
-    print("-" * 44)
-    flat = faiss.IndexFlatIP(dim)
-    corpus_mm, _, _ = read_fbin(corpus_fbin)
-    for start in tqdm(range(0, corpus_count, 50_000), desc="FlatIP"):
-        end = min(start + 50_000, corpus_count)
-        flat.add(np.asarray(corpus_mm[start:end], dtype=np.float32))
-    del corpus_mm
-
-    t0 = time.time()
-    _, I = flat.search(eval_queries, k)
-    qps = len(eval_queries) / (time.time() - t0)
-    recall10 = calc_recall_at_k(I, eval_gt, 10)
-    mrr100 = calc_mrr_at_k(I, eval_gt, 100)
-    print(f"{'exact':>8}  {recall10:>10.4f}  {mrr100:>8.4f}  {qps:>8.1f}")
-    print("=" * 44)
-
-
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", nargs="?", choices=["embed", "search"],
-                        help="embed = encode & save; search = FAISS eval. "
-                             "Default: search if data exists, else embed first.")
-    args = parser.parse_args()
-
-    if args.mode == "embed":
-        embed()
-    elif args.mode == "search":
-        search()
-    else:
-        # Auto: embed if data missing, then search
-        data_ready = all(
-            fbin_ready(os.path.join(OUT_DIR, f))
-            for f in ("corpus.fbin", "queries.fbin")
-        ) and os.path.exists(os.path.join(OUT_DIR, "qrels.ibin"))
-
-        if not data_ready:
-            embed()
-        search()
+    parser.add_argument("mode", nargs="?", choices=["embed"],
+                        help="embed = encode corpus, queries, and qrels. "
+                             "Default: embed.")
+    parser.parse_args()
+    embed()

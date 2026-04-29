@@ -154,63 +154,6 @@ std::pair<SlsnQuery, SlsnAux> SlsnMVP::Query(SecretKey& sk,
   return {std::move(query), std::move(aux)};
 }
 
-std::pair<std::vector<SlsnQuery>, std::vector<SlsnAux>> SlsnMVP::QueryBatch(
-    SecretKey& sk,
-    const std::vector<std::vector<uint32_t>>& vecs) const {
-  if (vecs.empty()) {
-    return {};
-  }
-  for (const auto& vec : vecs) {
-    if (vec.size() < params_.l) {
-      throw std::invalid_argument("Each batch query vector must have at least l entries");
-    }
-  }
-
-  const uint32_t batch_size = static_cast<uint32_t>(vecs.size());
-  std::vector<uint32_t> coeff_batch(static_cast<size_t>(batch_size) * params_.k, 0);
-  std::vector<uint32_t> dual_products(static_cast<size_t>(batch_size) * params_.l, 0);
-  std::vector<SlsnQuery> queries;
-  std::vector<SlsnAux> aux_list;
-  queries.reserve(batch_size);
-  aux_list.reserve(batch_size);
-
-  const std::vector<uint32_t>& dual_matrix = EnsurePreloadedDualMatrix(sk, params_);
-
-  for (uint32_t qi = 0; qi < batch_size; ++qi) {
-    std::vector<uint32_t> coeff = params_.field.SampleVector(params_.k);
-    std::copy(coeff.begin(), coeff.end(),
-              coeff_batch.begin() + static_cast<size_t>(qi) * params_.k);
-  }
-
-  BatchDualMatVecProduct(dual_matrix.data(), coeff_batch.data(), batch_size,
-                         params_.l, params_.k, params_.p, dual_products.data());
-
-  for (uint32_t qi = 0; qi < batch_size; ++qi) {
-    std::vector<uint32_t> query_vector(params_.n, 0);
-    std::vector<uint32_t> masks;
-    std::vector<uint32_t> coeff;
-
-    const uint32_t* dual_row = dual_products.data() + static_cast<size_t>(qi) * params_.l;
-    std::copy(dual_row, dual_row + params_.l, query_vector.begin());
-
-    const uint32_t* coeff_row = coeff_batch.data() + static_cast<size_t>(qi) * params_.k;
-    std::copy(coeff_row, coeff_row + params_.k, query_vector.begin() + params_.l);
-
-    params_.field.AddVectors(query_vector, 0, query_vector, 0, vecs[qi], 0,
-                             params_.l);
-
-    masks = sk.tdm.EvaluationCircuit(query_vector);
-
-    coeff = params_.field.SampleInvertibleVec(params_.s);
-    ApplyBlockCoefficients(params_, coeff, &query_vector);
-
-    queries.emplace_back(SlsnQuery{std::move(query_vector)});
-    aux_list.emplace_back(SlsnAux{std::move(coeff), std::move(masks)});
-  }
-
-  return {std::move(queries), std::move(aux_list)};
-}
-
 std::vector<uint32_t> SlsnMVP::Answer(const Matrix& encoded_matrix,
                                       const SlsnQuery& client_query) const {
   if (encoded_matrix.rows != params_.m || encoded_matrix.cols != params_.n) {
@@ -232,60 +175,6 @@ std::vector<uint32_t> SlsnMVP::Answer(const Matrix& encoded_matrix,
                         params_.p);
 
   return result;
-}
-
-void SlsnMVP::AnswerBatch(const Matrix& encoded_matrix,
-                          const uint32_t* query_batch,
-                          uint32_t query_count,
-                          uint32_t* out_batch) const {
-  if (encoded_matrix.rows != params_.m || encoded_matrix.cols != params_.n) {
-    throw std::invalid_argument(
-        "AnswerBatch matrix dimensions do not match SlsnParams");
-  }
-  if (query_count == 0u) {
-    return;
-  }
-  if (query_batch == nullptr || out_batch == nullptr) {
-    throw std::invalid_argument("AnswerBatch received null buffer");
-  }
-
-  const uint32_t b = params_.n / params_.s;
-  const size_t query_stride = params_.n;
-  const size_t response_stride = static_cast<size_t>(params_.s) * params_.m;
-
-  std::vector<uint32_t> block_queries(static_cast<size_t>(query_count) * b, 0u);
-  std::vector<uint32_t> block_answers(static_cast<size_t>(params_.m) * query_count,
-                                      0u);
-
-  for (uint32_t blk = 0; blk < params_.s; ++blk) {
-    for (uint32_t qi = 0; qi < query_count; ++qi) {
-      const uint32_t* src =
-          query_batch + static_cast<size_t>(qi) * query_stride +
-          static_cast<size_t>(blk) * b;
-      std::memcpy(block_queries.data() + static_cast<size_t>(qi) * b,
-                  src,
-                  static_cast<size_t>(b) * sizeof(uint32_t));
-    }
-
-    const uint32_t* mat_block = encoded_matrix.data.data() + static_cast<size_t>(blk) * params_.m * b;
-    MatMatProduct(mat_block,
-                  block_queries.data(),
-                  block_answers.data(),
-                  params_.m,
-                  query_count,
-                  b,
-                  query_count,
-                  params_.p);
-
-    for (uint32_t qi = 0; qi < query_count; ++qi) {
-      uint32_t* dst =
-          out_batch + static_cast<size_t>(qi) * response_stride +
-          static_cast<size_t>(blk) * params_.m;
-      for (uint32_t row = 0; row < params_.m; ++row) {
-        dst[row] = block_answers[static_cast<size_t>(row) * query_count + qi];
-      }
-    }
-  }
 }
 
 std::vector<uint32_t> SlsnMVP::Decode(const SecretKey& /*sk*/,
@@ -310,54 +199,6 @@ std::vector<uint32_t> SlsnMVP::Decode(const SecretKey& /*sk*/,
   }
 
   return result;
-}
-
-void SlsnMVP::DecodeBatch(const SecretKey& /*sk*/,
-                          const uint32_t* response_batch,
-                          uint32_t query_count,
-                          size_t response_stride,
-                          const std::vector<SlsnAux>& aux_list,
-                          uint32_t* out_batch) const {
-  if (query_count == 0u) {
-    return;
-  }
-  if (response_batch == nullptr || out_batch == nullptr) {
-    throw std::invalid_argument("DecodeBatch received null buffer");
-  }
-  if (response_stride < static_cast<size_t>(params_.s) * params_.m) {
-    throw std::invalid_argument("DecodeBatch response_stride must be at least s*m");
-  }
-  if (aux_list.size() < query_count) {
-    throw std::invalid_argument("DecodeBatch auxiliary list is too small");
-  }
-
-  std::vector<uint32_t> inv_coeff_batch(static_cast<size_t>(query_count) * params_.s);
-
-  for (uint32_t qi = 0; qi < query_count; ++qi) {
-    const SlsnAux& aux = aux_list[qi];
-    ValidateAuxSizes(params_, aux,
-                     "DecodeBatch auxiliary vectors have invalid sizes");
-    std::vector<uint32_t> inv_coeff = params_.field.InvertVector(aux.coeff);
-    std::copy(inv_coeff.begin(), inv_coeff.end(),
-              inv_coeff_batch.begin() + static_cast<size_t>(qi) * params_.s);
-  }
-
-  BlockVecMatProductBatch(response_batch,
-                          inv_coeff_batch.data(),
-                          out_batch,
-                          query_count,
-                          params_.s,
-                          params_.m,
-                          response_stride,
-                          params_.p);
-
-  for (uint32_t qi = 0; qi < query_count; ++qi) {
-    uint32_t* dst = out_batch + static_cast<size_t>(qi) * params_.m;
-    const auto& masks = aux_list[qi].masks;
-    for (uint32_t row = 0; row < params_.m; ++row) {
-      dst[row] = params_.field.Sub(dst[row], masks[row]);
-    }
-  }
 }
 
 const SlsnParams& SlsnMVP::Params() const {

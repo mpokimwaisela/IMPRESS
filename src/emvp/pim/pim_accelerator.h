@@ -74,12 +74,6 @@ class PimContext {
   // The returned buffer reference is valid until the next Answer/LoadMatrix call.
   const std::vector<uint32_t>& AnswerView(const uint32_t* query_vec) const;
 
-  // Execute a batch of queries laid out as [query_count][n].
-  // Writes unpacked results to out_batch in layout [query_count][s * m].
-  void AnswerBatch(const uint32_t* query_batch,
-                   uint32_t query_count,
-                   uint32_t* out_batch) const;
-
   // Compatibility wrapper that copies the internal result buffer.
   std::vector<uint32_t> Answer(const uint32_t* query_vec) const;
 

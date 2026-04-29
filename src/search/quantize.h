@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace enc_ivf {
+namespace IMPRESS {
 
 struct QuantParams {
   uint32_t p;
@@ -21,6 +21,9 @@ QuantParams DefaultQuantParams(int dim);
 // L2-normalize a float vector in-place.
 void L2Normalize(float* vec, int dim);
 
+// Quantize one scalar to Fp. Negative scaled integers map to p + value.
+uint32_t QuantizeScalar(float value, const QuantParams& qp);
+
 // Quantize a single L2-normalized float vector to Fp elements.
 // Negative scaled integers map to p + value.
 std::vector<uint32_t> QuantizeVec(const float* vec, int dim,
@@ -34,4 +37,4 @@ std::vector<uint32_t> QuantizeBatch(const float* data, int n_vectors, int dim,
 // Values in [0, (p-1)/2] are positive; [(p+1)/2, p-1] are negative.
 int32_t FpToSignedScore(uint32_t fp_val, uint32_t p);
 
-}  // namespace enc_ivf
+}  // namespace IMPRESS

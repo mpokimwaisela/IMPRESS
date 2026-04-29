@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build/search"
-CLIENT_BIN="$BUILD_DIR/cs_encrypted_client"
-SERVER_BIN="$BUILD_DIR/cs_encrypted_server"
+CLIENT_BIN="$BUILD_DIR/client"
+SERVER_BIN="$BUILD_DIR/server"
 
 DEFAULT_SERVER_IP="172.28.30.129"
 DEFAULT_PORT="9091"
@@ -16,8 +16,8 @@ DEFAULT_PIM_BINARY="$ROOT_DIR/build/dpu_gemv_fermat.bin"
 
 DEFAULT_CORPUS="$ROOT_DIR/data/deep1B/base.10M.fbin"
 DEFAULT_QUERIES="$ROOT_DIR/data/deep1B/query.public.10K.fbin"
-DEFAULT_STATE="$ROOT_DIR/data/deep1B/enc_ivf_state.bin"
-DEFAULT_CENTROIDS_OUT="$ROOT_DIR/data/deep1B/enc_ivf_centroids.f32"
+DEFAULT_STATE="$ROOT_DIR/data/deep1B/impress_state.bin"
+DEFAULT_CENTROIDS_OUT="$ROOT_DIR/data/deep1B/impress_centroids.f32"
 
 DEFAULT_N_CLUSTERS="128"
 DEFAULT_MAX_IMBALANCE="0.25"

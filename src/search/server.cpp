@@ -1,5 +1,4 @@
-#include "enc_protocol.h"
-#include "enc_net_utils.h"
+#include "protocol.h"
 
 #include "pim_accelerator.h"
 #include "slsn_mvp.h"
@@ -81,29 +80,29 @@ void ConfigureOpenMpThreads(int threads) {
 #endif
 }
 
-struct EncServerState {
+struct ServerState {
   AnswerBackend backend = AnswerBackend::kCpu;
-  enc_ivf::EncIvfMeta meta{};
+  IMPRESS::Meta meta{};
   emvp::SlsnParams params{3};  // dummy prime, overwritten on upload
   std::unique_ptr<emvp::SlsnMVP> mvp;
   std::unique_ptr<emvp::PimContext> pim;
-  emvp::Matrix encoded_matrix;
-  std::vector<uint32_t> query_batch_buffer;
-  std::vector<uint32_t> response_batch_buffer;
+  emvp::Matrix matrix_payload;
+  std::vector<uint32_t> query_buffer;
+  std::vector<uint32_t> response_buffer;
   bool initialized = false;
 };
 
-bool ValidateMeta(const enc_ivf::EncIvfMeta& meta) {
+bool ValidateMeta(const IMPRESS::Meta& meta) {
   return meta.m > 0 && meta.n > 0 && meta.s > 0 && meta.b > 0 &&
          meta.p > 1 && meta.K > 0 && meta.D > 0 && meta.l > 0 &&
          meta.n == meta.l + meta.k_crypto && meta.n == meta.s * meta.b;
 }
 
-bool InitStateFromMeta(const enc_ivf::EncIvfMeta& meta,
+bool InitStateFromMeta(const IMPRESS::Meta& meta,
                        AnswerBackend backend,
-                       EncServerState* state) {
+                       ServerState* state) {
   if (!ValidateMeta(meta)) {
-    std::cerr << "Invalid EncIvfMeta payload\n";
+    std::cerr << "Invalid Meta payload\n";
     return false;
   }
 
@@ -126,24 +125,22 @@ bool InitStateFromMeta(const enc_ivf::EncIvfMeta& meta,
   return true;
 }
 
-bool HandleEncUploadMatrix(int fd,
-                           const ServerOptions& options,
-                           EncServerState* state) {
-  enc_ivf::EncIvfMeta meta;
-  if (!enc_ivf::RecvMeta(fd, &meta)) return false;
+bool HandleUpload(int fd, const ServerOptions& options, ServerState* state) {
+  IMPRESS::Meta meta;
+  if (!IMPRESS::RecvU32Struct(fd, &meta)) return false;
 
-  EncServerState next_state;
+  ServerState next_state;
   if (!InitStateFromMeta(meta, options.backend, &next_state)) return false;
 
   const size_t total = static_cast<size_t>(next_state.meta.m) * next_state.meta.n;
-  next_state.encoded_matrix = emvp::Matrix(next_state.meta.m, next_state.meta.n);
+  next_state.matrix_payload = emvp::Matrix(next_state.meta.m, next_state.meta.n);
 
-  std::cout << "Receiving encoded matrix: " << next_state.meta.m << " x "
+  std::cout << "Receiving payload matrix: " << next_state.meta.m << " x "
             << next_state.meta.n << " (" << (total * 4.0) / (1024.0 * 1024.0)
             << " MiB)...\n";
 
-  if (!enc_ivf::RecvU32Buffer(fd, next_state.encoded_matrix.data.data(), total)) {
-    std::cerr << "Failed to receive encoded matrix data\n";
+  if (!IMPRESS::RecvU32Buffer(fd, next_state.matrix_payload.data.data(), total)) {
+    std::cerr << "Failed to receive payload matrix data\n";
     return false;
   }
 
@@ -155,7 +152,7 @@ bool HandleEncUploadMatrix(int fd,
           options.pim_binary.empty() ? nullptr : options.pim_binary.c_str();
       next_state.pim =
           std::make_unique<emvp::PimContext>(options.pim_dpus, binary_path);
-      next_state.pim->LoadMatrix(next_state.encoded_matrix,
+      next_state.pim->LoadMatrix(next_state.matrix_payload,
                                  next_state.meta.s,
                                  next_state.meta.p);
       preload_ms = ElapsedMs(preload_start);
@@ -167,7 +164,7 @@ bool HandleEncUploadMatrix(int fd,
 
   next_state.initialized = true;
   *state = std::move(next_state);
-  std::cout << "Encoded matrix received successfully."
+  std::cout << "Payload matrix received successfully."
             << " backend=" << AnswerBackendName(state->backend);
   if (state->backend == AnswerBackend::kPim && state->pim) {
     std::cout << " preload=" << preload_ms << " ms"
@@ -177,26 +174,26 @@ bool HandleEncUploadMatrix(int fd,
   return true;
 }
 
-bool HandleEncSearch(int fd, EncServerState* state) {
+bool HandleSearch(int fd, ServerState* state) {
   if (!state->initialized) {
-    std::cerr << "EncSearch before matrix upload\n";
+    std::cerr << "Search before matrix upload\n";
     return false;
   }
 
   const auto total_start = std::chrono::high_resolution_clock::now();
 
   int32_t n_probe = 0;
-  if (!ivf_cs::RecvI32(fd, &n_probe)) return false;
+  if (!IMPRESS::RecvI32(fd, &n_probe)) return false;
   if (n_probe < 0) {
-    std::cerr << "Invalid EncSearch probe count: " << n_probe << "\n";
+    std::cerr << "Invalid Search probe count: " << n_probe << "\n";
     return false;
   }
 
   size_t query_len = state->meta.n;
   size_t resp_len = static_cast<size_t>(state->meta.s) * state->meta.m;
-  const size_t batch_query_len =
+  const size_t total_query_len =
       static_cast<size_t>(n_probe) * query_len;
-  const size_t batch_resp_len =
+  const size_t total_resp_len =
       static_cast<size_t>(n_probe) * resp_len;
   double recv_ms = 0.0;
   double answer_ms = 0.0;
@@ -211,13 +208,13 @@ bool HandleEncSearch(int fd, EncServerState* state) {
   double pim_unpack_ms = 0.0;
   double pim_residual_ms = 0.0;
 
-  state->query_batch_buffer.resize(batch_query_len);
-  state->response_batch_buffer.resize(batch_resp_len);
+  state->query_buffer.resize(total_query_len);
+  state->response_buffer.resize(total_resp_len);
 
   const auto recv_start = std::chrono::high_resolution_clock::now();
-  if (batch_query_len > 0 &&
-      !enc_ivf::RecvU32Buffer(fd, state->query_batch_buffer.data(), batch_query_len)) {
-    std::cerr << "Failed to receive batched encrypted queries\n";
+  if (total_query_len > 0 &&
+      !IMPRESS::RecvU32Buffer(fd, state->query_buffer.data(), total_query_len)) {
+    std::cerr << "Failed to receive queries\n";
     return false;
   }
   recv_ms = ElapsedMs(recv_start);
@@ -229,70 +226,72 @@ bool HandleEncSearch(int fd, EncServerState* state) {
     }
     const auto answer_start = std::chrono::high_resolution_clock::now();
     try {
-      if (n_probe > 0) {
-        state->pim->AnswerBatch(state->query_batch_buffer.data(),
-                                static_cast<uint32_t>(n_probe),
-                                state->response_batch_buffer.data());
-      }
-      const auto timing = state->pim->LastAnswerTiming();
-      pim_total_ms += static_cast<double>(timing.total_ns) / 1'000'000.0;
-      pim_pack_ms += static_cast<double>(timing.pack_query_ns) / 1'000'000.0;
-      pim_h2d_ms += static_cast<double>(timing.h2d_query_ns) / 1'000'000.0;
-      pim_d2h_prepare_ms +=
-          static_cast<double>(timing.d2h_prepare_ns) / 1'000'000.0;
-      pim_kernel_ms += static_cast<double>(timing.kernel_ns) / 1'000'000.0;
-      pim_d2h_ms += static_cast<double>(timing.d2h_result_ns) / 1'000'000.0;
-      pim_reconstruct_ms +=
-          static_cast<double>(timing.result_reconstruct_ns) / 1'000'000.0;
-      pim_unpack_ms +=
-          static_cast<double>(timing.unpack_result_ns) / 1'000'000.0;
-      const uint64_t accounted_ns =
-          timing.pack_query_ns + timing.h2d_query_ns + timing.d2h_prepare_ns +
-          timing.kernel_ns + timing.d2h_result_ns +
-          timing.result_reconstruct_ns + timing.unpack_result_ns;
-      if (timing.total_ns > accounted_ns) {
-        pim_residual_ms +=
-            static_cast<double>(timing.total_ns - accounted_ns) / 1'000'000.0;
+      for (int p = 0; p < n_probe; ++p) {
+        const uint32_t* qp_data =
+            state->query_buffer.data() + static_cast<size_t>(p) * query_len;
+        std::vector<uint32_t> response = state->pim->Answer(qp_data);
+        std::copy(response.begin(), response.end(),
+                  state->response_buffer.begin() +
+                      static_cast<size_t>(p) * resp_len);
+        const auto timing = state->pim->LastAnswerTiming();
+        pim_total_ms += static_cast<double>(timing.total_ns) / 1'000'000.0;
+        pim_pack_ms += static_cast<double>(timing.pack_query_ns) / 1'000'000.0;
+        pim_h2d_ms += static_cast<double>(timing.h2d_query_ns) / 1'000'000.0;
+        pim_d2h_prepare_ms +=
+            static_cast<double>(timing.d2h_prepare_ns) / 1'000'000.0;
+        pim_kernel_ms += static_cast<double>(timing.kernel_ns) / 1'000'000.0;
+        pim_d2h_ms += static_cast<double>(timing.d2h_result_ns) / 1'000'000.0;
+        pim_reconstruct_ms +=
+            static_cast<double>(timing.result_reconstruct_ns) / 1'000'000.0;
+        pim_unpack_ms +=
+            static_cast<double>(timing.unpack_result_ns) / 1'000'000.0;
+        const uint64_t accounted_ns =
+            timing.pack_query_ns + timing.h2d_query_ns + timing.d2h_prepare_ns +
+            timing.kernel_ns + timing.d2h_result_ns +
+            timing.result_reconstruct_ns + timing.unpack_result_ns;
+        if (timing.total_ns > accounted_ns) {
+          pim_residual_ms +=
+              static_cast<double>(timing.total_ns - accounted_ns) / 1'000'000.0;
+        }
       }
     } catch (const std::exception& ex) {
-      std::cerr << "Batch answer failed: " << ex.what() << "\n";
+      std::cerr << "PIM Answer failed: " << ex.what() << "\n";
       return false;
     }
     answer_ms = ElapsedMs(answer_start);
   } else {
     const auto answer_start = std::chrono::high_resolution_clock::now();
     try {
-      if (n_probe == 1) {
-        emvp::SlsnQuery query{state->query_batch_buffer};
+      for (int p = 0; p < n_probe; ++p) {
+        const uint32_t* qp_data =
+            state->query_buffer.data() + static_cast<size_t>(p) * query_len;
+        emvp::SlsnQuery query;
+        query.vec.assign(qp_data, qp_data + query_len);
         std::vector<uint32_t> response =
-            state->mvp->Answer(state->encoded_matrix, query);
+            state->mvp->Answer(state->matrix_payload, query);
         std::copy(response.begin(), response.end(),
-                  state->response_batch_buffer.begin());
-      } else if (n_probe > 1) {
-        state->mvp->AnswerBatch(state->encoded_matrix,
-                                state->query_batch_buffer.data(),
-                                static_cast<uint32_t>(n_probe),
-                                state->response_batch_buffer.data());
+                  state->response_buffer.begin() +
+                      static_cast<size_t>(p) * resp_len);
       }
     } catch (const std::exception& ex) {
-      std::cerr << "CPU batch answer failed: " << ex.what() << "\n";
+      std::cerr << "CPU Answer failed: " << ex.what() << "\n";
       return false;
     }
     answer_ms = ElapsedMs(answer_start);
   }
 
   const auto send_start = std::chrono::high_resolution_clock::now();
-  if (!ivf_cs::SendU32(fd, static_cast<uint32_t>(enc_ivf::MsgType::EncSearchResult)))
+  if (!IMPRESS::SendU32(fd, static_cast<uint32_t>(IMPRESS::MsgType::Result)))
     return false;
-  if (!ivf_cs::SendI32(fd, n_probe))
+  if (!IMPRESS::SendI32(fd, n_probe))
     return false;
-  if (batch_resp_len > 0 &&
-      !enc_ivf::SendU32Buffer(fd, state->response_batch_buffer.data(), batch_resp_len)) {
+  if (total_resp_len > 0 &&
+      !IMPRESS::SendU32Buffer(fd, state->response_buffer.data(), total_resp_len)) {
     return false;
   }
   send_ms = ElapsedMs(send_start);
 
-  std::cout << "EncSearch timing:"
+  std::cout << "Search timing:"
             << " backend=" << AnswerBackendName(state->backend)
             << " probes=" << n_probe
             << " recv=" << recv_ms << " ms"
@@ -372,13 +371,13 @@ int main(int argc, char** argv) {
 
   ConfigureOpenMpThreads(options.threads);
 
-  int listen_fd = ivf_cs::CreateListenSocket(options.ip, options.port);
+  int listen_fd = IMPRESS::CreateListenSocket(options.ip, options.port);
   if (listen_fd < 0) {
     std::cerr << "Failed to create listen socket on " << options.ip
               << ":" << options.port << "\n";
     return 1;
   }
-  std::cout << "Encrypted IVF server listening on " << options.ip
+  std::cout << "IMPRESS server listening on " << options.ip
             << ":" << options.port
             << " backend=" << AnswerBackendName(options.backend);
   if (options.threads > 0) {
@@ -392,9 +391,9 @@ int main(int argc, char** argv) {
   }
   std::cout << "\n";
 
-  // State persists across connections so the encoded matrix survives
+  // State persists across connections so the payload matrix survives
   // between build (upload) and search connections.
-  EncServerState state;
+  ServerState state;
 
   while (true) {
     struct sockaddr_in client_addr{};
@@ -412,20 +411,19 @@ int main(int argc, char** argv) {
 
     while (ok) {
       uint32_t raw_type = 0;
-      if (!ivf_cs::RecvU32(client_fd, &raw_type)) break;
+      if (!IMPRESS::RecvU32(client_fd, &raw_type)) break;
 
-      auto msg_type = static_cast<enc_ivf::MsgType>(raw_type);
+      auto msg_type = static_cast<IMPRESS::MsgType>(raw_type);
       switch (msg_type) {
-        case enc_ivf::MsgType::EncUploadInit:
-          std::cerr << "EncUploadInit is deprecated; send metadata with "
-                       "EncUploadMatrix instead.\n";
+        case IMPRESS::MsgType::Init:
+          std::cerr << "Init is deprecated; send metadata with Upload instead.\n";
           ok = false;
           break;
-        case enc_ivf::MsgType::EncUploadMatrix:
-          ok = HandleEncUploadMatrix(client_fd, options, &state);
+        case IMPRESS::MsgType::Upload:
+          ok = HandleUpload(client_fd, options, &state);
           break;
-        case enc_ivf::MsgType::EncSearch:
-          ok = HandleEncSearch(client_fd, &state);
+        case IMPRESS::MsgType::Search:
+          ok = HandleSearch(client_fd, &state);
           break;
         default:
           std::cerr << "Unknown message type: " << raw_type << "\n";

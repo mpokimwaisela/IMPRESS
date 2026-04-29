@@ -1,30 +1,49 @@
 #include "matrix_builder.h"
 
-#include "math_utils.h"
+#include "search_utils.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
+#include <numeric>
 #include <vector>
 
-namespace enc_ivf {
+namespace IMPRESS {
 
-namespace {
+ClusterStats ComputeClusterStats(const std::vector<uint32_t>& cluster_sizes,
+                                 uint32_t m_max) {
+  ClusterStats stats;
+  if (cluster_sizes.empty()) {
+    return stats;
+  }
 
-inline uint32_t QuantizeScalar(float value, const QuantParams& qp) {
-  const int32_t scaled = static_cast<int32_t>(std::round(value * qp.scale));
-  return (scaled >= 0) ? static_cast<uint32_t>(scaled)
-                       : static_cast<uint32_t>(static_cast<int64_t>(qp.p) + scaled);
+  std::vector<uint32_t> sorted = cluster_sizes;
+  std::sort(sorted.begin(), sorted.end());
+
+  stats.min_size = sorted.front();
+  stats.max_size = sorted.back();
+  stats.median_size = sorted[sorted.size() / 2];
+  stats.p95_size = sorted[(sorted.size() - 1) * 95 / 100];
+  stats.p99_size = sorted[(sorted.size() - 1) * 99 / 100];
+  stats.total_vectors =
+      std::accumulate(cluster_sizes.begin(), cluster_sizes.end(), uint64_t{0});
+  stats.mean_size = static_cast<double>(stats.total_vectors) /
+                    static_cast<double>(cluster_sizes.size());
+  stats.total_slots = static_cast<uint64_t>(cluster_sizes.size()) * m_max;
+  stats.padded_slots = stats.total_slots - stats.total_vectors;
+  if (stats.total_vectors != 0) {
+    stats.padding_overhead =
+        static_cast<double>(stats.total_slots) /
+        static_cast<double>(stats.total_vectors);
+  }
+  return stats;
 }
 
-}  // namespace
-
-IvfMatrixData BuildIvfMatrix(
+MatrixData BuildMatrix(
     const float* corpus, int n_vectors, int dim, int n_clusters,
     const std::vector<int>& assignments,
     const QuantParams& qp) {
 
-  IvfMatrixData result;
+  MatrixData result;
   result.K = static_cast<uint32_t>(n_clusters);
   result.D = static_cast<uint32_t>(dim);
   result.cluster_sizes.assign(static_cast<size_t>(n_clusters), 0);
@@ -81,12 +100,12 @@ IvfMatrixData BuildIvfMatrix(
   return result;
 }
 
-IvfMatrixData BuildIvfMatrixFromClusters(
+MatrixData BuildMatrixFromClusters(
     const float* corpus, int n_vectors, int dim,
     const std::vector<std::vector<int>>& clusters,
     const QuantParams& qp) {
 
-  IvfMatrixData result;
+  MatrixData result;
   const int n_clusters = static_cast<int>(clusters.size());
   result.K = static_cast<uint32_t>(n_clusters);
   result.D = static_cast<uint32_t>(dim);
@@ -140,12 +159,12 @@ void FillPaddingWithBoundaryDuplicates(
     const float* corpus, int n_vectors, int dim,
     const std::vector<float>& centroids,
     const std::vector<int>& assignments,
-    IvfMatrixData& ivf,
+    MatrixData& matrix,
     const QuantParams& qp,
     int top_r) {
 
-  const int K = static_cast<int>(ivf.K);
-  const uint32_t M_max = ivf.M_max;
+  const int K = static_cast<int>(matrix.K);
+  const uint32_t M_max = matrix.M_max;
   if (K <= 1 || M_max == 0) return;
 
   const size_t KD = static_cast<size_t>(K) * dim;
@@ -153,7 +172,7 @@ void FillPaddingWithBoundaryDuplicates(
   std::vector<uint32_t> deficit(static_cast<size_t>(K));
   size_t total_deficit = 0;
   for (int c = 0; c < K; ++c) {
-    deficit[c] = M_max - ivf.effective_sizes[c];
+    deficit[c] = M_max - matrix.effective_sizes[c];
     total_deficit += deficit[c];
   }
   if (total_deficit == 0) return;
@@ -234,15 +253,15 @@ void FillPaddingWithBoundaryDuplicates(
     const int v = cand.vec_id;
     if (deficit[static_cast<size_t>(c)] == 0) continue;
 
-    const uint32_t row = ivf.effective_sizes[static_cast<size_t>(c)];
-    ivf.effective_sizes[static_cast<size_t>(c)] = row + 1;
+    const uint32_t row = matrix.effective_sizes[static_cast<size_t>(c)];
+    matrix.effective_sizes[static_cast<size_t>(c)] = row + 1;
     deficit[static_cast<size_t>(c)] -= 1;
     remaining -= 1;
 
-    ivf.id_map_flat[static_cast<size_t>(c) * M_max + row] = v;
+    matrix.id_map_flat[static_cast<size_t>(c) * M_max + row] = v;
 
     const float* src = corpus + static_cast<size_t>(v) * dim;
-    uint32_t* dst = ivf.matrix_data.data() + static_cast<size_t>(row) * KD +
+    uint32_t* dst = matrix.matrix_data.data() + static_cast<size_t>(row) * KD +
                     static_cast<size_t>(c) * dim;
     for (int j = 0; j < dim; ++j) {
       dst[j] = QuantizeScalar(src[j], qp);
@@ -264,4 +283,4 @@ std::vector<uint32_t> BuildExtendedQuery(
   return extended;
 }
 
-}  // namespace enc_ivf
+}  // namespace IMPRESS

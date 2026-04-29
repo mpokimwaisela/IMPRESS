@@ -3,7 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace enc_ivf {
+namespace IMPRESS {
 
 int32_t ComputeSafeScale(uint32_t p, int dim) {
   // We need: S^2 + S*sqrt(D) + D/4 < p/2
@@ -26,7 +26,8 @@ QuantParams DefaultQuantParams(int dim) {
   // required for the ring-SLSN variant at full-corpus scale (n = next_pow2(L)
   // can reach 2^20 on MSMARCO). The previous Fermat prime 65537 capped n at
   // 2^16.
-  constexpr uint32_t kP = 786433; 
+  // 786433
+  constexpr uint32_t kP = 998244353; 
   return {kP, ComputeSafeScale(kP, dim)};
 }
 
@@ -38,13 +39,18 @@ void L2Normalize(float* vec, int dim) {
   for (int i = 0; i < dim; ++i) vec[i] *= inv;
 }
 
+uint32_t QuantizeScalar(float value, const QuantParams& qp) {
+  const int32_t scaled = static_cast<int32_t>(std::round(value * qp.scale));
+  return (scaled >= 0)
+             ? static_cast<uint32_t>(scaled)
+             : static_cast<uint32_t>(static_cast<int64_t>(qp.p) + scaled);
+}
+
 std::vector<uint32_t> QuantizeVec(const float* vec, int dim,
                                   const QuantParams& qp) {
   std::vector<uint32_t> out(static_cast<size_t>(dim));
   for (int i = 0; i < dim; ++i) {
-    int32_t scaled = static_cast<int32_t>(std::round(vec[i] * qp.scale));
-    out[i] = (scaled >= 0) ? static_cast<uint32_t>(scaled)
-                           : static_cast<uint32_t>(static_cast<int64_t>(qp.p) + scaled);
+    out[i] = QuantizeScalar(vec[i], qp);
   }
   return out;
 }
@@ -59,9 +65,7 @@ std::vector<uint32_t> QuantizeBatch(const float* data, int n_vectors, int dim,
     const float* v = data + static_cast<size_t>(i) * dim;
     uint32_t* o = out.data() + static_cast<size_t>(i) * dim;
     for (int j = 0; j < dim; ++j) {
-      int32_t scaled = static_cast<int32_t>(std::round(v[j] * qp.scale));
-      o[j] = (scaled >= 0) ? static_cast<uint32_t>(scaled)
-                           : static_cast<uint32_t>(static_cast<int64_t>(qp.p) + scaled);
+      o[j] = QuantizeScalar(v[j], qp);
     }
   }
   return out;
@@ -73,4 +77,4 @@ int32_t FpToSignedScore(uint32_t fp_val, uint32_t p) {
   return static_cast<int32_t>(fp_val) - static_cast<int32_t>(p);
 }
 
-}  // namespace enc_ivf
+}  // namespace IMPRESS

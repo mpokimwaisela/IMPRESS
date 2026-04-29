@@ -89,8 +89,6 @@ if (ENABLE_PIM)
   # Default kernels (16 tasklets)
   add_dpu_kernel(dpu_gemv                dpu_gemv.c                -DNR_TASKLETS=16 -DBL=10)
   add_dpu_kernel(dpu_gemv_fermat         dpu_gemv_fermat.c         -DNR_TASKLETS=16 -DBL=10)
-  add_dpu_kernel(dpu_gemv_batched_fermat dpu_gemv_batched_fermat.c -DNR_TASKLETS=12 -DBL=10)
-  add_dpu_kernel(dpu_gemv_batched_rns    dpu_gemv_batched_rns.c    -DNR_TASKLETS=16 -DBL=10)
   add_dpu_kernel(dpu_gemv_rns            dpu_gemv_rns.c            -DNR_TASKLETS=16)
   add_dpu_kernel(dpu_gemv_rns_dlog       dpu_gemv_rns_dlog.c       -DNR_TASKLETS=16)
   add_dpu_kernel(dpu_gemv_rns_dlog_v3    dpu_gemv_rns_dlog_v3.c    -DNR_TASKLETS=16)
@@ -149,9 +147,6 @@ endif()
 add_executable(slsn_mvp_correctness apps/correctness_test.cpp)
 target_link_libraries(slsn_mvp_correctness PRIVATE emvp_core)
 
-add_executable(batch_timing_test apps/batch_timing_test.cpp)
-target_link_libraries(batch_timing_test PRIVATE emvp_core)
-
 add_executable(pim_kernel_test apps/pim_kernel_test.cpp)
 target_link_libraries(pim_kernel_test PRIVATE emvp_core)
 
@@ -167,22 +162,17 @@ endif()
 if (ENABLE_PIM AND TARGET dpu_gemv)
   set(_common_dpu_targets
       dpu_gemv
-      dpu_gemv_fermat
-      dpu_gemv_batched_fermat)
-  if (TARGET dpu_gemv_batched_rns)
-    list(APPEND _common_dpu_targets dpu_gemv_batched_rns)
-  endif()
+      dpu_gemv_fermat)
   if (TARGET dpu_gemv_profile)
     list(APPEND _common_dpu_targets dpu_gemv_profile)
   endif()
   add_dependencies(slsn_mvp_demo ${_common_dpu_targets})
   add_dependencies(slsn_mvp_correctness ${_common_dpu_targets})
-  add_dependencies(batch_timing_test dpu_gemv_batched_fermat dpu_gemv_batched_rns)
   set(_pim_kernel_test_targets ${_common_dpu_targets} dpu_gemv_rns)
   add_dependencies(pim_kernel_test ${_pim_kernel_test_targets})
 
   # Bench depends on default kernels + all tasklet-sweep variants + perf kernels
-  set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_batched_fermat dpu_gemv_batched_rns dpu_gemv_rns
+  set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_rns
       dpu_gemv_perf dpu_gemv_fermat_perf dpu_gemv_rns_perf)
   foreach(_nt 1 2 4 8 12)
     list(APPEND _bench_dpu_targets dpu_gemv_t${_nt} dpu_gemv_fermat_t${_nt} dpu_gemv_rns_t${_nt})

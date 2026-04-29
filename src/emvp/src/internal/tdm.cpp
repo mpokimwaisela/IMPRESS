@@ -243,7 +243,9 @@ TDM::TDM(uint32_t m, uint32_t n, uint32_t q,
       SeedC(seed_c),
       SeedR(seed_r),
       SeedPL(seed_pl),
-      SeedPR(seed_pr) {}
+      SeedPR(seed_pr) {
+  UpdateInternalUseParams();
+}
 
 std::vector<std::vector<uint32_t>> TDM::GenerateTrapDooredMatrix(
     int64_t seed_l, int64_t seed_pl, int64_t seed_c,

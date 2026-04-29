@@ -151,40 +151,18 @@ static constexpr uint32_t kRnsPack8SeqreadDlogTableBytesPerResidue =
 static constexpr uint32_t kRnsPack8SeqreadDlogNrTasklets = 16u;
 static constexpr uint32_t kDpuWramUsableBytes = 63488u;
 static constexpr uint32_t kRnsSeqreadAlignElems = 8u;
-static constexpr size_t kBatchedFermatMramBudgetBytes =
-    static_cast<size_t>(60) * 1024 * 1024;
-#ifndef BATCHED_RNS_QQ
-#define BATCHED_RNS_QQ 2u
-#endif
-static constexpr uint32_t kBatchedRnsQq = static_cast<uint32_t>(BATCHED_RNS_QQ);
-static constexpr uint32_t kBatchedRnsSliceCols =
-    kRnsPack8SeqreadCacheBytes / kRnsPack8Rows;
-static constexpr uint32_t kBatchedRnsNrTasklets = 16u;
-static constexpr uint32_t kBatchedRnsCacheABytes = 1024u;
-static constexpr uint32_t kBatchedRnsCacheCols =
-    kBatchedRnsCacheABytes / kRnsPack8Rows;
-static constexpr uint32_t kBatchedRnsTilePackets = 16u;
-
 enum class KernelMode {
   kStandard = 0,
   kRnsPack8Seqread = 1,
-  kBatchedFermat = 2,
   kRnsPack8SeqreadDlog = 3,
-  kBatchedRns = 4,
 };
 
 static bool IsRnsKernelBinary(const char *binary_path) {
   if (binary_path == nullptr) return false;
-  // DetectKernelMode checks the batched/dlog variants before this one, so a
-  // broad substring match on "dpu_gemv_rns" here is safe and covers the
-  // default binary plus the tasklet-sweep (_tN) and perf variants.
+  // DetectKernelMode checks the dlog variant before this one, so a broad
+  // substring match on "dpu_gemv_rns" here is safe and covers the default
+  // binary plus the tasklet-sweep (_tN) and perf variants.
   return std::string(binary_path).find("dpu_gemv_rns") != std::string::npos;
-}
-
-static bool IsBatchedRnsKernelBinary(const char *binary_path) {
-  return binary_path != nullptr &&
-         std::string(binary_path).find("dpu_gemv_batched_rns") !=
-             std::string::npos;
 }
 
 static bool IsRnsPack8SeqreadDlogKernelBinary(const char *binary_path) {
@@ -193,34 +171,18 @@ static bool IsRnsPack8SeqreadDlogKernelBinary(const char *binary_path) {
              std::string::npos;
 }
 
-static bool IsBatchedFermatKernelBinary(const char *binary_path) {
-  return binary_path != nullptr &&
-         std::string(binary_path).find("dpu_gemv_batched_fermat") !=
-             std::string::npos;
-}
-
 static bool IsRnsKernelMode(KernelMode mode) {
   return mode == KernelMode::kRnsPack8Seqread ||
-         mode == KernelMode::kRnsPack8SeqreadDlog ||
-         mode == KernelMode::kBatchedRns;
-}
-
-static bool IsBatchedFermatMode(KernelMode mode) {
-  return mode == KernelMode::kBatchedFermat;
-}
-
-static bool IsBatchedRnsMode(KernelMode mode) {
-  return mode == KernelMode::kBatchedRns;
+         mode == KernelMode::kRnsPack8SeqreadDlog;
 }
 
 static bool UsesPlainU32Packing(KernelMode mode) {
-  return mode == KernelMode::kStandard || mode == KernelMode::kBatchedFermat;
+  return mode == KernelMode::kStandard;
 }
 
 static bool UsesPack8RnsLayout(KernelMode mode) {
   return mode == KernelMode::kRnsPack8Seqread ||
-         mode == KernelMode::kRnsPack8SeqreadDlog ||
-         mode == KernelMode::kBatchedRns;
+         mode == KernelMode::kRnsPack8SeqreadDlog;
 }
 
 static uint32_t ColumnAlignElemsForMode(KernelMode mode) {
@@ -228,9 +190,6 @@ static uint32_t ColumnAlignElemsForMode(KernelMode mode) {
     return kRnsSeqreadAlignElems;
   }
   if (mode == KernelMode::kRnsPack8SeqreadDlog) {
-    return kRnsSeqreadAlignElems;
-  }
-  if (mode == KernelMode::kBatchedRns) {
     return kRnsSeqreadAlignElems;
   }
   return 8u / sizeof(uint32_t);
@@ -247,12 +206,6 @@ static uint32_t RowAlignElemsForMode(KernelMode mode) {
 }
 
 static KernelMode DetectKernelMode(const char *binary_path) {
-  if (IsBatchedFermatKernelBinary(binary_path)) {
-    return KernelMode::kBatchedFermat;
-  }
-  if (IsBatchedRnsKernelBinary(binary_path)) {
-    return KernelMode::kBatchedRns;
-  }
   if (IsRnsPack8SeqreadDlogKernelBinary(binary_path)) {
     return KernelMode::kRnsPack8SeqreadDlog;
   }
@@ -350,44 +303,6 @@ static std::vector<uint8_t> BuildRnsPrimeDlogTables(const RnsBasis& basis) {
   return bytes;
 }
 
-static uint32_t ComputeBatchedFermatMaxQueries(size_t bytes_A_per_dpu,
-                                               size_t bytes_B_per_dpu,
-                                               size_t bytes_C_per_dpu) {
-  if (bytes_B_per_dpu == 0u && bytes_C_per_dpu == 0u) {
-    return 0u;
-  }
-  if (bytes_A_per_dpu >= kBatchedFermatMramBudgetBytes) {
-    return 0u;
-  }
-  const size_t bytes_per_query = bytes_B_per_dpu + bytes_C_per_dpu;
-  if (bytes_per_query == 0u) {
-    return 0u;
-  }
-  return static_cast<uint32_t>(
-      (kBatchedFermatMramBudgetBytes - bytes_A_per_dpu) / bytes_per_query);
-}
-
-static uint32_t ComputeBatchedRnsMaxQueries(size_t bytes_A_per_dpu,
-                                            size_t bytes_B_per_dpu,
-                                            size_t bytes_C_per_dpu,
-                                            size_t bytes_meta_per_dpu,
-                                            size_t bytes_tables_per_dpu) {
-  const size_t fixed_bytes =
-      bytes_A_per_dpu + bytes_meta_per_dpu + bytes_tables_per_dpu;
-  if (bytes_B_per_dpu == 0u && bytes_C_per_dpu == 0u) {
-    return 0u;
-  }
-  if (fixed_bytes >= kBatchedFermatMramBudgetBytes) {
-    return 0u;
-  }
-  const size_t bytes_per_query = bytes_B_per_dpu + bytes_C_per_dpu;
-  if (bytes_per_query == 0u) {
-    return 0u;
-  }
-  return static_cast<uint32_t>(
-      (kBatchedFermatMramBudgetBytes - fixed_bytes) / bytes_per_query);
-}
-
 enum PimProfileStage : size_t {
   kPackQueryStage = 0,
   kH2DQueryStage = 1,
@@ -444,7 +359,6 @@ struct PimContext::Impl {
   size_t bytes_C_per_dpu = 0;
   size_t bytes_meta_per_dpu = 0;
   size_t bytes_tables_per_dpu = 0;
-  uint32_t max_batch_queries_per_launch = 1;
   RnsBasis rns_basis;
   std::vector<uint8_t> rns_dlog_tables;
 
@@ -454,11 +368,6 @@ struct PimContext::Impl {
   mutable std::vector<uint32_t> unpack_buffer;
   mutable std::vector<uint8_t> packed_B_rns;
   mutable std::vector<uint8_t> packed_C_rns;
-  mutable std::vector<uint32_t> batch_packed_B;
-  mutable std::vector<uint32_t> batch_packed_C;
-  mutable std::vector<uint32_t> batch_packed_C_batched_fermat;
-  mutable std::vector<uint8_t> batch_packed_B_rns;
-  mutable std::vector<uint8_t> batch_packed_C_rns;
   mutable Profiler profiler{kPimProfileStageCount};
   PimAnswerTiming last_answer_timing;
 
@@ -469,304 +378,6 @@ struct PimContext::Impl {
   }
 };
 
-template <typename ImplT>
-static void BroadcastBatchQueryCount(ImplT* impl,
-                                     uint32_t query_count) {
-  DPU_ASSERT(dpu_broadcast_to(impl->dpu_set, "DPU_BATCH_SIZE", 0, &query_count,
-                              sizeof(query_count), DPU_XFER_DEFAULT));
-}
-
-template <typename ImplT>
-static void BroadcastBatchedFermatQueryIndex(ImplT* impl,
-                                             uint32_t query_index) {
-  DPU_ASSERT(dpu_broadcast_to(impl->dpu_set, "DPU_QUERY_INDEX", 0,
-                              &query_index, sizeof(query_index),
-                              DPU_XFER_DEFAULT));
-}
-
-template <typename ImplT>
-static void PackQueriesBatch(ImplT* impl,
-                             const uint32_t* query_batch,
-                             uint32_t query_count) {
-  const uint32_t s = impl->s_blocks;
-  const uint32_t b = impl->b_cols;
-  const uint32_t n = impl->n_cols;
-  const uint32_t n_size_pad = impl->n_size_pad;
-  const size_t elems_B = impl->elems_B_per_dpu;
-
-  if (IsRnsKernelMode(impl->kernel_mode)) {
-    const size_t total_bytes =
-        static_cast<size_t>(query_count) * impl->bytes_B_per_dpu;
-    if (impl->batch_packed_B_rns.size() != total_bytes) {
-      impl->batch_packed_B_rns.resize(total_bytes);
-    }
-    const size_t nr_planes = impl->rns_basis.metadata.size();
-    const size_t total_plane_blocks =
-        static_cast<size_t>(query_count) * nr_planes * static_cast<size_t>(s);
-    const bool has_padding = (n_size_pad != b);
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-    for (size_t batch_block = 0; batch_block < total_plane_blocks;
-         ++batch_block) {
-      const size_t query_index =
-          batch_block / (nr_planes * static_cast<size_t>(s));
-      const size_t rem =
-          batch_block - query_index * nr_planes * static_cast<size_t>(s);
-      const size_t plane = rem / static_cast<size_t>(s);
-      const uint32_t blk =
-          static_cast<uint32_t>(rem - plane * static_cast<size_t>(s));
-      const uint8_t mod = impl->rns_basis.metadata[plane].modulus;
-      const uint8_t* dlog_log_table =
-          (impl->kernel_mode == KernelMode::kRnsPack8SeqreadDlog)
-              ? impl->rns_dlog_tables.data() +
-                    plane * kRnsPack8SeqreadDlogTableBytesPerResidue
-              : nullptr;
-      uint8_t* dst =
-          impl->batch_packed_B_rns.data() +
-          query_index * impl->bytes_B_per_dpu +
-          ((plane * static_cast<size_t>(s) + blk) * n_size_pad);
-      const uint32_t* src =
-          query_batch + query_index * static_cast<size_t>(n) +
-          static_cast<size_t>(blk) * b;
-      for (uint32_t j = 0; j < b; ++j) {
-        const uint8_t value = static_cast<uint8_t>(src[j] % mod);
-        dst[j] = (dlog_log_table != nullptr) ? dlog_log_table[value] : value;
-      }
-      if (has_padding) {
-        std::memset(dst + b,
-                    (dlog_log_table != nullptr) ? 0xFF : 0,
-                    static_cast<size_t>(n_size_pad - b));
-      }
-    }
-    return;
-  }
-
-  const uint32_t pad_value = 0u;
-  const size_t total_elems = static_cast<size_t>(query_count) * elems_B;
-  if (impl->batch_packed_B.size() != total_elems) {
-    impl->batch_packed_B.resize(total_elems);
-  }
-
-  if (UsesPlainU32Packing(impl->kernel_mode) && n_size_pad == b) {
-    std::memcpy(impl->batch_packed_B.data(), query_batch,
-                static_cast<size_t>(query_count) * n * sizeof(uint32_t));
-    return;
-  } else {
-    std::fill(impl->batch_packed_B.begin(), impl->batch_packed_B.end(),
-              pad_value);
-  }
-
-  const size_t total_blocks = static_cast<size_t>(query_count) * s;
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-  for (size_t batch_block = 0; batch_block < total_blocks; ++batch_block) {
-    const size_t query_index = batch_block / static_cast<size_t>(s);
-    const uint32_t blk =
-        static_cast<uint32_t>(batch_block - query_index * static_cast<size_t>(s));
-    uint32_t* dst =
-        impl->batch_packed_B.data() + query_index * elems_B +
-        static_cast<size_t>(blk) * n_size_pad;
-    const uint32_t* src =
-        query_batch + query_index * static_cast<size_t>(n) +
-        static_cast<size_t>(blk) * b;
-    CopyU32Vectorized(dst, src, b);
-  }
-}
-
-template <typename ImplT>
-static void UnpackResultsBatch(const ImplT* impl,
-                               uint32_t query_count,
-                               uint32_t* out_batch) {
-  const uint32_t s = impl->s_blocks;
-  const uint32_t m = impl->m_rows;
-  const size_t elems_C = impl->elems_C_per_dpu;
-  const size_t packed_elems_per_query =
-      static_cast<size_t>(impl->nr_dpus) * elems_C;
-
-  if (!IsRnsKernelMode(impl->kernel_mode)) {
-    const size_t total_query_blocks =
-        static_cast<size_t>(query_count) * static_cast<size_t>(s);
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-    for (size_t batch_block = 0; batch_block < total_query_blocks; ++batch_block) {
-      const size_t query_index = batch_block / static_cast<size_t>(s);
-      const uint32_t blk =
-          static_cast<uint32_t>(batch_block - query_index * static_cast<size_t>(s));
-      uint32_t* dst_blk =
-          out_batch + query_index * static_cast<size_t>(s) * m +
-          static_cast<size_t>(blk) * m;
-      const uint32_t* packed_query =
-          impl->batch_packed_C.data() + query_index * packed_elems_per_query;
-      for (uint32_t d = 0; d < impl->nr_dpus; ++d) {
-        const uint32_t global_row_start = d * impl->rows_per_dpu;
-        if (global_row_start >= m) {
-          break;
-        }
-        const uint32_t local_rows =
-            std::min(impl->rows_per_dpu, m - global_row_start);
-        const uint32_t* src =
-            packed_query + static_cast<size_t>(d) * elems_C +
-            static_cast<size_t>(blk) * impl->max_rows;
-        std::memcpy(dst_blk + global_row_start, src,
-                    static_cast<size_t>(local_rows) * sizeof(uint32_t));
-      }
-    }
-    return;
-  }
-
-  const size_t packed_bytes_per_query =
-      static_cast<size_t>(impl->nr_dpus) * impl->bytes_C_per_dpu;
-  const size_t total_query_dpu_blocks =
-      static_cast<size_t>(query_count) * impl->nr_dpus * impl->s_blocks;
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-  for (size_t batch_dpu_block = 0; batch_dpu_block < total_query_dpu_blocks;
-       ++batch_dpu_block) {
-    const size_t query_index =
-        batch_dpu_block /
-        (static_cast<size_t>(impl->nr_dpus) * impl->s_blocks);
-    const size_t rem =
-        batch_dpu_block - query_index *
-                              static_cast<size_t>(impl->nr_dpus) *
-                              impl->s_blocks;
-    const uint32_t d =
-        static_cast<uint32_t>(rem / static_cast<size_t>(impl->s_blocks));
-    const uint32_t blk = static_cast<uint32_t>(
-        rem - static_cast<size_t>(d) * impl->s_blocks);
-    const uint32_t global_row_start = d * impl->rows_per_dpu;
-    if (global_row_start >= impl->m_rows) {
-      continue;
-    }
-    const uint32_t local_rows =
-        std::min(impl->rows_per_dpu, impl->m_rows - global_row_start);
-    const uint8_t* src_blk =
-        impl->batch_packed_C_rns.data() +
-        query_index * packed_bytes_per_query +
-        static_cast<size_t>(d) * impl->bytes_C_per_dpu +
-        static_cast<size_t>(blk) * impl->max_rows;
-    uint32_t* dst_blk =
-        out_batch + query_index * static_cast<size_t>(impl->s_blocks) * impl->m_rows +
-        static_cast<size_t>(blk) * impl->m_rows + global_row_start;
-
-#if defined(__AVX2__)
-    ReconstructRnsBlockAvx2(
-        dst_blk, src_blk, local_rows,
-        static_cast<uint32_t>(impl->s_blocks * impl->max_rows),
-        impl->rns_basis, impl->p_mod);
-#else
-    for (uint32_t lr = 0; lr < local_rows; ++lr) {
-      const uint8_t* residues = src_blk + lr;
-      dst_blk[lr] = ReconstructRnsValue(
-          residues,
-          static_cast<uint32_t>(impl->s_blocks * impl->max_rows),
-          impl->rns_basis, impl->p_mod);
-    }
-#endif
-  }
-}
-
-template <typename ImplT>
-static void UnpackBatchedFermatResultsChunk(const ImplT* impl,
-                                            const uint32_t* packed_chunk,
-                                            uint32_t query_count,
-                                            uint32_t* out_batch) {
-  const uint32_t s = impl->s_blocks;
-  const uint32_t m = impl->m_rows;
-  const size_t elems_C = impl->elems_C_per_dpu;
-  const size_t elems_per_dpu_chunk =
-      static_cast<size_t>(query_count) * elems_C;
-  const size_t total_query_blocks =
-      static_cast<size_t>(query_count) * static_cast<size_t>(s);
-
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-  for (size_t batch_block = 0; batch_block < total_query_blocks; ++batch_block) {
-    const size_t query_index = batch_block / static_cast<size_t>(s);
-    const uint32_t blk =
-        static_cast<uint32_t>(batch_block - query_index * static_cast<size_t>(s));
-    uint32_t* dst_blk =
-        out_batch + query_index * static_cast<size_t>(s) * m +
-        static_cast<size_t>(blk) * m;
-    for (uint32_t d = 0; d < impl->nr_dpus; ++d) {
-      const uint32_t global_row_start = d * impl->rows_per_dpu;
-      if (global_row_start >= m) {
-        break;
-      }
-      const uint32_t local_rows =
-          std::min(impl->rows_per_dpu, m - global_row_start);
-      const uint32_t* src =
-          packed_chunk + static_cast<size_t>(d) * elems_per_dpu_chunk +
-          query_index * elems_C +
-          static_cast<size_t>(blk) * impl->max_rows;
-      std::memcpy(dst_blk + global_row_start, src,
-                  static_cast<size_t>(local_rows) * sizeof(uint32_t));
-    }
-  }
-}
-
-template <typename ImplT>
-static void UnpackBatchedRnsResultsChunk(const ImplT* impl,
-                                         const uint8_t* packed_chunk,
-                                         uint32_t query_count,
-                                         uint32_t* out_batch) {
-  const uint32_t s = impl->s_blocks;
-  const uint32_t m = impl->m_rows;
-  const size_t bytes_per_dpu_chunk =
-      static_cast<size_t>(query_count) * impl->bytes_C_per_dpu;
-  const size_t total_query_dpu_blocks =
-      static_cast<size_t>(query_count) * impl->nr_dpus * impl->s_blocks;
-
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-  for (size_t batch_dpu_block = 0; batch_dpu_block < total_query_dpu_blocks;
-       ++batch_dpu_block) {
-    const size_t query_index =
-        batch_dpu_block /
-        (static_cast<size_t>(impl->nr_dpus) * impl->s_blocks);
-    const size_t rem =
-        batch_dpu_block - query_index *
-                              static_cast<size_t>(impl->nr_dpus) *
-                              impl->s_blocks;
-    const uint32_t d =
-        static_cast<uint32_t>(rem / static_cast<size_t>(impl->s_blocks));
-    const uint32_t blk = static_cast<uint32_t>(
-        rem - static_cast<size_t>(d) * impl->s_blocks);
-    const uint32_t global_row_start = d * impl->rows_per_dpu;
-    if (global_row_start >= m) {
-      continue;
-    }
-    const uint32_t local_rows =
-        std::min(impl->rows_per_dpu, m - global_row_start);
-    const uint8_t* src_blk =
-        packed_chunk + static_cast<size_t>(d) * bytes_per_dpu_chunk +
-        query_index * impl->bytes_C_per_dpu +
-        static_cast<size_t>(blk) * impl->max_rows;
-    uint32_t* dst_blk =
-        out_batch + query_index * static_cast<size_t>(impl->s_blocks) * impl->m_rows +
-        static_cast<size_t>(blk) * impl->m_rows + global_row_start;
-
-#if defined(__AVX2__)
-    ReconstructRnsBlockAvx2(
-        dst_blk, src_blk, local_rows,
-        static_cast<uint32_t>(impl->s_blocks * impl->max_rows),
-        impl->rns_basis, impl->p_mod);
-#else
-    for (uint32_t lr = 0; lr < local_rows; ++lr) {
-      const uint8_t* residues = src_blk + lr;
-      dst_blk[lr] = ReconstructRnsValue(
-          residues,
-          static_cast<uint32_t>(impl->s_blocks * impl->max_rows),
-          impl->rns_basis, impl->p_mod);
-    }
-#endif
-  }
-}
 
 PimContext::PimContext(uint32_t nr_dpus, const char *dpu_binary)
     : impl_(std::make_unique<Impl>()) {
@@ -905,85 +516,11 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
             std::to_string(kDpuWramUsableBytes) +
             " bytes). Reduce b or use another kernel.");
       }
-    } else if (impl_->kernel_mode == KernelMode::kBatchedRns) {
-      /* Kernel uses combined QQ query-batching + P_TILE packet-tiling.
-       * WRAM per tasklet: cache_A + QQ*cache_B + P*QQ*8*4 (sums) + meta + pad */
-      const uint32_t per_tasklet_bytes =
-          kBatchedRnsCacheABytes +
-          kBatchedRnsQq * kBatchedRnsCacheCols +
-          kBatchedRnsTilePackets * kBatchedRnsQq * kRnsPack8Rows *
-              static_cast<uint32_t>(sizeof(uint32_t)) +
-          static_cast<uint32_t>(impl_->bytes_meta_per_dpu) +
-          kRnsPack8Rows + 64u;
-      const uint32_t total_wram =
-          kBatchedRnsNrTasklets * per_tasklet_bytes;
-      const uint32_t per_tasklet_limit =
-          kDpuWramUsableBytes / kBatchedRnsNrTasklets;
-      if (log_wram) {
-        std::fprintf(stderr,
-                     "[WRAM] batched_rns qq=%u ptile=%u cache_a=%u cache_b=%u sums=%u per_tasklet=%u limit=%u total=%u wram_limit=%u meta=%zu\n",
-                     kBatchedRnsQq, kBatchedRnsTilePackets,
-                     kBatchedRnsCacheABytes,
-                     kBatchedRnsQq * kBatchedRnsCacheCols,
-                     kBatchedRnsTilePackets * kBatchedRnsQq * kRnsPack8Rows *
-                         static_cast<uint32_t>(sizeof(uint32_t)),
-                     per_tasklet_bytes, per_tasklet_limit, total_wram,
-                     kDpuWramUsableBytes, impl_->bytes_meta_per_dpu);
-      }
-      if (per_tasklet_bytes > per_tasklet_limit) {
-        throw std::runtime_error(
-            "PimContext: batched_rns tasklet WRAM use (" +
-            std::to_string(per_tasklet_bytes) +
-            " bytes) exceeds per-tasklet limit (" +
-            std::to_string(per_tasklet_limit) +
-            " bytes). Reduce b or use another kernel.");
-      }
-      if (total_wram > kDpuWramUsableBytes) {
-        throw std::runtime_error(
-            "PimContext: batched_rns WRAM use (" +
-            std::to_string(total_wram) +
-            " bytes) exceeds usable WRAM budget (" +
-            std::to_string(kDpuWramUsableBytes) +
-            " bytes). Reduce b or use another kernel.");
-      }
     }
   } else {
     impl_->bytes_A_per_dpu = elems_A * sizeof(uint32_t);
     impl_->bytes_B_per_dpu = elems_B * sizeof(uint32_t);
     impl_->bytes_C_per_dpu = elems_C * sizeof(uint32_t);
-  }
-  impl_->max_batch_queries_per_launch = 1u;
-  if (IsBatchedFermatMode(impl_->kernel_mode)) {
-    uint32_t max_queries = ComputeBatchedFermatMaxQueries(
-        impl_->bytes_A_per_dpu, impl_->bytes_B_per_dpu,
-        impl_->bytes_C_per_dpu);
-    const uint32_t env_cap =
-        GetEnvPositiveU32("EMVP_PIM_MAX_BATCH_QUERIES_PER_LAUNCH");
-    if (env_cap != 0u && env_cap < max_queries) {
-      max_queries = env_cap;
-    }
-    if (max_queries == 0u) {
-      throw std::runtime_error(
-          "PimContext: batched Fermat kernel has no MRAM headroom for even "
-          "one query batch.");
-    }
-    impl_->max_batch_queries_per_launch = max_queries;
-  } else if (IsBatchedRnsMode(impl_->kernel_mode)) {
-    uint32_t max_queries = ComputeBatchedRnsMaxQueries(
-        impl_->bytes_A_per_dpu, impl_->bytes_B_per_dpu,
-        impl_->bytes_C_per_dpu, impl_->bytes_meta_per_dpu,
-        impl_->bytes_tables_per_dpu);
-    const uint32_t env_cap =
-        GetEnvPositiveU32("EMVP_PIM_MAX_BATCH_QUERIES_PER_LAUNCH");
-    if (env_cap != 0u && env_cap < max_queries) {
-      max_queries = env_cap;
-    }
-    if (max_queries == 0u) {
-      throw std::runtime_error(
-          "PimContext: batched RNS kernel has no MRAM headroom for even "
-          "one query batch.");
-    }
-    impl_->max_batch_queries_per_launch = max_queries;
   }
 
   // Check MRAM capacity (62 MiB soft limit per DPU)
@@ -1167,14 +704,9 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   }
 
   if (IsRnsKernelMode(impl_->kernel_mode)) {
-    size_t meta_offset = 0u;
-    if (IsBatchedRnsMode(impl_->kernel_mode)) {
-      meta_offset = impl_->bytes_A_per_dpu;
-    } else {
-      meta_offset = impl_->bytes_A_per_dpu + impl_->bytes_B_per_dpu +
-                    impl_->bytes_C_per_dpu;
-      meta_offset = (meta_offset + 7u) & ~static_cast<size_t>(7u);
-    }
+    size_t meta_offset = impl_->bytes_A_per_dpu + impl_->bytes_B_per_dpu +
+                         impl_->bytes_C_per_dpu;
+    meta_offset = (meta_offset + 7u) & ~static_cast<size_t>(7u);
 
     std::vector<uint8_t> meta_bytes(impl_->bytes_meta_per_dpu, 0u);
     std::memcpy(meta_bytes.data(), impl_->rns_basis.metadata.data(),
@@ -1199,8 +731,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   // initialization does not pollute measured search latency.
   {
     std::vector<uint32_t> warmup_query(static_cast<size_t>(s) * b, 0u);
-    std::vector<uint32_t> warmup_out(static_cast<size_t>(s) * m, 0u);
-    AnswerBatch(warmup_query.data(), 1u, warmup_out.data());
+    (void)Answer(warmup_query.data());
     impl_->profiler.Reset();
     impl_->last_answer_timing = {};
   }
@@ -1273,15 +804,8 @@ packed_query_ready:
   // Broadcast B once to all DPUs (after matrix A).
   {
     Profiler::ScopedTimer timer(impl_->profiler, kH2DQueryStage);
-    if (IsBatchedFermatMode(impl_->kernel_mode) ||
-        IsBatchedRnsMode(impl_->kernel_mode)) {
-      BroadcastBatchQueryCount(impl_.get(), 1u);
-    }
     const uint32_t query_base_offset =
-        IsBatchedRnsMode(impl_->kernel_mode)
-            ? static_cast<uint32_t>(impl_->bytes_A_per_dpu +
-                                    impl_->bytes_meta_per_dpu)
-            : static_cast<uint32_t>(impl_->bytes_A_per_dpu);
+        static_cast<uint32_t>(impl_->bytes_A_per_dpu);
     DPU_ASSERT(dpu_broadcast_to(impl_->dpu_set, DPU_MRAM_HEAP_POINTER_NAME,
                                 query_base_offset,
                                 IsRnsKernelMode(impl_->kernel_mode)
@@ -1335,10 +859,7 @@ packed_query_ready:
   {
     Profiler::ScopedTimer timer(impl_->profiler, kD2HResultStage);
     const size_t result_offset =
-        IsBatchedRnsMode(impl_->kernel_mode)
-            ? impl_->bytes_A_per_dpu + impl_->bytes_meta_per_dpu +
-                  impl_->bytes_B_per_dpu
-            : impl_->bytes_A_per_dpu + impl_->bytes_B_per_dpu;
+        impl_->bytes_A_per_dpu + impl_->bytes_B_per_dpu;
     DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_FROM_DPU,
                              DPU_MRAM_HEAP_POINTER_NAME,
                              result_offset,
@@ -1478,285 +999,6 @@ const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *query_vec) c
   return impl_->unpack_buffer;
 }
 
-void PimContext::AnswerBatch(const uint32_t* query_batch,
-                             uint32_t query_count,
-                             uint32_t* out_batch) const {
-  if (!impl_->matrix_loaded) {
-    throw std::runtime_error("PimContext: matrix not loaded");
-  }
-  if (query_count == 0u) {
-    impl_->last_answer_timing = {};
-    return;
-  }
-  if (query_batch == nullptr || out_batch == nullptr) {
-    throw std::invalid_argument("PimContext::AnswerBatch received null buffer");
-  }
-
-  const auto total_start = std::chrono::high_resolution_clock::now();
-  const size_t packed_elems_per_query = static_cast<size_t>(impl_->nr_dpus) * impl_->elems_C_per_dpu;
-  const size_t packed_bytes_per_query = static_cast<size_t>(impl_->nr_dpus) * impl_->bytes_C_per_dpu;
-
-  impl_->profiler.Reset();
-  impl_->last_answer_timing = {};
-
-  {
-    Profiler::ScopedTimer timer(impl_->profiler, kPackQueryStage);
-    PackQueriesBatch(impl_.get(), query_batch, query_count);
-  }
-
-  if (IsBatchedFermatMode(impl_->kernel_mode)) {
-    const uint32_t chunk_capacity = std::max(1u, impl_->max_batch_queries_per_launch);
-    for (uint32_t query_offset = 0; query_offset < query_count; query_offset += chunk_capacity) {
-      const uint32_t chunk_queries = std::min(chunk_capacity, query_count - query_offset);
-      const size_t packed_query_offset = static_cast<size_t>(query_offset) * impl_->elems_B_per_dpu;
-      const size_t chunk_query_bytes = static_cast<size_t>(chunk_queries) * impl_->bytes_B_per_dpu;
-
-      impl_->batch_packed_C_batched_fermat.resize(static_cast<size_t>(chunk_queries) * packed_elems_per_query);
-
-      {
-        Profiler::ScopedTimer timer(impl_->profiler, kH2DQueryStage);
-        BroadcastBatchQueryCount(impl_.get(), chunk_queries);
-
-        DPU_ASSERT(dpu_broadcast_to(
-            impl_->dpu_set, DPU_MRAM_HEAP_POINTER_NAME,
-            static_cast<uint32_t>(impl_->bytes_A_per_dpu),
-            static_cast<const void*>(impl_->batch_packed_B.data() + packed_query_offset), chunk_query_bytes, DPU_XFER_DEFAULT));
-      }
-
-      {
-        Profiler::ScopedTimer timer(impl_->profiler, kKernelStage);
-        DPU_ASSERT(dpu_launch(impl_->dpu_set, DPU_SYNCHRONOUS));
-      }
-
-      uint32_t i = 0;
-      struct dpu_set_t dpu;
-      {
-        Profiler::ScopedTimer timer(impl_->profiler, kD2HPrepareStage);
-        DPU_FOREACH(impl_->dpu_set, dpu, i) {
-          DPU_ASSERT(dpu_prepare_xfer(
-              dpu, impl_->batch_packed_C_batched_fermat.data() +
-                       static_cast<size_t>(i) *
-                           static_cast<size_t>(chunk_queries) *
-                           impl_->elems_C_per_dpu));
-        }
-      }
-      {
-        Profiler::ScopedTimer timer(impl_->profiler, kD2HResultStage);
-        DPU_ASSERT(dpu_push_xfer(
-            impl_->dpu_set, DPU_XFER_FROM_DPU, DPU_MRAM_HEAP_POINTER_NAME,
-            impl_->bytes_A_per_dpu + chunk_query_bytes,
-            static_cast<size_t>(chunk_queries) * impl_->bytes_C_per_dpu,
-            DPU_XFER_DEFAULT));
-      }
-      {
-        Profiler::ScopedTimer timer(impl_->profiler, kUnpackStage);
-        UnpackBatchedFermatResultsChunk(
-            impl_.get(),
-            impl_->batch_packed_C_batched_fermat.data(),
-            chunk_queries,
-            out_batch + static_cast<size_t>(query_offset) *
-                            static_cast<size_t>(impl_->s_blocks) *
-                            impl_->m_rows);
-      }
-    }
-
-    impl_->last_answer_timing.total_ns = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::high_resolution_clock::now() - total_start)
-            .count());
-    impl_->last_answer_timing.pack_query_ns = impl_->profiler.Get(kPackQueryStage);
-    impl_->last_answer_timing.h2d_query_ns =  impl_->profiler.Get(kH2DQueryStage);
-    impl_->last_answer_timing.kernel_ns = impl_->profiler.Get(kKernelStage);
-    impl_->last_answer_timing.d2h_prepare_ns = impl_->profiler.Get(kD2HPrepareStage);
-    impl_->last_answer_timing.d2h_result_ns = impl_->profiler.Get(kD2HResultStage);
-    impl_->last_answer_timing.result_reconstruct_ns = impl_->profiler.Get(kResultReconstructStage);
-    impl_->last_answer_timing.unpack_result_ns = impl_->profiler.Get(kUnpackStage);
-    return;
-  } else if (IsBatchedRnsMode(impl_->kernel_mode)) {
-    const uint32_t chunk_capacity =
-        std::max(1u, impl_->max_batch_queries_per_launch);
-    for (uint32_t query_offset = 0; query_offset < query_count;
-         query_offset += chunk_capacity) {
-      const uint32_t chunk_queries =
-          std::min(chunk_capacity, query_count - query_offset);
-      const size_t packed_query_offset =
-          static_cast<size_t>(query_offset) * impl_->bytes_B_per_dpu;
-      const size_t chunk_query_bytes =
-          static_cast<size_t>(chunk_queries) * impl_->bytes_B_per_dpu;
-
-      impl_->batch_packed_C_rns.resize(
-          static_cast<size_t>(impl_->nr_dpus) * chunk_query_bytes /
-          impl_->bytes_B_per_dpu * impl_->bytes_C_per_dpu);
-
-      {
-        Profiler::ScopedTimer timer(impl_->profiler, kH2DQueryStage);
-        BroadcastBatchQueryCount(impl_.get(), chunk_queries);
-        const uint32_t query_base_offset =
-            static_cast<uint32_t>(impl_->bytes_A_per_dpu +
-                                  impl_->bytes_meta_per_dpu);
-
-        DPU_ASSERT(dpu_broadcast_to(
-            impl_->dpu_set, DPU_MRAM_HEAP_POINTER_NAME,
-            query_base_offset,
-            static_cast<const void*>(impl_->batch_packed_B_rns.data() +
-                                     packed_query_offset),
-            chunk_query_bytes, DPU_XFER_DEFAULT));
-      }
-
-      {
-        Profiler::ScopedTimer timer(impl_->profiler, kKernelStage);
-        DPU_ASSERT(dpu_launch(impl_->dpu_set, DPU_SYNCHRONOUS));
-      }
-
-      uint32_t i = 0;
-      struct dpu_set_t dpu;
-      {
-        Profiler::ScopedTimer timer(impl_->profiler, kD2HPrepareStage);
-        DPU_FOREACH(impl_->dpu_set, dpu, i) {
-          DPU_ASSERT(dpu_prepare_xfer(
-              dpu, impl_->batch_packed_C_rns.data() +
-                       static_cast<size_t>(i) *
-                           static_cast<size_t>(chunk_queries) *
-                           impl_->bytes_C_per_dpu));
-        }
-      }
-      {
-        Profiler::ScopedTimer timer(impl_->profiler, kD2HResultStage);
-        const size_t result_offset =
-            impl_->bytes_A_per_dpu + impl_->bytes_meta_per_dpu +
-            chunk_query_bytes;
-        DPU_ASSERT(dpu_push_xfer(
-            impl_->dpu_set, DPU_XFER_FROM_DPU, DPU_MRAM_HEAP_POINTER_NAME,
-            result_offset,
-            static_cast<size_t>(chunk_queries) * impl_->bytes_C_per_dpu,
-            DPU_XFER_DEFAULT));
-      }
-      {
-        Profiler::ScopedTimer timer(impl_->profiler, kResultReconstructStage);
-        UnpackBatchedRnsResultsChunk(
-            impl_.get(), impl_->batch_packed_C_rns.data(), chunk_queries,
-            out_batch + static_cast<size_t>(query_offset) *
-                            static_cast<size_t>(impl_->s_blocks) *
-                            impl_->m_rows);
-      }
-    }
-
-    impl_->last_answer_timing.total_ns = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::high_resolution_clock::now() - total_start)
-            .count());
-    impl_->last_answer_timing.pack_query_ns =
-        impl_->profiler.Get(kPackQueryStage);
-    impl_->last_answer_timing.h2d_query_ns =
-        impl_->profiler.Get(kH2DQueryStage);
-    impl_->last_answer_timing.kernel_ns = impl_->profiler.Get(kKernelStage);
-    impl_->last_answer_timing.d2h_prepare_ns =
-        impl_->profiler.Get(kD2HPrepareStage);
-    impl_->last_answer_timing.d2h_result_ns =
-        impl_->profiler.Get(kD2HResultStage);
-    impl_->last_answer_timing.result_reconstruct_ns =
-        impl_->profiler.Get(kResultReconstructStage);
-    impl_->last_answer_timing.unpack_result_ns =
-        impl_->profiler.Get(kUnpackStage);
-    return;
-  }
-
-  if (IsRnsKernelMode(impl_->kernel_mode)) {
-    impl_->batch_packed_C_rns.resize(static_cast<size_t>(query_count) *
-                                     packed_bytes_per_query);
-  } else {
-    impl_->batch_packed_C.resize(static_cast<size_t>(query_count) *
-                                 packed_elems_per_query);
-  }
-
-  for (uint32_t qi = 0; qi < query_count; ++qi) {
-    const void* packed_query =
-        IsRnsKernelMode(impl_->kernel_mode)
-            ? static_cast<const void*>(
-                  impl_->batch_packed_B_rns.data() +
-                  static_cast<size_t>(qi) * impl_->bytes_B_per_dpu)
-            : static_cast<const void*>(
-                  impl_->batch_packed_B.data() +
-                  static_cast<size_t>(qi) * impl_->elems_B_per_dpu);
-
-    {
-      Profiler::ScopedTimer timer(impl_->profiler, kH2DQueryStage);
-      const uint32_t query_base_offset =
-          IsBatchedRnsMode(impl_->kernel_mode)
-              ? static_cast<uint32_t>(impl_->bytes_A_per_dpu +
-                                      impl_->bytes_meta_per_dpu)
-              : static_cast<uint32_t>(impl_->bytes_A_per_dpu);
-      DPU_ASSERT(dpu_broadcast_to(impl_->dpu_set, DPU_MRAM_HEAP_POINTER_NAME,
-                                  query_base_offset,
-                                  packed_query, impl_->bytes_B_per_dpu,
-                                  DPU_XFER_DEFAULT));
-    }
-
-    {
-      Profiler::ScopedTimer timer(impl_->profiler, kKernelStage);
-      DPU_ASSERT(dpu_launch(impl_->dpu_set, DPU_SYNCHRONOUS));
-    }
-
-    uint32_t i = 0;
-    struct dpu_set_t dpu;
-    {
-      Profiler::ScopedTimer timer(impl_->profiler, kD2HPrepareStage);
-      if (IsRnsKernelMode(impl_->kernel_mode)) {
-        uint8_t* query_result =
-            impl_->batch_packed_C_rns.data() +
-            static_cast<size_t>(qi) * packed_bytes_per_query;
-        DPU_FOREACH(impl_->dpu_set, dpu, i) {
-          DPU_ASSERT(dpu_prepare_xfer(
-              dpu, query_result + static_cast<size_t>(i) * impl_->bytes_C_per_dpu));
-        }
-      } else {
-        uint32_t* query_result =
-            impl_->batch_packed_C.data() +
-            static_cast<size_t>(qi) * packed_elems_per_query;
-        DPU_FOREACH(impl_->dpu_set, dpu, i) {
-          DPU_ASSERT(dpu_prepare_xfer(
-              dpu, query_result + static_cast<size_t>(i) * impl_->elems_C_per_dpu));
-        }
-      }
-    }
-    {
-      Profiler::ScopedTimer timer(impl_->profiler, kD2HResultStage);
-      const size_t result_offset =
-          IsBatchedRnsMode(impl_->kernel_mode)
-              ? impl_->bytes_A_per_dpu + impl_->bytes_meta_per_dpu +
-                    impl_->bytes_B_per_dpu
-              : impl_->bytes_A_per_dpu + impl_->bytes_B_per_dpu;
-      DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_FROM_DPU,
-                               DPU_MRAM_HEAP_POINTER_NAME,
-                               result_offset,
-                               impl_->bytes_C_per_dpu, DPU_XFER_DEFAULT));
-    }
-  }
-
-  {
-    const size_t stage =
-        IsRnsKernelMode(impl_->kernel_mode) ? kResultReconstructStage : kUnpackStage;
-    Profiler::ScopedTimer timer(impl_->profiler, stage);
-    UnpackResultsBatch(impl_.get(), query_count, out_batch);
-  }
-
-  impl_->last_answer_timing.total_ns = static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::high_resolution_clock::now() - total_start)
-          .count());
-  impl_->last_answer_timing.pack_query_ns =
-      impl_->profiler.Get(kPackQueryStage);
-  impl_->last_answer_timing.h2d_query_ns = impl_->profiler.Get(kH2DQueryStage);
-  impl_->last_answer_timing.kernel_ns = impl_->profiler.Get(kKernelStage);
-  impl_->last_answer_timing.d2h_prepare_ns =
-      impl_->profiler.Get(kD2HPrepareStage);
-  impl_->last_answer_timing.d2h_result_ns =
-      impl_->profiler.Get(kD2HResultStage);
-  impl_->last_answer_timing.result_reconstruct_ns =
-      impl_->profiler.Get(kResultReconstructStage);
-  impl_->last_answer_timing.unpack_result_ns =
-      impl_->profiler.Get(kUnpackStage);
-}
 
 std::vector<uint32_t> PimContext::Answer(const uint32_t *query_vec) const {
   return AnswerView(query_vec);
@@ -1889,8 +1131,6 @@ const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *) const {
   static const std::vector<uint32_t> empty;
   return empty;
 }
-
-void PimContext::AnswerBatch(const uint32_t*, uint32_t, uint32_t*) const {}
 
 std::vector<uint32_t> PimContext::Answer(const uint32_t *query_vec) const {
   return AnswerView(query_vec);

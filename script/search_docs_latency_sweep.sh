@@ -75,8 +75,8 @@ for docs in $DOC_COUNTS; do
   corpus_path="$DATA_ROOT/base.synthetic.${label}.fbin"
   artifact_dir="$OUT_ROOT/artifacts/${label}"
   run_dir="$OUT_ROOT/runs/${label}"
-  state_path="$artifact_dir/enc_ivf_state.bin"
-  centroids_path="$artifact_dir/enc_ivf_centroids.f32"
+  state_path="$artifact_dir/impress_state.bin"
+  centroids_path="$artifact_dir/impress_centroids.f32"
   run_csv="$run_dir/latency.csv"
 
   mkdir -p "$artifact_dir" "$run_dir"

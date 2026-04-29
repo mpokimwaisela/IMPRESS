@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CLIENT_BIN="$ROOT_DIR/build/search/cs_encrypted_client"
-SERVER_BIN="$ROOT_DIR/build/search/cs_encrypted_server"
+CLIENT_BIN="$ROOT_DIR/build/search/client"
+SERVER_BIN="$ROOT_DIR/build/search/server"
 PLOT_SCRIPT="$ROOT_DIR/script/plot_recall_latency.py"
 
 DEFAULT_SERVER_MODE="${SEARCH_BENCH_SERVER_MODE:-localhost}"  # "localhost" or "remote"
@@ -20,8 +20,8 @@ DEFAULT_PIM_BINARY="${SEARCH_BENCH_PIM_BINARY:-$ROOT_DIR/build/dpu_gemv_batched_
 
 DEFAULT_CORPUS="${SEARCH_BENCH_CORPUS:-$ROOT_DIR/data/deep1B/base.10M.fbin}"
 DEFAULT_QUERIES="${SEARCH_BENCH_QUERIES:-$ROOT_DIR/data/deep1B/query.public.10K.fbin}"
-DEFAULT_STATE="${SEARCH_BENCH_STATE:-$ROOT_DIR/data/deep1B/enc_ivf_state.bin}"
-DEFAULT_CENTROIDS_OUT="${SEARCH_BENCH_CENTROIDS_OUT:-$ROOT_DIR/data/deep1B/enc_ivf_centroids.f32}"
+DEFAULT_STATE="${SEARCH_BENCH_STATE:-$ROOT_DIR/data/deep1B/impress_state.bin}"
+DEFAULT_CENTROIDS_OUT="${SEARCH_BENCH_CENTROIDS_OUT:-$ROOT_DIR/data/deep1B/impress_centroids.f32}"
 DEFAULT_QRELS="${SEARCH_BENCH_QRELS:-}"
 
 DEFAULT_N_CLUSTERS="${SEARCH_BENCH_N_CLUSTERS:-128}"
@@ -103,12 +103,12 @@ require_binary() {
   fi
 }
 
-encoded_matrix_path() {
-  printf '%s.encoded.bin' "$DEFAULT_STATE"
+matrix_payload_path() {
+  printf '%s.payload.bin' "$DEFAULT_STATE"
 }
 
 have_upload_artifacts() {
-  [[ -f "$DEFAULT_STATE" && -f "$(encoded_matrix_path)" ]]
+  [[ -f "$DEFAULT_STATE" && -f "$(matrix_payload_path)" ]]
 }
 
 parse_probe_values() {
@@ -422,9 +422,9 @@ fi
 trap cleanup EXIT
 
 validate_server_mode
-require_binary "$CLIENT_BIN" "encrypted client binary"
+require_binary "$CLIENT_BIN" "client binary"
 if [[ "$DEFAULT_SERVER_MODE" == "localhost" ]]; then
-  require_binary "$SERVER_BIN" "encrypted server binary"
+  require_binary "$SERVER_BIN" "server binary"
 fi
 require_file "$PLOT_SCRIPT" "plot script"
 require_file "$DEFAULT_CORPUS" "corpus"
@@ -444,7 +444,7 @@ fi
 
 build_done=0
 if have_upload_artifacts; then
-  echo "[reuse] using existing build artifacts state=$DEFAULT_STATE encoded=$(encoded_matrix_path)"
+  echo "[reuse] using existing build artifacts state=$DEFAULT_STATE payload=$(matrix_payload_path)"
   build_done=1
 fi
 

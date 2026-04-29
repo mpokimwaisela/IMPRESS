@@ -199,43 +199,6 @@ bool RunCase(const TestCase& tc, const Options& options) {
     expected_decoded.push_back(target);
   }
 
-  std::vector<uint32_t> query_batch(static_cast<size_t>(tc.queries) * n, 0u);
-  for (uint32_t qi = 0; qi < tc.queries; ++qi) {
-    std::copy(client_queries[qi].vec.begin(), client_queries[qi].vec.end(),
-              query_batch.begin() + static_cast<size_t>(qi) * n);
-  }
-
-  std::vector<uint32_t> cpu_batch_out(static_cast<size_t>(tc.queries) * tc.s * tc.m,
-                                      0u);
-  slsn.AnswerBatch(encoded, query_batch.data(), tc.queries, cpu_batch_out.data());
-
-  for (uint32_t qi = 0; qi < tc.queries; ++qi) {
-    std::vector<uint32_t> batch_response(cpu_responses[qi].size(), 0u);
-    std::copy(cpu_batch_out.begin() + static_cast<size_t>(qi) * tc.s * tc.m,
-              cpu_batch_out.begin() + static_cast<size_t>(qi + 1u) * tc.s * tc.m,
-              batch_response.begin());
-    if (!CompareResponse(batch_response, cpu_responses[qi], "CPU AnswerBatch", qi)) {
-      return false;
-    }
-  }
-
-  std::vector<uint32_t> decode_batch_out(static_cast<size_t>(tc.queries) * tc.m, 0u);
-  slsn.DecodeBatch(sk,
-                   cpu_batch_out.data(),
-                   tc.queries,
-                   static_cast<size_t>(tc.s) * tc.m,
-                   aux_list,
-                   decode_batch_out.data());
-  for (uint32_t qi = 0; qi < tc.queries; ++qi) {
-    std::vector<uint32_t> batch_decoded(tc.m, 0u);
-    std::copy(decode_batch_out.begin() + static_cast<size_t>(qi) * tc.m,
-              decode_batch_out.begin() + static_cast<size_t>(qi + 1u) * tc.m,
-              batch_decoded.begin());
-    if (!CompareResponse(batch_decoded, expected_decoded[qi], "CPU DecodeBatch", qi)) {
-      return false;
-    }
-  }
-
 #ifdef ENABLE_PIM
   if (options.check_pim) {
     emvp::PimContext pim_ctx(options.use_all_dpus ? 0u : options.nr_dpus,
@@ -248,19 +211,6 @@ bool RunCase(const TestCase& tc, const Options& options) {
       const std::vector<uint32_t>& pim_response =
           pim_ctx.AnswerView(client_queries[qi].vec.data());
       if (!CompareResponse(pim_response, cpu_responses[qi], "PIM AnswerView", qi)) {
-        return false;
-      }
-    }
-
-    std::vector<uint32_t> batch_out(static_cast<size_t>(tc.queries) * tc.s * tc.m, 0u);
-    pim_ctx.AnswerBatch(query_batch.data(), tc.queries, batch_out.data());
-
-    for (uint32_t qi = 0; qi < tc.queries; ++qi) {
-      std::vector<uint32_t> batch_response(cpu_responses[qi].size(), 0u);
-      std::copy(batch_out.begin() + static_cast<size_t>(qi) * tc.s * tc.m,
-                batch_out.begin() + static_cast<size_t>(qi + 1u) * tc.s * tc.m,
-                batch_response.begin());
-      if (!CompareResponse(batch_response, cpu_responses[qi], "PIM AnswerBatch", qi)) {
         return false;
       }
     }
@@ -295,11 +245,11 @@ int main(int argc, char** argv) {
   const std::vector<TestCase> cases = {
       // Mirrors Go TestSlsnMVPComplete shape.
       TestCase{1u << 10, 1u << 10, 1u << 4, 2, 65537, 1, 3},
-      // Same shape with a larger batch to exercise AnswerBatch indexing.
+      // Same shape with multiple queries.
       TestCase{1u << 10, 1u << 10, 1u << 4, 2, 65537, 11, 8},
-      // Additional non-trivial block split case.
+      // Non-trivial block split case.
       TestCase{1u << 9, 1u << 9, 64, 8, 65537, 3, 3},
-      // Larger batch on a deeper block split.
+      // More queries on a deeper block split.
       TestCase{1u << 9, 1u << 9, 64, 8, 65537, 13, 8},
       // // Large benchmark dimensions: m=97657, l=12288, n=15480, s=86
       // TestCase{97657, 12288, 3192, 86, 65537, 42, 2},

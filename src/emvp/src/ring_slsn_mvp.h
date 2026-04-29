@@ -25,28 +25,28 @@ class RingSlsnMVP {
   Matrix Encode(const SecretKey& sk, const Matrix& input,
                 const std::vector<uint32_t>& mask) const;
 
+  // slice_num selects which TDM slice's masks to put into the returned aux.
+  // Default 0 matches the legacy single-payload path. For multi-payload
+  // chunked encryption (each chunk encoded with a different TDM slice), the
+  // caller passes the chunk index containing the target cluster so Decode
+  // can peel off that chunk's masks.
   std::pair<SlsnQuery, SlsnAux> Query(SecretKey& sk,
-                                      const std::vector<uint32_t>& vec) const;
-  std::pair<std::vector<SlsnQuery>, std::vector<SlsnAux>> QueryBatch(
+                                      const std::vector<uint32_t>& vec,
+                                      int64_t slice_num = 0) const;
+
+  std::pair<SlsnQuery, SlsnAux> QueryWithRandomness(
       SecretKey& sk,
-      const std::vector<std::vector<uint32_t>>& vecs) const;
+      const std::vector<uint32_t>& vec,
+      const std::vector<uint32_t>& nullspace_coeff,
+      const std::vector<uint32_t>& coeff,
+      int64_t slice_num = 0) const;
 
   std::vector<uint32_t> Answer(const Matrix& encoded_matrix,
                                const SlsnQuery& client_query) const;
-  void AnswerBatch(const Matrix& encoded_matrix,
-                   const uint32_t* query_batch,
-                   uint32_t query_count,
-                   uint32_t* out_batch) const;
 
   std::vector<uint32_t> Decode(const SecretKey& sk,
                                const std::vector<uint32_t>& response,
                                const SlsnAux& aux) const;
-  void DecodeBatch(const SecretKey& sk,
-                   const uint32_t* response_batch,
-                   uint32_t query_count,
-                   size_t response_stride,
-                   const std::vector<SlsnAux>& aux_list,
-                   uint32_t* out_batch) const;
 
   const SlsnParams& Params() const;
 

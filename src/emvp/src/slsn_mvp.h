@@ -54,26 +54,13 @@ class SlsnMVP {
 
   std::pair<SlsnQuery, SlsnAux> Query(SecretKey& sk,
                                       const std::vector<uint32_t>& vec) const;
-  std::pair<std::vector<SlsnQuery>, std::vector<SlsnAux>> QueryBatch(
-      SecretKey& sk,
-      const std::vector<std::vector<uint32_t>>& vecs) const;
 
   std::vector<uint32_t> Answer(const Matrix& encoded_matrix,
                                const SlsnQuery& client_query) const;
-  void AnswerBatch(const Matrix& encoded_matrix,
-                   const uint32_t* query_batch,
-                   uint32_t query_count,
-                   uint32_t* out_batch) const;
 
   std::vector<uint32_t> Decode(const SecretKey& sk,
                                const std::vector<uint32_t>& response,
                                const SlsnAux& aux) const;
-  void DecodeBatch(const SecretKey& sk,
-                   const uint32_t* response_batch,
-                   uint32_t query_count,
-                   size_t response_stride,
-                   const std::vector<SlsnAux>& aux_list,
-                   uint32_t* out_batch) const;
 
   const SlsnParams& Params() const;
 

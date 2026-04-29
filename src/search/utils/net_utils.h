@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <arpa/inet.h>
@@ -11,7 +12,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-namespace ivf_cs {
+namespace IMPRESS {
 
 inline bool SendAll(int fd, const void *buf, size_t len) {
   const char *p = static_cast<const char *>(buf);
@@ -41,6 +42,34 @@ inline bool RecvAll(int fd, void *buf, size_t len) {
 
 inline bool SendU32(int fd, uint32_t v) { return SendAll(fd, &v, sizeof(v)); }
 inline bool RecvU32(int fd, uint32_t *v) { return RecvAll(fd, v, sizeof(*v)); }
+
+inline bool SendU32Buffer(int fd, const uint32_t *data, size_t n) {
+  return SendAll(fd, data, n * sizeof(uint32_t));
+}
+
+inline bool RecvU32Buffer(int fd, uint32_t *data, size_t n) {
+  return RecvAll(fd, data, n * sizeof(uint32_t));
+}
+
+template <typename T>
+inline bool SendU32Struct(int fd, const T &value) {
+  static_assert(std::is_trivially_copyable<T>::value,
+                "SendU32Struct requires a trivially copyable type");
+  static_assert(sizeof(T) % sizeof(uint32_t) == 0,
+                "SendU32Struct requires uint32_t-aligned size");
+  return SendU32Buffer(fd, reinterpret_cast<const uint32_t *>(&value),
+                       sizeof(T) / sizeof(uint32_t));
+}
+
+template <typename T>
+inline bool RecvU32Struct(int fd, T *value) {
+  static_assert(std::is_trivially_copyable<T>::value,
+                "RecvU32Struct requires a trivially copyable type");
+  static_assert(sizeof(T) % sizeof(uint32_t) == 0,
+                "RecvU32Struct requires uint32_t-aligned size");
+  return RecvU32Buffer(fd, reinterpret_cast<uint32_t *>(value),
+                       sizeof(T) / sizeof(uint32_t));
+}
 
 inline bool SendI32(int fd, int32_t v) { return SendAll(fd, &v, sizeof(v)); }
 inline bool RecvI32(int fd, int32_t *v) { return RecvAll(fd, v, sizeof(*v)); }
@@ -119,4 +148,4 @@ inline int CreateListenSocket(int port) {
   return CreateListenSocket("0.0.0.0", port);
 }
 
-}  // namespace ivf_cs
+}  // namespace IMPRESS

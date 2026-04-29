@@ -103,16 +103,30 @@ Matrix RingSlsnMVP::Encode(const SecretKey& /*sk*/, const Matrix& input,
 }
 
 std::pair<SlsnQuery, SlsnAux> RingSlsnMVP::Query(
-    SecretKey& sk, const std::vector<uint32_t>& vec) const {
+    SecretKey& sk, const std::vector<uint32_t>& vec,
+    int64_t slice_num) const {
+  const SlsnParams& p = slsn_.Params();
+  std::vector<uint32_t> nullspace_coeff = p.field.SampleVector(p.k);
+  std::vector<uint32_t> coeff = p.field.SampleInvertibleVec(p.s);
+  return QueryWithRandomness(sk, vec, nullspace_coeff, coeff, slice_num);
+}
+
+std::pair<SlsnQuery, SlsnAux> RingSlsnMVP::QueryWithRandomness(
+    SecretKey& sk,
+    const std::vector<uint32_t>& vec,
+    const std::vector<uint32_t>& nullspace_coeff,
+    const std::vector<uint32_t>& coeff,
+    int64_t slice_num) const {
   const SlsnParams& p = slsn_.Params();
   if (vec.size() < p.l) {
     throw std::invalid_argument("Query vector must have at least l entries");
   }
+  if (nullspace_coeff.size() < p.k || coeff.size() < p.s) {
+    throw std::invalid_argument(
+        "RingSlsnMVP::QueryWithRandomness: randomness has invalid size");
+  }
 
   std::vector<uint32_t> query_vector(p.n, 0);
-
-  // Sample nullspace coefficient (K entries).
-  std::vector<uint32_t> nullspace_coeff = p.field.SampleVector(p.k);
 
   // queryVec[L:N] = nullspace_coeff[:K]
   std::copy(nullspace_coeff.begin(), nullspace_coeff.end(),
@@ -125,43 +139,23 @@ std::pair<SlsnQuery, SlsnAux> RingSlsnMVP::Query(
   // Add the plaintext query vec into the first L positions.
   p.field.AddVectors(query_vector, 0, query_vector, 0, vec, 0, p.l);
 
-  // TDM mask evaluation.
-  std::vector<uint32_t> masks = sk.tdm.EvaluationCircuit(query_vector);
+  // TDM mask evaluation. slice_num=0 reproduces the legacy single-payload
+  // path; nonzero slices match per-chunk masks generated via
+  // sk.tdm.GenerateFlattenedTrapDooredMatrixPerSlice(slice).
+  std::vector<uint32_t> masks =
+      sk.tdm.EvaluationCircuitPerSlice(query_vector, slice_num);
 
   // Per-block invertible scaling.
-  std::vector<uint32_t> coeff = p.field.SampleInvertibleVec(p.s);
   ApplyBlockCoefficients(p, coeff, &query_vector);
 
   SlsnQuery query{std::move(query_vector)};
-  SlsnAux aux{std::move(coeff), std::move(masks)};
+  SlsnAux aux{coeff, std::move(masks)};
   return {std::move(query), std::move(aux)};
-}
-
-std::pair<std::vector<SlsnQuery>, std::vector<SlsnAux>>
-RingSlsnMVP::QueryBatch(SecretKey& sk,
-                        const std::vector<std::vector<uint32_t>>& vecs) const {
-  std::vector<SlsnQuery> queries;
-  std::vector<SlsnAux> aux_list;
-  queries.reserve(vecs.size());
-  aux_list.reserve(vecs.size());
-  for (const auto& vec : vecs) {
-    auto [q, aux] = Query(sk, vec);
-    queries.emplace_back(std::move(q));
-    aux_list.emplace_back(std::move(aux));
-  }
-  return {std::move(queries), std::move(aux_list)};
 }
 
 std::vector<uint32_t> RingSlsnMVP::Answer(
     const Matrix& encoded_matrix, const SlsnQuery& client_query) const {
   return slsn_.Answer(encoded_matrix, client_query);
-}
-
-void RingSlsnMVP::AnswerBatch(const Matrix& encoded_matrix,
-                              const uint32_t* query_batch,
-                              uint32_t query_count,
-                              uint32_t* out_batch) const {
-  slsn_.AnswerBatch(encoded_matrix, query_batch, query_count, out_batch);
 }
 
 std::vector<uint32_t> RingSlsnMVP::Decode(const SecretKey& sk,
@@ -170,16 +164,6 @@ std::vector<uint32_t> RingSlsnMVP::Decode(const SecretKey& sk,
   const SlsnParams& p = slsn_.Params();
   ValidateAuxSizes(p, aux, "RingSlsnMVP::Decode auxiliary vectors have invalid sizes");
   return slsn_.Decode(sk, response, aux);
-}
-
-void RingSlsnMVP::DecodeBatch(const SecretKey& sk,
-                              const uint32_t* response_batch,
-                              uint32_t query_count,
-                              size_t response_stride,
-                              const std::vector<SlsnAux>& aux_list,
-                              uint32_t* out_batch) const {
-  slsn_.DecodeBatch(sk, response_batch, query_count, response_stride,
-                    aux_list, out_batch);
 }
 
 const SlsnParams& RingSlsnMVP::Params() const { return slsn_.Params(); }

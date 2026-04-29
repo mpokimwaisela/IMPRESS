@@ -1,6 +1,6 @@
 #include "centroid_index.h"
 
-#include "math_utils.h"
+#include "search_utils.h"
 
 #include <algorithm>
 #include <cstddef>
