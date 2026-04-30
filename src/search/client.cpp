@@ -319,6 +319,7 @@ int main(int argc, char** argv) {
   int64_t seed = 42;
   float max_imbalance = 0.05f;
   bool measure_recall = false;
+  bool upload_after_build = true;
   std::string decode_replay_dump_path;
   std::string decode_replay_input_path;
 
@@ -358,6 +359,7 @@ int main(int argc, char** argv) {
     else if (arg == "--decode-replay-input" && i + 1 < argc)
                                                           decode_replay_input_path = argv[++i];
     else if (arg == "--measure-recall")                    measure_recall = true;
+    else if (arg == "--no-upload" || arg == "--build-only") upload_after_build = false;
   }
 
   try {
@@ -516,6 +518,11 @@ int main(int argc, char** argv) {
         SaveMatrixPayload(payload_path, payload);
         std::cout << "Saved payload matrix to " << payload_path << "\n";
 
+        if (!upload_after_build) {
+          std::cout << "Build complete; upload skipped by --no-upload.\n";
+          return 0;
+        }
+
         timer.Reset();
         int fd = IMPRESS::ConnectTcp(host, port);
         if (fd < 0) throw std::runtime_error("Failed to connect to server");
@@ -619,6 +626,11 @@ int main(int argc, char** argv) {
       const std::string payload_path = MatrixPathForState(state_path);
       SaveMatrixPayload(payload_path, payload);
       std::cout << "Saved payload matrix to " << payload_path << "\n";
+
+      if (!upload_after_build) {
+        std::cout << "Build complete; upload skipped by --no-upload.\n";
+        return 0;
+      }
 
       // 9. Upload to server
       timer.Reset();

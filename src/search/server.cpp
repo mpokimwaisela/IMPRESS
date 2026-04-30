@@ -34,6 +34,7 @@ struct ServerOptions {
   AnswerBackend backend = AnswerBackend::kCpu;
   uint32_t pim_dpus = 0;
   std::string pim_binary;
+  int exit_after_searches = 0;
 };
 
 double ElapsedMs(const std::chrono::high_resolution_clock::time_point& start) {
@@ -358,6 +359,11 @@ int main(int argc, char** argv) {
         options.pim_binary = argv[++i];
       } else if (arg.rfind("--pim-binary=", 0) == 0) {
         options.pim_binary = arg.substr(std::string("--pim-binary=").size());
+      } else if (arg == "--exit-after-searches" && i + 1 < argc) {
+        options.exit_after_searches = std::stoi(argv[++i]);
+      } else if (arg.rfind("--exit-after-searches=", 0) == 0) {
+        options.exit_after_searches =
+            std::stoi(arg.substr(std::string("--exit-after-searches=").size()));
       }
     }
   } catch (const std::exception& ex) {
@@ -394,6 +400,7 @@ int main(int argc, char** argv) {
   // State persists across connections so the payload matrix survives
   // between build (upload) and search connections.
   ServerState state;
+  int completed_searches = 0;
 
   while (true) {
     struct sockaddr_in client_addr{};
@@ -424,6 +431,9 @@ int main(int argc, char** argv) {
           break;
         case IMPRESS::MsgType::Search:
           ok = HandleSearch(client_fd, &state);
+          if (ok) {
+            ++completed_searches;
+          }
           break;
         default:
           std::cerr << "Unknown message type: " << raw_type << "\n";
@@ -434,7 +444,14 @@ int main(int argc, char** argv) {
 
     close(client_fd);
     std::cout << "Client disconnected.\n";
+    if (options.exit_after_searches > 0 &&
+        completed_searches >= options.exit_after_searches) {
+      std::cout << "Exiting after " << completed_searches
+                << " completed search request(s).\n";
+      break;
+    }
   }
 
+  close(listen_fd);
   return 0;
 }
