@@ -26,7 +26,6 @@ BARRIER_INIT(global_barrier, NR_TASKLETS);
 #define T_BYTES_LOG2 2u
 
 #define FERMAT_P  65537u
-#define FERMAT_3P 196611u
 
 static inline uint32_t div_ceil_u32(uint32_t num, uint32_t den) {
     return (num + den - 1u) / den;
@@ -50,22 +49,39 @@ static inline uint32_t fermat_reduce(uint32_t x) {
     return r;
 }
 
-static inline uint32_t fermat_mul(uint32_t a, uint32_t b) {
-    uint32_t a_lo = a & 0xFFFFu;
-    uint32_t a_hi = a >> 16;
-    uint32_t b_lo = b & 0xFFFFu;
-    uint32_t b_hi = b >> 16;
+static inline uint32_t fermat_reduce_diff(uint32_t sum_lo, uint32_t sum_hi) {
+    if (sum_lo >= sum_hi) {
+        return fermat_reduce(sum_lo - sum_hi);
+    }
 
-    uint32_t prod = dpu_mul_u16_u16(a_lo, b_lo);
-    uint32_t prod_lo = prod & 0xFFFFu;
-    uint32_t prod_hi = prod >> 16;
-
-    uint32_t cross = ((-a_hi) & b_lo) + ((-b_hi) & a_lo);
-    uint32_t diag = a_hi & b_hi;
-
-    uint32_t val = prod_lo + FERMAT_3P + diag - prod_hi - cross;
-    return fermat_reduce(val);
+    const uint32_t neg = fermat_reduce(sum_hi - sum_lo);
+    return neg == 0u ? 0u : FERMAT_P - neg;
 }
+
+static inline uint32_t fermat_add(uint32_t a, uint32_t b) {
+    uint32_t r = a + b;
+    if (r >= FERMAT_P) {
+        r -= FERMAT_P;
+    }
+    return r;
+}
+
+static inline uint32_t fermat_mul_highbit(uint32_t a, uint32_t b) {
+    return (a >> 16) ? (FERMAT_P - b) : (FERMAT_P - a);
+}
+
+#define ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, aval, bval)                    \
+    do {                                                                    \
+        const uint32_t a_ = (aval);                                         \
+        const uint32_t b_ = (bval);                                         \
+        if (__builtin_expect((a_ | b_) >> 16, 0)) {                         \
+            (sum_lo) += fermat_mul_highbit(a_, b_);                         \
+        } else {                                                            \
+            const uint32_t prod_ = dpu_mul_u16_u16(a_, b_);                 \
+            (sum_lo) += prod_ & 0xFFFFu;                                    \
+            (sum_hi) += prod_ >> 16;                                        \
+        }                                                                   \
+    } while (0)
 
 int main(void) {
     const uint32_t tasklet_id = me();
@@ -162,66 +178,61 @@ int main(void) {
             const uint32_t base_row = cur_pkt * out_elems_per_write;
             const uint32_t tile_rows = tile_packets * out_elems_per_write;
 
-            for (uint32_t r = 0; r < tile_rows; r++) {
+            const uint32_t base_row_addr = block_A_base + base_row * row_stride;
+            const uint32_t valid_tile_rows =
+                (base_row + tile_rows > nr_rows) ? (nr_rows - base_row) : tile_rows;
+
+            for (uint32_t r = 0; r < valid_tile_rows; r++) {
                 acc32[r] = 0u;
             }
-
-            const uint32_t base_row_addr = block_A_base + base_row * row_stride;
 
             for (uint32_t col = 0; col < n_size; col += elems_per_cache) {
                 const uint32_t remain = n_size - col;
                 const uint32_t chunk_elems = (remain > elems_per_cache) ? elems_per_cache : remain;
+                const uint32_t read_elems = (chunk_elems + 1u) & ~1u;
+                const uint32_t read_col_bytes = col << T_BYTES_LOG2;
+                const uint32_t read_bytes = read_elems << T_BYTES_LOG2;
 
-                uint32_t read_col = col;
-                uint32_t cache_offset = 0;
-
-                if (n_size_pad >= elems_per_cache) {
-                    if (col + elems_per_cache > n_size_pad) {
-                        read_col = n_size_pad - elems_per_cache;
-                        cache_offset = col - read_col;
-                    }
-                } else {
-                    read_col = 0u;
-                    cache_offset = col;
-                }
-
-                const uint32_t read_col_bytes = read_col << T_BYTES_LOG2;
-
-                PROF_READ_MRAM((__mram_ptr void const *)(block_B_base + read_col_bytes), cache_B, BLOCK_SIZE);
+                PROF_READ_MRAM((__mram_ptr void const *)(block_B_base + read_col_bytes), cache_B, read_bytes);
 
                 uint32_t cur_row_addr = base_row_addr + read_col_bytes;
 
-                for (uint32_t r = 0; r < tile_rows; r++) {
-                    if (base_row + r >= nr_rows) {
-                        break;
-                    }
-
-                    PROF_READ_MRAM((__mram_ptr void const *)cur_row_addr, cache_A, BLOCK_SIZE);
+                for (uint32_t r = 0; r < valid_tile_rows; r++) {
+                    PROF_READ_MRAM((__mram_ptr void const *)cur_row_addr, cache_A, read_bytes);
                     cur_row_addr += row_stride;
 
-                    const T *ap = cache_A + cache_offset;
-                    const T *bp = cache_B + cache_offset;
+                    const T *ap = cache_A;
+                    const T *bp = cache_B;
                     uint32_t sum_lo = 0, sum_hi = 0;
 
-                    for (uint32_t k = 0; k < chunk_elems; k++) {
-                        uint32_t a0 = ap[k], b0 = bp[k];
-                        if (__builtin_expect((a0 | b0) >> 16, 0)) {
-                            sum_lo += fermat_mul(a0, b0);
-                        } else {
-                            uint32_t prod = dpu_mul_u16_u16(a0, b0);
-                            sum_lo += prod & 0xFFFFu;
-                            sum_hi += prod >> 16;
-                        }
+                    uint32_t groups4 = chunk_elems >> 2;
+                    while (groups4 != 0u) {
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[0], bp[0]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[1], bp[1]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[2], bp[2]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[3], bp[3]);
+                        ap += 4;
+                        bp += 4;
+                        --groups4;
+                    }
+
+                    for (uint32_t tail = chunk_elems & 3u; tail != 0u; --tail) {
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, *ap, *bp);
+                        ++ap;
+                        ++bp;
                     }
                     PROF_ADD_MACS(chunk_elems);
 
-                    acc32[r] += sum_lo - sum_hi;
+                    acc32[r] = fermat_add(acc32[r],
+                                          fermat_reduce_diff(sum_lo, sum_hi));
                 }
             }
 
-            for (uint32_t r = 0; r < tile_rows; r++) {
-                const uint32_t row = base_row + r;
-                cache_C[r] = (row < nr_rows) ? (T)fermat_reduce(acc32[r]) : 0;
+            for (uint32_t r = 0; r < valid_tile_rows; r++) {
+                cache_C[r] = (T)acc32[r];
+            }
+            for (uint32_t r = valid_tile_rows; r < tile_rows; r++) {
+                cache_C[r] = 0;
             }
 
             PROF_WRITE_MRAM(cache_C, (__mram_ptr void *)(block_C_base + (base_row << T_BYTES_LOG2)), tile_packets * 8u);

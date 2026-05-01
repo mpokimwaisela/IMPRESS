@@ -13,6 +13,9 @@
 
 #ifdef ENABLE_PIM
 #include "pim_accelerator.h"
+#ifndef DPU_BINARY_DIR
+#define DPU_BINARY_DIR "."
+#endif
 #endif
 
 namespace {
@@ -161,7 +164,7 @@ int main(int argc, char** argv) {
   const uint32_t s = derived.s;
   const uint32_t n = derived.n;
   const uint32_t b = derived.b;
-  const uint32_t p = 998244353;
+  const uint32_t p = 65537;
   const int64_t seed = 1;
 
   emvp::SlsnParams params(p);
@@ -180,7 +183,17 @@ int main(int argc, char** argv) {
 
 #ifdef ENABLE_PIM
   emvp::Profiler pim_detail_profiler(kMainPimDetailStageCount);
-  emvp::PimContext pim_ctx(options.use_all_dpus ? 0u : options.nr_dpus);
+  const char* pim_binary_env = std::getenv("SLSN_PIM_BINARY");
+  if (pim_binary_env == nullptr || pim_binary_env[0] == '\0') {
+    pim_binary_env = std::getenv("PIM_BINARY");
+  }
+  const std::string pim_binary =
+      (pim_binary_env != nullptr && pim_binary_env[0] != '\0')
+          ? std::string(pim_binary_env)
+          : std::string(DPU_BINARY_DIR) + "/dpu_gemv_fermat.bin";
+  emvp::PimContext pim_ctx(options.use_all_dpus ? 0u : options.nr_dpus,
+                           pim_binary.c_str());
+  std::cout << "PIM: loaded binary " << pim_binary << '\n';
   if (options.use_all_dpus) {
     std::cout << "PIM: allocated " << pim_ctx.NumDpus()
               << " DPUs (all available)\n";

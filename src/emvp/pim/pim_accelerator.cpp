@@ -34,41 +34,6 @@ static uint32_t ceil_div(uint32_t num, uint32_t den) {
   return (num + den - 1u) / den;
 }
 
-static uint32_t GetEnvPositiveU32(const char* name) {
-  if (name == nullptr || name[0] == '\0') {
-    return 0u;
-  }
-  const char* raw = std::getenv(name);
-  if (raw == nullptr || raw[0] == '\0') {
-    return 0u;
-  }
-  char* end = nullptr;
-  const unsigned long value = std::strtoul(raw, &end, 10);
-  if (end == raw || (end != nullptr && *end != '\0') || value == 0ul ||
-      value > static_cast<unsigned long>(std::numeric_limits<uint32_t>::max())) {
-    throw std::runtime_error(std::string("Invalid value for ") + name +
-                             ": " + raw);
-  }
-  return static_cast<uint32_t>(value);
-}
-
-static std::string GetEnvString(const char* name) {
-  if (name == nullptr || name[0] == '\0') {
-    return {};
-  }
-  const char* raw = std::getenv(name);
-  if (raw == nullptr) {
-    return {};
-  }
-  return std::string(raw);
-}
-
-static bool GetEnvFlag(const char* name) {
-  const std::string raw = GetEnvString(name);
-  return raw == "1" || raw == "true" || raw == "TRUE" || raw == "on" ||
-         raw == "ON" || raw == "yes" || raw == "YES";
-}
-
 static std::filesystem::path TryResolveExecutablePath() {
 #if defined(__linux__)
   std::error_code ec;
@@ -141,61 +106,54 @@ static uint32_t round_up_multiple(uint32_t v, uint32_t mul) {
 }
 
 static constexpr uint32_t kRnsPack8Rows = 8u;
-static constexpr uint32_t kRnsPack8TaskletBudgetBytes = 2048u;
-static constexpr uint32_t kRnsPack8SeqreadCacheBytes = 1024u;
-static constexpr uint32_t kRnsPack8SeqreadDlogLogTableBytes = 256u;
-static constexpr uint32_t kRnsPack8SeqreadDlogExpTableBytes = 512u;
-static constexpr uint32_t kRnsPack8SeqreadDlogTranslatedBytes = 0u;
-static constexpr uint32_t kRnsPack8SeqreadDlogTableBytesPerResidue =
-    kRnsPack8SeqreadDlogLogTableBytes + kRnsPack8SeqreadDlogExpTableBytes;
-static constexpr uint32_t kRnsPack8SeqreadDlogNrTasklets = 16u;
-static constexpr uint32_t kDpuWramUsableBytes = 63488u;
 static constexpr uint32_t kRnsSeqreadAlignElems = 8u;
+static constexpr uint32_t kFermatPack8Rows = 8u;
 enum class KernelMode {
   kStandard = 0,
   kRnsPack8Seqread = 1,
-  kRnsPack8SeqreadDlog = 3,
+  kFermatPack8 = 2,
 };
 
 static bool IsRnsKernelBinary(const char *binary_path) {
   if (binary_path == nullptr) return false;
-  // DetectKernelMode checks the dlog variant before this one, so a broad
-  // substring match on "dpu_gemv_rns" here is safe and covers the default
-  // binary plus the tasklet-sweep (_tN) and perf variants.
+  // A broad substring match covers the default binary plus the tasklet-sweep
+  // (_tN) and perf variants.
   return std::string(binary_path).find("dpu_gemv_rns") != std::string::npos;
 }
 
-static bool IsRnsPack8SeqreadDlogKernelBinary(const char *binary_path) {
-  return binary_path != nullptr &&
-         std::string(binary_path).find("dpu_gemv_rns_dlog") !=
-             std::string::npos;
+static bool IsFermatPack8KernelBinary(const char *binary_path) {
+  if (binary_path == nullptr) return false;
+  return std::string(binary_path).find("dpu_gemv_fermat_pack8") !=
+         std::string::npos;
 }
 
 static bool IsRnsKernelMode(KernelMode mode) {
-  return mode == KernelMode::kRnsPack8Seqread ||
-         mode == KernelMode::kRnsPack8SeqreadDlog;
+  return mode == KernelMode::kRnsPack8Seqread;
 }
 
 static bool UsesPlainU32Packing(KernelMode mode) {
-  return mode == KernelMode::kStandard;
+  return mode == KernelMode::kStandard || mode == KernelMode::kFermatPack8;
 }
 
 static bool UsesPack8RnsLayout(KernelMode mode) {
-  return mode == KernelMode::kRnsPack8Seqread ||
-         mode == KernelMode::kRnsPack8SeqreadDlog;
+  return mode == KernelMode::kRnsPack8Seqread;
+}
+
+static bool UsesFermatPack8Layout(KernelMode mode) {
+  return mode == KernelMode::kFermatPack8;
 }
 
 static uint32_t ColumnAlignElemsForMode(KernelMode mode) {
   if (mode == KernelMode::kRnsPack8Seqread) {
     return kRnsSeqreadAlignElems;
   }
-  if (mode == KernelMode::kRnsPack8SeqreadDlog) {
-    return kRnsSeqreadAlignElems;
-  }
   return 8u / sizeof(uint32_t);
 }
 
 static uint32_t RowAlignElemsForMode(KernelMode mode) {
+  if (UsesFermatPack8Layout(mode)) {
+    return kFermatPack8Rows;
+  }
   if (UsesPack8RnsLayout(mode)) {
     return kRnsPack8Rows;
   }
@@ -206,101 +164,13 @@ static uint32_t RowAlignElemsForMode(KernelMode mode) {
 }
 
 static KernelMode DetectKernelMode(const char *binary_path) {
-  if (IsRnsPack8SeqreadDlogKernelBinary(binary_path)) {
-    return KernelMode::kRnsPack8SeqreadDlog;
-  }
   if (IsRnsKernelBinary(binary_path)) {
     return KernelMode::kRnsPack8Seqread;
   }
+  if (IsFermatPack8KernelBinary(binary_path)) {
+    return KernelMode::kFermatPack8;
+  }
   return KernelMode::kStandard;
-}
-
-static uint32_t PowModU32(uint32_t base, uint32_t exp, uint32_t mod) {
-  uint64_t result = 1u;
-  uint64_t cur = base % mod;
-  while (exp != 0u) {
-    if ((exp & 1u) != 0u) {
-      result = (result * cur) % mod;
-    }
-    cur = (cur * cur) % mod;
-    exp >>= 1u;
-  }
-  return static_cast<uint32_t>(result);
-}
-
-static std::vector<uint32_t> FactorizeUnique(uint32_t n) {
-  std::vector<uint32_t> factors;
-  for (uint32_t p = 2u; p * p <= n; ++p) {
-    if ((n % p) != 0u) {
-      continue;
-    }
-    factors.push_back(p);
-    while ((n % p) == 0u) {
-      n /= p;
-    }
-  }
-  if (n > 1u) {
-    factors.push_back(n);
-  }
-  return factors;
-}
-
-static uint32_t FindPrimitiveRootPrime(uint32_t prime_modulus) {
-  if (prime_modulus == 2u) {
-    return 1u;
-  }
-  const uint32_t order = prime_modulus - 1u;
-  const std::vector<uint32_t> factors = FactorizeUnique(order);
-  for (uint32_t g = 2u; g < prime_modulus; ++g) {
-    bool ok = true;
-    for (uint32_t factor : factors) {
-      if (PowModU32(g, order / factor, prime_modulus) == 1u) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) {
-      return g;
-    }
-  }
-  throw std::runtime_error("PimContext: failed to find primitive root.");
-}
-
-static std::vector<uint8_t> BuildRnsPrimeDlogTables(const RnsBasis& basis) {
-  std::vector<uint8_t> bytes;
-  bytes.resize(basis.metadata.size() *
-               kRnsPack8SeqreadDlogTableBytesPerResidue, 0u);
-  for (size_t i = 0; i < basis.metadata.size(); ++i) {
-    const uint32_t modulus = basis.metadata[i].modulus;
-    if (modulus < 2u) {
-      throw std::runtime_error("PimContext: invalid RNS prime modulus.");
-    }
-    uint8_t* log_table =
-        bytes.data() + i * kRnsPack8SeqreadDlogTableBytesPerResidue;
-    uint8_t* exp_table = log_table + kRnsPack8SeqreadDlogLogTableBytes;
-    std::fill(log_table, log_table + kRnsPack8SeqreadDlogLogTableBytes, 0xFFu);
-
-    if (modulus == 2u) {
-      log_table[1] = 0u;
-      std::fill(exp_table,
-                exp_table + kRnsPack8SeqreadDlogExpTableBytes, 1u);
-      continue;
-    }
-
-    const uint32_t primitive_root = FindPrimitiveRootPrime(modulus);
-    const uint32_t order = modulus - 1u;
-    uint32_t power = 1u;
-    for (uint32_t e = 0; e < order; ++e) {
-      exp_table[e] = static_cast<uint8_t>(power);
-      log_table[power] = static_cast<uint8_t>(e);
-      power = static_cast<uint32_t>(
-          (static_cast<uint64_t>(power) * primitive_root) % modulus);
-    }
-    for (uint32_t e = order; e < kRnsPack8SeqreadDlogExpTableBytes; ++e) {
-      exp_table[e] = exp_table[e - order];
-    }
-  }
-  return bytes;
 }
 
 enum PimProfileStage : size_t {
@@ -358,9 +228,7 @@ struct PimContext::Impl {
   size_t bytes_B_per_dpu = 0;
   size_t bytes_C_per_dpu = 0;
   size_t bytes_meta_per_dpu = 0;
-  size_t bytes_tables_per_dpu = 0;
   RnsBasis rns_basis;
-  std::vector<uint8_t> rns_dlog_tables;
 
   // Reused per-query host scratch buffers (avoid repeated allocations).
   mutable std::vector<uint32_t> packed_B;
@@ -429,23 +297,13 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   impl_->elems_B_per_dpu = elems_B;
   impl_->elems_C_per_dpu = elems_C;
   impl_->bytes_meta_per_dpu = 0u;
-  impl_->bytes_tables_per_dpu = 0u;
 
   if (IsRnsKernelMode(impl_->kernel_mode)) {
-    const bool log_wram = GetEnvFlag("EMVP_PIM_LOG_WRAM");
-    impl_->rns_basis =
-        (impl_->kernel_mode == KernelMode::kRnsPack8SeqreadDlog)
-            ? RnsBasis::CreateWithMode(p, b, RnsModuliMode::kPrime)
-            : RnsBasis::CreateDefault(p, b);
+    impl_->rns_basis = RnsBasis::CreateDefault(p, b);
     {
       const auto& moduli = impl_->rns_basis.metadata;
       const size_t n_mod = moduli.size();
-      std::printf("[RNS] p=%u b=%u mode=%s moduli=%zu:",
-                  p, b,
-                  (impl_->kernel_mode == KernelMode::kRnsPack8SeqreadDlog)
-                      ? "prime"
-                      : "coprime",
-                  n_mod);
+      std::printf("[RNS] p=%u b=%u moduli=%zu:", p, b, n_mod);
       for (const auto& info : moduli) {
         std::printf(" %u", static_cast<unsigned>(info.modulus));
       }
@@ -469,11 +327,6 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
       std::printf("[RNS] per-DPU matrix (with padding): %.2f MiB across %u DPUs\n",
                   per_dpu_rns_mib, impl_->nr_dpus);
     }
-    if (impl_->kernel_mode == KernelMode::kRnsPack8SeqreadDlog) {
-      impl_->rns_dlog_tables = BuildRnsPrimeDlogTables(impl_->rns_basis);
-    } else {
-      impl_->rns_dlog_tables.clear();
-    }
     impl_->bytes_A_per_dpu =
         elems_A * impl_->rns_basis.metadata.size() * sizeof(uint8_t);
     impl_->bytes_B_per_dpu =
@@ -485,38 +338,6 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
             static_cast<uint32_t>(impl_->rns_basis.metadata.size() *
                                   sizeof(rns_modulus_info_t)),
             8u);
-    if (impl_->kernel_mode == KernelMode::kRnsPack8Seqread) {
-      // RNS seqread kernel streams B vectors efficiently; no WRAM check needed
-    } else if (impl_->kernel_mode == KernelMode::kRnsPack8SeqreadDlog) {
-      impl_->bytes_tables_per_dpu =
-          impl_->rns_basis.metadata.size() *
-          kRnsPack8SeqreadDlogTableBytesPerResidue;
-      const uint32_t shared_bytes = static_cast<uint32_t>(
-          impl_->rns_basis.metadata.size() *
-          kRnsPack8SeqreadDlogExpTableBytes);
-      const uint32_t per_tasklet_bytes =
-          kRnsPack8SeqreadCacheBytes + n_size_pad +
-          static_cast<uint32_t>(impl_->bytes_meta_per_dpu) +
-          kRnsPack8SeqreadDlogTranslatedBytes + 64u;
-      const uint32_t total_wram =
-          shared_bytes +
-          kRnsPack8SeqreadDlogNrTasklets * per_tasklet_bytes;
-      if (log_wram) {
-        std::fprintf(stderr,
-                     "[WRAM] rns_dlog per_tasklet=%u shared=%u total=%u limit=%u n_size_pad=%u meta=%zu tables=%zu\n",
-                     per_tasklet_bytes, shared_bytes, total_wram,
-                     kDpuWramUsableBytes, n_size_pad, impl_->bytes_meta_per_dpu,
-                     impl_->bytes_tables_per_dpu);
-      }
-      if (total_wram > kDpuWramUsableBytes) {
-        throw std::runtime_error(
-            "PimContext: rns_dlog WRAM use (" +
-            std::to_string(total_wram) +
-            " bytes) exceeds usable WRAM budget (" +
-            std::to_string(kDpuWramUsableBytes) +
-            " bytes). Reduce b or use another kernel.");
-      }
-    }
   } else {
     impl_->bytes_A_per_dpu = elems_A * sizeof(uint32_t);
     impl_->bytes_B_per_dpu = elems_B * sizeof(uint32_t);
@@ -529,7 +350,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   if (IsRnsKernelMode(impl_->kernel_mode)) {
     bytes_per_dpu =
         ((bytes_per_dpu + 7u) & ~static_cast<size_t>(7u)) +
-        impl_->bytes_meta_per_dpu + impl_->bytes_tables_per_dpu;
+        impl_->bytes_meta_per_dpu;
   }
   const size_t mram_limit = static_cast<size_t>(62) * 1024 * 1024;
   if (bytes_per_dpu > mram_limit) {
@@ -577,8 +398,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
 
   if (IsRnsKernelMode(impl_->kernel_mode)) {
     std::vector<uint8_t> packed_A(
-        static_cast<size_t>(impl_->nr_dpus) * impl_->bytes_A_per_dpu,
-        (impl_->kernel_mode == KernelMode::kRnsPack8SeqreadDlog) ? 0xFFu : 0u);
+        static_cast<size_t>(impl_->nr_dpus) * impl_->bytes_A_per_dpu, 0u);
     const size_t nr_planes = impl_->rns_basis.metadata.size();
     const size_t total_dpu_plane_blocks =
         static_cast<size_t>(impl_->nr_dpus) * nr_planes *
@@ -608,11 +428,6 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
       uint8_t *A_d =
           packed_A.data() + static_cast<size_t>(d) * impl_->bytes_A_per_dpu;
       const uint8_t mod = impl_->rns_basis.metadata[plane].modulus;
-      const uint8_t *dlog_log_table =
-          (impl_->kernel_mode == KernelMode::kRnsPack8SeqreadDlog)
-              ? impl_->rns_dlog_tables.data() +
-                    plane * kRnsPack8SeqreadDlogTableBytesPerResidue
-              : nullptr;
       uint8_t *dst_blk = A_d + (plane * static_cast<size_t>(s) + blk) *
                                    max_rows * n_size_pad;
       const uint32_t *src_blk = encoded_matrix.data.data() +
@@ -629,8 +444,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
               dst_blk + static_cast<size_t>(row_group) * row_group_stride;
           for (uint32_t j = 0; j < b; ++j) {
             const uint8_t value = static_cast<uint8_t>(src[j] % mod);
-            dst_group[static_cast<size_t>(j) * 8u + lane] =
-                (dlog_log_table != nullptr) ? dlog_log_table[value] : value;
+            dst_group[static_cast<size_t>(j) * 8u + lane] = value;
           }
         }
       } else {
@@ -638,8 +452,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
           const uint32_t *src = src_blk + static_cast<size_t>(lr) * b;
           uint8_t *dst = dst_blk + static_cast<size_t>(lr) * n_size_pad;
           for (uint32_t j = 0; j < b; ++j) {
-            const uint8_t value = static_cast<uint8_t>(src[j] % mod);
-            dst[j] = (dlog_log_table != nullptr) ? dlog_log_table[value] : value;
+            dst[j] = static_cast<uint8_t>(src[j] % mod);
           }
         }
       }
@@ -649,6 +462,50 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     DPU_FOREACH(impl_->dpu_set, dpu, i) {
       DPU_ASSERT(dpu_prepare_xfer(
           dpu, packed_A.data() + static_cast<size_t>(i) * impl_->bytes_A_per_dpu));
+    }
+    DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
+                             DPU_MRAM_HEAP_POINTER_NAME, 0,
+                             impl_->bytes_A_per_dpu, DPU_XFER_DEFAULT));
+  } else if (UsesFermatPack8Layout(impl_->kernel_mode)) {
+    std::vector<uint32_t> packed_A(
+        static_cast<size_t>(impl_->nr_dpus) * elems_A, pad_value);
+
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (uint32_t d = 0; d < impl_->nr_dpus; d++) {
+      const uint32_t global_row_start = d * rows_per_dpu;
+      const uint32_t local_rows =
+          (global_row_start < m) ? std::min(rows_per_dpu, m - global_row_start)
+                                 : 0u;
+      uint32_t *A_d = packed_A.data() + static_cast<size_t>(d) * elems_A;
+
+      for (uint32_t blk = 0; blk < s; blk++) {
+        uint32_t *dst_blk =
+            A_d + static_cast<size_t>(blk) * max_rows * n_size_pad;
+        const uint32_t *src_blk =
+            encoded_matrix.data.data() + static_cast<size_t>(blk) * m * b +
+            static_cast<size_t>(global_row_start) * b;
+
+        for (uint32_t lr = 0; lr < local_rows; lr++) {
+          const uint32_t *src = src_blk + static_cast<size_t>(lr) * b;
+          const uint32_t row_group = lr / kFermatPack8Rows;
+          const uint32_t lane = lr - row_group * kFermatPack8Rows;
+          uint32_t *dst_group =
+              dst_blk + static_cast<size_t>(row_group) * n_size_pad *
+                            kFermatPack8Rows;
+          for (uint32_t j = 0; j < b; ++j) {
+            dst_group[static_cast<size_t>(j) * kFermatPack8Rows + lane] =
+                src[j];
+          }
+        }
+      }
+    }
+
+    i = 0;
+    DPU_FOREACH(impl_->dpu_set, dpu, i) {
+      DPU_ASSERT(dpu_prepare_xfer(dpu, packed_A.data() +
+                                           static_cast<size_t>(i) * elems_A));
     }
     DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
                              DPU_MRAM_HEAP_POINTER_NAME, 0,
@@ -716,13 +573,6 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
                                 meta_bytes.data(),
                                 impl_->bytes_meta_per_dpu, DPU_XFER_DEFAULT));
 
-    if (impl_->kernel_mode == KernelMode::kRnsPack8SeqreadDlog) {
-      DPU_ASSERT(dpu_broadcast_to(
-          impl_->dpu_set, DPU_MRAM_HEAP_POINTER_NAME,
-          static_cast<uint32_t>(meta_offset + impl_->bytes_meta_per_dpu),
-          impl_->rns_dlog_tables.data(), impl_->bytes_tables_per_dpu,
-          DPU_XFER_DEFAULT));
-    }
   }
 
   impl_->matrix_loaded = true;
@@ -756,10 +606,7 @@ void PimContext::RunAnswerImpl(const uint32_t *query_vec,
   {
     Profiler::ScopedTimer timer(impl_->profiler, kPackQueryStage);
     if (IsRnsKernelMode(impl_->kernel_mode)) {
-      std::fill(impl_->packed_B_rns.begin(), impl_->packed_B_rns.end(),
-                (impl_->kernel_mode == KernelMode::kRnsPack8SeqreadDlog)
-                    ? 0xFFu
-                    : 0u);
+      std::fill(impl_->packed_B_rns.begin(), impl_->packed_B_rns.end(), 0u);
       const size_t nr_planes = impl_->rns_basis.metadata.size();
       const size_t total_plane_blocks = nr_planes * static_cast<size_t>(s);
 #if defined(_OPENMP)
@@ -771,17 +618,11 @@ void PimContext::RunAnswerImpl(const uint32_t *query_vec,
         const uint32_t blk =
             static_cast<uint32_t>(plane_block - plane * static_cast<size_t>(s));
         const uint8_t mod = impl_->rns_basis.metadata[plane].modulus;
-        const uint8_t* dlog_log_table =
-            (impl_->kernel_mode == KernelMode::kRnsPack8SeqreadDlog)
-                ? impl_->rns_dlog_tables.data() +
-                      plane * kRnsPack8SeqreadDlogTableBytesPerResidue
-                : nullptr;
         uint8_t *dst = impl_->packed_B_rns.data() +
                        ((plane * static_cast<size_t>(s) + blk) * n_size_pad);
         const uint32_t *src = query_vec + static_cast<size_t>(blk) * b;
         for (uint32_t j = 0; j < b; ++j) {
-          const uint8_t value = static_cast<uint8_t>(src[j] % mod);
-          dst[j] = (dlog_log_table != nullptr) ? dlog_log_table[value] : value;
+          dst[j] = static_cast<uint8_t>(src[j] % mod);
         }
       }
     } else {

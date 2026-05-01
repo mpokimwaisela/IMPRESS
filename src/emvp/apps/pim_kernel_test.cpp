@@ -1,10 +1,7 @@
 /*
  * Standalone test for DPU GEMV kernels.
  *
- * Part 1 (always runs): validates discrete-log table generation and
- *   multiplication against naive modular arithmetic on the CPU.
- *
- * Part 2 (ENABLE_PIM only): loads a small test matrix on DPUs and
+ * With ENABLE_PIM, loads a small test matrix on DPUs and
  *   verifies kernel output against CPU-computed reference for each
  *   available kernel binaries.
  *
@@ -28,94 +25,10 @@
 #include "mvp/matrix.h"
 #endif
 
-/* ------------------------------------------------------------------ */
-/*  Part 1: CPU validation of discrete-log tables                     */
-/* ------------------------------------------------------------------ */
-
 static constexpr uint32_t P = 65537u;
-static constexpr uint32_t G = 3u; // primitive root of 65537
-
-static bool TestDlogTables() {
-  std::cout << "=== Part 1: CPU dlog table validation ===\n";
-
-  std::vector<uint32_t> log_table(65538u, 0xFFFFFFFFu);
-  std::vector<uint32_t> exp_table(65536u, 0u);
-
-  uint64_t power = 1;
-  for (uint32_t n = 0; n < 65536u; n++) {
-    exp_table[n] = static_cast<uint32_t>(power);
-    log_table[static_cast<uint32_t>(power)] = n;
-    power = (power * G) % P;
-  }
-
-  // 1. Verify g = 3 is a primitive root (g^65536 == 1, full cycle).
-  if (power != 1u) {
-    std::cerr << "FAIL: 3^65536 mod 65537 = " << power << " (expected 1)\n";
-    return false;
-  }
-  std::cout << "  [PASS] g=3 is a primitive root (full cycle of 65536)\n";
-
-  // 2. Every non-zero element in [1, 65536] must have a log entry.
-  for (uint32_t a = 1; a <= 65536u; a++) {
-    if (log_table[a] == 0xFFFFFFFFu) {
-      std::cerr << "FAIL: no discrete log for " << a << "\n";
-      return false;
-    }
-  }
-  std::cout << "  [PASS] all 65536 non-zero elements have a discrete log\n";
-
-  // 3. Round-trip: exp(log(a)) == a for all a in [1, 65536].
-  for (uint32_t a = 1; a <= 65536u; a++) {
-    if (exp_table[log_table[a]] != a) {
-      std::cerr << "FAIL: exp(log(" << a << ")) = "
-                << exp_table[log_table[a]] << "\n";
-      return false;
-    }
-  }
-  std::cout << "  [PASS] exp(log(a)) == a for all non-zero a\n";
-
-  // 4. Multiplication correctness: dlog_mul vs naive (a*b % p).
-  auto dlog_mul = [&](uint32_t a, uint32_t b) -> uint32_t {
-    if (a == 0u || b == 0u) return 0u;
-    uint32_t log_sum = (log_table[a] + log_table[b]) & 0xFFFFu;
-    return exp_table[log_sum];
-  };
-
-  auto naive_mul = [](uint32_t a, uint32_t b) -> uint32_t {
-    return static_cast<uint32_t>(static_cast<uint64_t>(a) * b % P);
-  };
-
-  // 4a. Exhaustive test: every a against a set of representative b values.
-  const uint32_t test_bs[] = {0, 1, 2, 3, 100, 256, 65535, 65536};
-  for (uint32_t a = 0; a <= 65536u; a++) {
-    for (uint32_t b : test_bs) {
-      if (dlog_mul(a, b) != naive_mul(a, b)) {
-        std::cerr << "FAIL: dlog_mul(" << a << ", " << b << ") = "
-                  << dlog_mul(a, b) << " expected " << naive_mul(a, b) << "\n";
-        return false;
-      }
-    }
-  }
-  std::cout << "  [PASS] dlog_mul matches naive for all a * {0,1,2,3,100,256,65535,65536}\n";
-
-  // 4b. Random sampling: 100k random pairs.
-  std::mt19937 rng(42);
-  std::uniform_int_distribution<uint32_t> dist(0, 65536);
-  for (int i = 0; i < 100000; i++) {
-    uint32_t a = dist(rng), b = dist(rng);
-    if (dlog_mul(a, b) != naive_mul(a, b)) {
-      std::cerr << "FAIL: dlog_mul(" << a << ", " << b << ") = "
-                << dlog_mul(a, b) << " expected " << naive_mul(a, b) << "\n";
-      return false;
-    }
-  }
-  std::cout << "  [PASS] dlog_mul matches naive for 100k random pairs\n";
-
-  return true;
-}
 
 /* ------------------------------------------------------------------ */
-/*  Part 2: DPU kernel validation via PimContext                      */
+/*  DPU kernel validation via PimContext                              */
 /* ------------------------------------------------------------------ */
 
 #ifdef ENABLE_PIM
@@ -377,10 +290,6 @@ int main(int argc, char** argv) {
   }
 
   bool ok = true;
-
-  if (!TestDlogTables()) {
-    ok = false;
-  }
 
 #ifdef ENABLE_PIM
   if (!cpu_only) {

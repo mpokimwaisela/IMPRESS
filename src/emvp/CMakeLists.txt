@@ -86,17 +86,17 @@ if (ENABLE_PIM)
   target_link_libraries(emvp_core PUBLIC ${DPU_LIBRARIES})
   target_link_directories(emvp_core PUBLIC ${DPU_LIBRARY_DIRS})
 
-  # Default kernels (16 tasklets)
+  # Default kernels.
   add_dpu_kernel(dpu_gemv                dpu_gemv.c                -DNR_TASKLETS=16 -DBL=10)
-  add_dpu_kernel(dpu_gemv_fermat         dpu_gemv_fermat.c         -DNR_TASKLETS=16 -DBL=10)
+  add_dpu_kernel(dpu_gemv_fermat         dpu_gemv_fermat.c         -DNR_TASKLETS=12 -DBL=10)
+  add_dpu_kernel(dpu_gemv_fermat_pack8   dpu_gemv_fermat_pack8.c   -DNR_TASKLETS=12 -DBL=11)
   add_dpu_kernel(dpu_gemv_rns            dpu_gemv_rns.c            -DNR_TASKLETS=16)
-  add_dpu_kernel(dpu_gemv_rns_dlog       dpu_gemv_rns_dlog.c       -DNR_TASKLETS=16)
-  add_dpu_kernel(dpu_gemv_rns_dlog_v3    dpu_gemv_rns_dlog_v3.c    -DNR_TASKLETS=16)
 
   # Tasklet-sweep variants for benchmarking (naive, fermat, rns)
   foreach(_nt 1 2 4 8 12)
     add_dpu_kernel(dpu_gemv_t${_nt}          dpu_gemv.c          -DNR_TASKLETS=${_nt} -DBL=10)
     add_dpu_kernel(dpu_gemv_fermat_t${_nt}   dpu_gemv_fermat.c   -DNR_TASKLETS=${_nt} -DBL=10)
+    add_dpu_kernel(dpu_gemv_fermat_pack8_t${_nt} dpu_gemv_fermat_pack8.c -DNR_TASKLETS=${_nt} -DBL=11)
     add_dpu_kernel(dpu_gemv_rns_t${_nt}      dpu_gemv_rns.c      -DNR_TASKLETS=${_nt})
   endforeach()
 
@@ -107,7 +107,7 @@ if (ENABLE_PIM)
   # Perf-instrumented kernels (efficiency characterization; do NOT use for
   # wall-clock comparisons — the MAC/MRAM counters add overhead).
   add_dpu_kernel(dpu_gemv_perf        dpu_gemv_perf.c        -DNR_TASKLETS=16 -DBL=10)
-  add_dpu_kernel(dpu_gemv_fermat_perf dpu_gemv_fermat_perf.c -DNR_TASKLETS=16 -DBL=10)
+  add_dpu_kernel(dpu_gemv_fermat_perf dpu_gemv_fermat_perf.c -DNR_TASKLETS=12 -DBL=10)
   add_dpu_kernel(dpu_gemv_rns_perf    dpu_gemv_rns_perf.c    -DNR_TASKLETS=16)
 else()
   target_sources(emvp_core PRIVATE pim/pim_accelerator.cpp)
@@ -118,6 +118,9 @@ endif()
 # ---------------------------------------------------------------------------
 add_executable(slsn_mvp_demo apps/demo.cpp)
 target_link_libraries(slsn_mvp_demo PRIVATE emvp_core)
+target_compile_definitions(slsn_mvp_demo PRIVATE
+  DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
+)
 
 include(FetchContent)
 FetchContent_Declare(
@@ -162,7 +165,8 @@ endif()
 if (ENABLE_PIM AND TARGET dpu_gemv)
   set(_common_dpu_targets
       dpu_gemv
-      dpu_gemv_fermat)
+      dpu_gemv_fermat
+      dpu_gemv_fermat_pack8)
   if (TARGET dpu_gemv_profile)
     list(APPEND _common_dpu_targets dpu_gemv_profile)
   endif()
@@ -172,10 +176,11 @@ if (ENABLE_PIM AND TARGET dpu_gemv)
   add_dependencies(pim_kernel_test ${_pim_kernel_test_targets})
 
   # Bench depends on default kernels + all tasklet-sweep variants + perf kernels
-  set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_rns
+  set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_fermat_pack8 dpu_gemv_rns
       dpu_gemv_perf dpu_gemv_fermat_perf dpu_gemv_rns_perf)
   foreach(_nt 1 2 4 8 12)
-    list(APPEND _bench_dpu_targets dpu_gemv_t${_nt} dpu_gemv_fermat_t${_nt} dpu_gemv_rns_t${_nt})
+    list(APPEND _bench_dpu_targets dpu_gemv_t${_nt} dpu_gemv_fermat_t${_nt}
+         dpu_gemv_fermat_pack8_t${_nt} dpu_gemv_rns_t${_nt})
   endforeach()
   add_dependencies(slsn_mvp_bench ${_bench_dpu_targets})
 endif()

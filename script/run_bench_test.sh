@@ -19,7 +19,7 @@ CONNECT_RETRIES="60"
 CONNECT_RETRY_SLEEP="2"
 
 TOPK="10"
-DEEP_MAX_QUERIES="1000"
+MAX_QUERIES="1000"
 OUT_ROOT="$ROOT_DIR/benchmarks/search_ogp"
 
 DATASETS=(
@@ -157,7 +157,7 @@ require_nonempty() {
 write_csv_header() {
   local csv="$1"
   cat > "$csv" <<EOF
-backend,dataset,n_docs,dim,clusters,num_queries,samples,warmup_discarded,total_avg_ms,total_p95_ms,query_prep_avg_ms,send_avg_ms,recv_avg_ms,decode_avg_ms,ranking_avg_ms,mrr_at10,recall_at10,state,clusters_path
+backend,dataset,n_docs,dim,clusters,num_queries,total_avg_ms,total_p95_ms,query_prep_avg_ms,send_avg_ms,recv_avg_ms,decode_avg_ms,ranking_avg_ms,mrr_at10,recall_at10
 EOF
 }
 
@@ -281,9 +281,7 @@ run_client_backend() {
       --k "$TOPK"
     )
 
-    if [[ "$dataset" != "ms_marco" ]]; then
-      search_args+=(--max-queries "$DEEP_MAX_QUERIES")
-    fi
+    search_args+=(--max-queries "$MAX_QUERIES")
 
     echo "[search] dataset=${dataset}"
     "$CLIENT_BIN" "${search_args[@]}" >"$search_log" 2>&1
@@ -333,15 +331,13 @@ run_client_backend() {
     write_csv_header "$dataset_csv"
     append_csv_row "$dataset_csv" \
       "$backend" "$dataset" "$n_docs" "$dim" "$actual_shards" "$num_queries" \
-      "$samples" "$warmup" "$total_avg" "$total_p95" "$query_prep_avg" \
-      "$send_avg" "$recv_avg" "$decode_avg" "$ranking_avg" "$mrr" "$recall" \
-      "$state" "$clusters"
+      "$total_avg" "$total_p95" "$query_prep_avg" \
+      "$send_avg" "$recv_avg" "$decode_avg" "$ranking_avg" "$mrr" "$recall"
 
     append_csv_row "$summary_csv" \
       "$backend" "$dataset" "$n_docs" "$dim" "$actual_shards" "$num_queries" \
-      "$samples" "$warmup" "$total_avg" "$total_p95" "$query_prep_avg" \
-      "$send_avg" "$recv_avg" "$decode_avg" "$ranking_avg" "$mrr" "$recall" \
-      "$state" "$clusters"
+      "$total_avg" "$total_p95" "$query_prep_avg" \
+      "$send_avg" "$recv_avg" "$decode_avg" "$ranking_avg" "$mrr" "$recall"
 
     echo "[done] dataset=${dataset} total_avg_ms=${total_avg} total_p95_ms=${total_p95} mrr_at10=${mrr}"
   done

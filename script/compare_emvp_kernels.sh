@@ -92,7 +92,7 @@ fi
 if [[ ${#POSITIONAL[@]} -eq 0 ]]; then
   CANDIDATES=(
     "${BUILD_ROOT}/dpu_gemv_fermat.bin"
-    "${BUILD_ROOT}/dpu_gemv_batched_fermat.bin"
+    "${BUILD_ROOT}/dpu_gemv_fermat_pack8.bin"
     "${BUILD_ROOT}/dpu_gemv_rns.bin"
   )
 else

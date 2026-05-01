@@ -27,7 +27,7 @@ struct PimProfileCounters {
 struct PimAnswerTiming {
   uint64_t total_ns = 0;
   // Full host-side query preparation before H2D transfer.
-  // For dlog/RNS kernels this includes domain conversion.
+  // For RNS kernels this includes domain conversion.
   uint64_t pack_query_ns = 0;
   uint64_t h2d_query_ns = 0;
   uint64_t kernel_ns = 0;
