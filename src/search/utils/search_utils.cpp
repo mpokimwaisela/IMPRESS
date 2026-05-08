@@ -1,5 +1,7 @@
 #include "search_utils.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <unordered_set>
 
 namespace {
@@ -42,7 +44,8 @@ double RecallAtK(const std::vector<int>& approx,
     }
   }
 
-  return static_cast<double>(hits) / static_cast<double>(relevant.size());
+  const size_t denom = std::min(static_cast<size_t>(k), relevant.size());
+  return static_cast<double>(hits) / static_cast<double>(denom);
 }
 
 double MRRAtK(const std::vector<int>& approx,

@@ -1,7 +1,7 @@
 SRC_DIR ?= src
 BUILD_DIR ?= build
 CMAKE ?= cmake
-ENABLE_PIM ?= ON
+ENABLE_PIM ?= OFF
 
 .PHONY: all configure clean
 

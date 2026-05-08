@@ -1,5 +1,6 @@
 #include "NTT.h"
 #include <iostream>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>  // for rand()
 #include <cassert>
@@ -43,7 +44,7 @@ static void _faster_bit_reversal_permutation(u32* perm, size_t n) {
 }
 
 u32* get_bit_reversal_permutation(size_t n) {
-    static u32* cache[32] = {0};
+    static std::atomic<u32*> cache[32] = {};
     static std::mutex cache_mutex;
 
     if (n && ((n & (n - 1)) != 0)) return nullptr;
@@ -54,14 +55,17 @@ u32* get_bit_reversal_permutation(size_t n) {
     if (0xCCCCCCCCU & n) index += 2;
     if (0xAAAAAAAAU & n) index += 1;
 
-    if (cache[index] == nullptr) {
-        std::lock_guard<std::mutex> lock(cache_mutex);
-        if (cache[index] == nullptr) {
-            cache[index] = (u32*)malloc(n * sizeof(u32));
-            _faster_bit_reversal_permutation(cache[index], n);
-        }
+    u32* p = cache[index].load(std::memory_order_acquire);
+    if (p != nullptr) return p;
+
+    std::lock_guard<std::mutex> lock(cache_mutex);
+    p = cache[index].load(std::memory_order_relaxed);
+    if (p == nullptr) {
+        p = (u32*)malloc(n * sizeof(u32));
+        _faster_bit_reversal_permutation(p, n);
+        cache[index].store(p, std::memory_order_release);
     }
-    return cache[index];
+    return p;
 }
 
 void apply_bit_reversal_permutation(u32* a, size_t n) {

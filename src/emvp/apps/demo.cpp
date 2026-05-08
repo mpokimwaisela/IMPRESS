@@ -49,7 +49,7 @@ enum MainPimDetailStage {
 };
 
 struct DemoOptions {
-  int iterations = 5;
+  int iterations = 10;
   uint32_t nr_dpus = 0u;
   bool use_all_dpus = true;
 };
@@ -157,6 +157,9 @@ int main(int argc, char** argv) {
   const emvp::SlsnDerivedParams derived =
       emvp::GetSlsnParams(kDemoSecurityBits, kDemoExpansionFactor,
                           kDemoPlainCols, kDemoRows);
+
+  // Fields that could be used for sweeping: 
+  // 65537, 786433, 7340033, 469762049, 998244353
 
   const uint32_t m = derived.m;
   const uint32_t l = derived.l;

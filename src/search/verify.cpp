@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -48,6 +49,38 @@ int CeilPow2SqrtNOverD(int n_samples, int dim) {
   return p;
 }
 
+// Find files whose name is exactly `<stem>.k=<int>` + `suffix` in the directory
+// of `gp_prefix`. Returns sorted (k, path) pairs. Used to make --n-clusters
+// optional for graph/ogp: when only one variant exists on disk, auto-pick.
+std::vector<std::pair<int, std::filesystem::path>> DiscoverGPK(
+    const std::string& gp_prefix, const std::string& suffix) {
+  namespace fs = std::filesystem;
+  fs::path p(gp_prefix);
+  fs::path dir = p.parent_path();
+  if (dir.empty()) dir = ".";
+  const std::string stem = p.filename().string();
+  const std::string head = stem + ".k=";
+  std::vector<std::pair<int, fs::path>> out;
+  if (!fs::exists(dir)) return out;
+  for (const auto& entry : fs::directory_iterator(dir)) {
+    const std::string name = entry.path().filename().string();
+    if (name.rfind(head, 0) != 0) continue;
+    if (name.size() < head.size() + suffix.size() + 1) continue;
+    if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+      continue;
+    const std::string k_str =
+        name.substr(head.size(), name.size() - head.size() - suffix.size());
+    if (k_str.empty() ||
+        !std::all_of(k_str.begin(), k_str.end(),
+                     [](unsigned char c) { return std::isdigit(c); })) {
+      continue;
+    }
+    out.emplace_back(std::stoi(k_str), entry.path());
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -69,24 +102,26 @@ int main(int argc, char** argv) {
   std::string partitioner = GetArg(argc, argv, "--partitioner", "kmeans");
   std::string gp_prefix   = GetArg(argc, argv, "--gp-prefix", "");
   int voting_neighbors    = std::stoi(GetArg(argc, argv, "--voting-neighbors", "60"));
+  int n_probe             = std::stoi(GetArg(argc, argv, "--n-probe", "1"));
   std::string overlap_str = GetArg(argc, argv, "--overlap", "");
   uint32_t prime  = static_cast<uint32_t>(
       std::stoul(GetArg(argc, argv, "--prime", "65537")));
   // 0 (the default) means auto-pick: largest power-of-2 B in [1, prev_pow2(K)]
   // that satisfies the chunk's EMVP NTT divisibility for the given prime.
   int chunk_B     = std::stoi(GetArg(argc, argv, "--chunk-B", "0"));
-  constexpr int n_probe = 1;
 
   if (corpus_path.empty() || queries_path.empty()) {
     std::cerr << "Usage: IMPRESS_verify --corpus <path> --queries <path> "
               << "[--qrels <path>] [--n-clusters N] [--k N] "
               << "[--mrr-k N] [--max-corpus N] [--max-queries N] [--seed N] "
-              << "[--partitioner kmeans|graph] [--gp-prefix PATH] "
+              << "[--partitioner kmeans|graph|ogp] [--gp-prefix PATH] "
+              << "[--n-probe N] "
               << "[--voting-neighbors N] [--prime P] [--chunk-B N]\n";
     return 1;
   }
-  if (prime < 3u || chunk_B < 0) {
-    std::cerr << "--prime must be >= 3 and --chunk-B must be >= 0 (0 = auto)\n";
+  if (prime < 3u || chunk_B < 0 || n_probe <= 0) {
+    std::cerr << "--prime must be >= 3, --chunk-B must be >= 0 (0 = auto), "
+              << "and --n-probe must be > 0\n";
     return 1;
   }
 
@@ -120,16 +155,11 @@ int main(int argc, char** argv) {
 
   std::vector<std::vector<int>> qrels;
   const bool use_qrels = !qrels_path.empty();
-  if (use_qrels) {
-    qrels = LoadQrelsInt(qrels_path, n_queries);
-    std::cout << "Loaded qrels: " << qrels.size() << " rows\n";
-  }
+  if (use_qrels) qrels = LoadQrelsInt(qrels_path, n_queries);
   const int rank_k = std::max(k, use_qrels ? mrr_k : k);
 
   if (n_clusters <= 0 && partitioner == "kmeans") {
     n_clusters = CeilPow2SqrtNOverD(n_samples, dim);
-    std::cout << "Auto clusters: ceil-pow2(sqrt(N/D)) = ceil-pow2(sqrt("
-              << n_samples << "/" << dim << ")) -> " << n_clusters << "\n";
   }
 
   // 2. Partitioning + router. Three paths:
@@ -155,16 +185,28 @@ int main(int argc, char** argv) {
     centroids = bk.centroids;
     auto quantizer = std::make_shared<CentroidIndex>(n_clusters, dim);
     quantizer->SetCentroids(bk.centroids);
-    std::cout << "Balanced k-means training: " << train_ms << " ms (cap="
-              << bk.max_cluster_size << ")\n";
-    route = [quantizer](const std::vector<float>& q) {
+    std::cout << "Balanced k-means: clusters=" << n_clusters
+              << " cap=" << bk.max_cluster_size
+              << " train=" << train_ms << " ms\n";
+    route = [quantizer, n_probe](const std::vector<float>& q) {
       return quantizer->Search(q, n_probe);
     };
   } else if (partitioner == "graph") {
     if (n_clusters <= 0) {
-      std::cerr << "--partitioner graph requires --n-clusters to match the k "
-                << "passed to BuildGPIndex\n";
-      return 1;
+      auto cands = DiscoverGPK(gp_prefix, ".GP.assignments");
+      if (cands.empty()) {
+        std::cerr << "No GP index found at " << gp_prefix
+                  << ".k=*.GP.assignments\n";
+        return 1;
+      }
+      if (cands.size() > 1) {
+        std::cerr << "Multiple GP indexes under " << gp_prefix
+                  << "; pass --n-clusters to disambiguate. Found:";
+        for (auto& c : cands) std::cerr << " k=" << c.first;
+        std::cerr << "\n";
+        return 1;
+      }
+      n_clusters = cands.front().first;
     }
     const std::string k_suffix = ".k=" + std::to_string(n_clusters) + ".GP";
     const std::string assignments_file = gp_prefix + k_suffix + ".assignments";
@@ -176,7 +218,7 @@ int main(int argc, char** argv) {
                                                       n_samples);
     if (gp.num_clusters() != n_clusters) {
       std::cerr << "GP assignments num_clusters=" << gp.num_clusters()
-                << " does not match --n-clusters=" << n_clusters << "\n";
+                << " does not match k=" << n_clusters << " from filename\n";
       return 1;
     }
     assignments = gp.assignments();
@@ -205,24 +247,33 @@ int main(int argc, char** argv) {
                                                dim,
                                                voting_neighbors);
     train_ms = timer.ElapsedMs();
-    std::cout << "Loaded GP partition + HNSW router: " << train_ms
-              << " ms  (routing_partition=" << routing_partition_file << ")\n";
-    route = [router](const std::vector<float>& q) {
+    std::cout << "GP partition + HNSW router: shards=" << n_clusters
+              << " load=" << train_ms << " ms\n";
+    route = [router, n_probe](const std::vector<float>& q) {
       return router->Search(q, n_probe);
     };
   } else {
-    // ogp: overlapping clusters. Each point may appear in multiple shards.
-    // --n-clusters is the *requested* k (used in the filename); the actual
-    // shard count is read from the clusters file header, since OGP silently
-    // rescales shard count to fit (1+overlap)*N assignments at the same
-    // max_cluster_size.
+    // ogp: overlapping clusters. The filename uses the *requested* k; OGP
+    // silently rescales shard count to fit (1+overlap)*N assignments at the
+    // same max_cluster_size, so the actual shard count is read from the file.
+    const std::string ogp_suffix = ".OGP.o=" + overlap_str + ".clusters";
     if (n_clusters <= 0) {
-      std::cerr << "--partitioner ogp requires --n-clusters (the requested k "
-                << "passed to BuildGPIndex, not the actual shard count)\n";
-      return 1;
+      auto cands = DiscoverGPK(gp_prefix, ogp_suffix);
+      if (cands.empty()) {
+        std::cerr << "No OGP index found at " << gp_prefix
+                  << ".k=*" << ogp_suffix << "\n";
+        return 1;
+      }
+      if (cands.size() > 1) {
+        std::cerr << "Multiple OGP indexes under " << gp_prefix
+                  << " for overlap=" << overlap_str
+                  << "; pass --n-clusters to disambiguate. Found:";
+        for (auto& c : cands) std::cerr << " k=" << c.first;
+        std::cerr << "\n";
+        return 1;
+      }
+      n_clusters = cands.front().first;
     }
-    // Match BuildGPIndex's FormatOverlap (%g) naming convention. The
-    // filename uses the *requested* k.
     const std::string k_suffix = ".k=" + std::to_string(n_clusters) +
                                  ".OGP.o=" + overlap_str;
     const std::string clusters_file = gp_prefix + k_suffix + ".clusters";
@@ -233,8 +284,6 @@ int main(int argc, char** argv) {
     auto oc = OverlappingClusters::LoadFromFile(clusters_file, n_samples);
     const int requested_k = n_clusters;
     n_clusters = oc.num_clusters();  // actual shards, used downstream
-    std::cout << "OGP requested_k=" << requested_k
-              << " actual_shards=" << n_clusters << "\n";
     ogp_clusters = oc.clusters();
 
     auto router = std::make_shared<HnswRouter>(hnsw_file,
@@ -242,26 +291,26 @@ int main(int argc, char** argv) {
                                                dim,
                                                voting_neighbors);
     train_ms = timer.ElapsedMs();
-    std::cout << "Loaded OGP clusters + HNSW router: " << train_ms
-              << " ms  total_assignments=" << oc.total_assignments()
-              << "  duplication="
-              << static_cast<double>(oc.total_assignments()) / n_samples
-              << "\n";
-    route = [router](const std::vector<float>& q) {
+    const double duplication =
+        static_cast<double>(oc.total_assignments()) / n_samples;
+    std::cout << "OGP clusters + HNSW router: shards=" << n_clusters
+              << " (requested " << requested_k << ")"
+              << " duplication=" << duplication
+              << " load=" << train_ms << " ms\n";
+    route = [router, n_probe](const std::vector<float>& q) {
       return router->Search(q, n_probe);
     };
   }
 
   std::cout << "Corpus: " << n_samples << " x " << dim
-            << "  Queries: " << n_queries << " x " << q_dim << "\n"
-            << "Partitioner: " << partitioner
-            << "  Clusters: " << n_clusters
-            << "  n_probe: " << n_probe << "  k: " << k << "\n";
+            << "  Queries: " << n_queries << " x " << q_dim;
+  if (use_qrels) std::cout << "  qrels=" << qrels.size();
+  std::cout << "  partitioner=" << partitioner
+            << "  n_probe=" << n_probe << "  k=" << k << "\n";
 
   // 4. Build IMPRESS matrix
   timer.Reset();
   IMPRESS::QuantParams qp{prime, IMPRESS::ComputeSafeScale(prime, dim)};
-  std::cout << "Quantization: p=" << qp.p << " S=" << qp.scale << "\n";
 
   IMPRESS::MatrixData matrix;
   if (partitioner == "ogp") {
@@ -271,16 +320,8 @@ int main(int argc, char** argv) {
     matrix = IMPRESS::BuildMatrix(
         corpus.data(), n_samples, dim, n_clusters, assignments, qp);
   }
-  std::cout << "IMPRESS matrix: " << matrix.M_max << " x ("
-            << matrix.K << " * " << matrix.D << " = "
-            << matrix.K * matrix.D << ")\n";
-  std::cout << "BuildMatrix: " << timer.ElapsedMs() << " ms\n";
+  const double build_ms = timer.ElapsedMs();
 
-  // Cluster balance report + boundary-duplicate padding.
-  // OGP already duplicates boundary points natively (the overlap is baked
-  // into the clusters), and shards are balanced by construction with
-  // |c| <= (1+eps) * N/k. So we skip boundary-dup fill for ogp and just
-  // report the pad deficit that remains.
   size_t pad_before = 0;
   uint32_t min_sz = matrix.cluster_sizes.empty() ? 0 : matrix.M_max;
   uint32_t max_sz = 0;
@@ -289,13 +330,18 @@ int main(int argc, char** argv) {
     min_sz = std::min(min_sz, matrix.cluster_sizes[c]);
     max_sz = std::max(max_sz, matrix.cluster_sizes[c]);
   }
-  std::cout << "Cluster balance: min=" << min_sz << " max=" << max_sz
-            << " M_max=" << matrix.M_max
-            << " pad_rows=" << pad_before << " ("
-            << (100.0 * pad_before /
-                (static_cast<double>(matrix.M_max) * matrix.K))
-            << "%)\n";
+  const double pad_pct = 100.0 * pad_before /
+      (static_cast<double>(matrix.M_max) * matrix.K);
+  std::cout << "Matrix: " << matrix.M_max << " x (" << matrix.K << " * "
+            << matrix.D << " = " << matrix.K * matrix.D << ")"
+            << "  cluster_sz=[" << min_sz << "," << max_sz << "]"
+            << "  pad=" << pad_pct << "%"
+            << "  build=" << build_ms << " ms"
+            << "  quant: p=" << qp.p << " S=" << qp.scale << "\n";
 
+  // OGP already duplicates boundary points natively. For kmeans/graph we fill
+  // pad rows with nearest-boundary duplicates; print only when something is
+  // filled.
   if (partitioner != "ogp") {
     timer.Reset();
     IMPRESS::FillPaddingWithBoundaryDuplicates(
@@ -304,17 +350,15 @@ int main(int argc, char** argv) {
     for (uint32_t c = 0; c < matrix.K; ++c) {
       pad_after += (matrix.M_max - matrix.effective_sizes[c]);
     }
-    std::cout << "Boundary-duplicate fill: filled "
-              << (pad_before - pad_after) << " / " << pad_before
-              << " pad rows in " << timer.ElapsedMs() << " ms\n";
-  } else {
-    std::cout << "Boundary-duplicate fill: skipped (OGP already duplicates "
-              << "boundary points; shards are size-capped by construction)\n";
+    if (pad_before > pad_after) {
+      std::cout << "Boundary-duplicate fill: "
+                << (pad_before - pad_after) << "/" << pad_before
+                << " pad rows in " << timer.ElapsedMs() << " ms\n";
+    }
   }
 
-  // 5. EMVP setup — chunked encryption keeps p small (no need for big NTT
-  // primes). Each chunk holds B clusters; the server runs one combined
-  // mat-vec over all chunks (oblivious access falls out for free).
+  // 5. EMVP setup. Chunked encryption keeps p small (no big NTT prime
+  // required). Each chunk holds B clusters; server runs one combined mat-vec.
   timer.Reset();
   const uint32_t KD = matrix.K * matrix.D;
   const uint32_t M_max = matrix.M_max;
@@ -322,41 +366,29 @@ int main(int argc, char** argv) {
   uint32_t resolved_B = chunk_B > 0
       ? static_cast<uint32_t>(chunk_B)
       : IMPRESS::PickChunkB(qp.p, matrix.D, matrix.K, M_max);
-  if (chunk_B == 0) {
-    std::cout << "Auto-picked chunk B=" << resolved_B
-              << " (largest power-of-2 fitting NTT for p=" << qp.p
-              << ", D=" << matrix.D << ", K=" << matrix.K << ")\n";
-  }
 
   IMPRESS::ChunkedRingConfig cfg;
   cfg.p = qp.p;
   cfg.B = resolved_B;
   IMPRESS::ChunkedRingMVP cmvp(cfg, M_max, matrix.K, matrix.D);
   const auto& chunk_derived = cmvp.ChunkDerived();
-  std::cout << "Chunked EMVP: num_chunks=" << cmvp.NumChunks()
-            << " B=" << resolved_B
-            << " chunk_l=" << chunk_derived.l
-            << " chunk_k=" << chunk_derived.k
-            << " chunk_n=" << chunk_derived.n
-            << " s=" << chunk_derived.s << " b=" << chunk_derived.b
-            << " m=" << chunk_derived.m << "\n";
+  const uint64_t num_chunks = cmvp.NumChunks();
+  const uint64_t combined_n = static_cast<uint64_t>(chunk_derived.n) *
+                              num_chunks;
+  const uint64_t combined_s = static_cast<uint64_t>(chunk_derived.s) *
+                              num_chunks;
+  std::cout << "EMVP (full m x n): m=" << chunk_derived.m
+            << " n=" << combined_n
+            << " s=" << combined_s
+            << " b=" << chunk_derived.b
+            << " k=" << chunk_derived.k
+            << " l=" << chunk_derived.l
+            << "  [chunks=" << num_chunks << " B=" << resolved_B << "]\n";
 
-  // Padding breakdown (chunking-only; M_max row padding is reported separately
-  // in "Cluster balance"). All counts are *plaintext columns* — the EMVP
-  // codeword extension (chunk_k columns per chunk) is structural and is not
-  // counted as padding here.
-  {
-    const uint64_t num_chunks  = cmvp.NumChunks();
+  // Print chunking padding and per-chunk view only when there's non-trivial
+  // chunking (>1 chunk or non-zero column waste).
+  if (num_chunks > 1) {
     const uint64_t real_cols   = static_cast<uint64_t>(matrix.K) * matrix.D;
-    const uint64_t live_cols_per_chunk =
-        static_cast<uint64_t>(resolved_B) * matrix.D;
-    const uint64_t expansion_pad_per_chunk =
-        static_cast<uint64_t>(chunk_derived.l) - live_cols_per_chunk;
-    const uint64_t total_expansion_pad = num_chunks * expansion_pad_per_chunk;
-    const uint64_t tail_pad_clusters =
-        num_chunks * resolved_B - matrix.K;
-    const uint64_t tail_pad_cols =
-        tail_pad_clusters * static_cast<uint64_t>(matrix.D);
     const uint64_t total_chunked_cols = num_chunks * chunk_derived.l;
     const uint64_t total_padding = total_chunked_cols - real_cols;
     const double pct = total_chunked_cols == 0
@@ -364,21 +396,12 @@ int main(int argc, char** argv) {
         : 100.0 * static_cast<double>(total_padding) /
               static_cast<double>(total_chunked_cols);
     const double pad_bytes_mib =
-        static_cast<double>(matrix.M_max) *
+        static_cast<double>(M_max) *
         static_cast<double>(total_padding) * 4.0 / (1024.0 * 1024.0);
-
-    std::cout << "Chunking padding: real=" << matrix.K << "*" << matrix.D
-              << "=" << real_cols << " cols"
-              << ", chunked=" << num_chunks << "*" << chunk_derived.l
-              << "=" << total_chunked_cols << " cols"
-              << " (waste " << total_padding << " cols, " << pct << "%)\n"
-              << "  tail-clusters: " << tail_pad_clusters << "*" << matrix.D
-              << "=" << tail_pad_cols << " cols\n"
-              << "  expansion-zone: " << num_chunks << "*"
-              << expansion_pad_per_chunk << "=" << total_expansion_pad
-              << " cols\n"
-              << "  payload waste due to padding: " << pad_bytes_mib
-              << " MiB (m=" << matrix.M_max << " rows)\n";
+    std::cout << "  chunk: n=" << chunk_derived.n
+              << " s=" << chunk_derived.s
+              << "  padding=" << total_padding << " cols (" << pct << "%, "
+              << pad_bytes_mib << " MiB)\n";
   }
 
   emvp::SecretKey sk = cmvp.KeyGen(seed);
@@ -575,12 +598,13 @@ int main(int argc, char** argv) {
             << (n_queries > 0 ? total_topk_recall / n_queries : 0.0) << "\n";
 
   if (use_qrels) {
-    // bge.py divides by total queries (len(gt)), not just queries with truth.
     std::cout << "Queries with ground truth: " << qrels_count << "/" << n_queries << "\n";
-    std::cout << "Result     | Recall@" << k << "=" << (result_recall_gt_sum * inv_nq)
-              << "  MRR@" << mrr_k << "=" << (result_mrr_gt_sum * inv_nq) << "\n";
-    std::cout << "Plaintext  | Recall@" << k << "=" << (plain_recall_gt_sum * inv_nq)
-              << "  MRR@" << mrr_k << "=" << (plain_mrr_gt_sum * inv_nq) << "\n";
+    const double inv_qrels =
+        qrels_count > 0 ? 1.0 / static_cast<double>(qrels_count) : 0.0;
+    std::cout << "Result     | Recall@" << k << "=" << (result_recall_gt_sum * inv_qrels)
+              << "  MRR@" << mrr_k << "=" << (result_mrr_gt_sum * inv_qrels) << "\n";
+    std::cout << "Plaintext  | Recall@" << k << "=" << (plain_recall_gt_sum * inv_qrels)
+              << "  MRR@" << mrr_k << "=" << (plain_mrr_gt_sum * inv_qrels) << "\n";
   }
 
   return 0;

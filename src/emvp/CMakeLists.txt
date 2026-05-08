@@ -6,9 +6,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# ---------------------------------------------------------------------------
-# Core library
-# ---------------------------------------------------------------------------
 add_library(emvp_core STATIC
   src/internal/field.cpp
   src/utils/utils.cpp
@@ -44,7 +41,7 @@ target_include_directories(emvp_core
 )
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(emvp_core PRIVATE -O3 -march=native)
+  target_compile_options(emvp_core PRIVATE -O2 )
 endif()
 
 find_package(OpenMP)
@@ -52,9 +49,7 @@ if (OpenMP_CXX_FOUND)
   target_link_libraries(emvp_core PUBLIC OpenMP::OpenMP_CXX)
 endif()
 
-# ---------------------------------------------------------------------------
-# PIM (UPMEM DPU) support
-# ---------------------------------------------------------------------------
+
 option(ENABLE_PIM "Enable UPMEM PIM acceleration" OFF)
 
 # Helper macro to reduce DPU kernel boilerplate.
@@ -89,14 +84,14 @@ if (ENABLE_PIM)
   # Default kernels.
   add_dpu_kernel(dpu_gemv                dpu_gemv.c                -DNR_TASKLETS=16 -DBL=10)
   add_dpu_kernel(dpu_gemv_fermat         dpu_gemv_fermat.c         -DNR_TASKLETS=12 -DBL=10)
-  add_dpu_kernel(dpu_gemv_fermat_pack8   dpu_gemv_fermat_pack8.c   -DNR_TASKLETS=12 -DBL=11)
+  add_dpu_kernel(dpu_gemv_fermat_pack8   dpu_gemv_fermat_pack8.c   -DNR_TASKLETS=12 -DBL=10)
   add_dpu_kernel(dpu_gemv_rns            dpu_gemv_rns.c            -DNR_TASKLETS=16)
 
   # Tasklet-sweep variants for benchmarking (naive, fermat, rns)
   foreach(_nt 1 2 4 8 12)
     add_dpu_kernel(dpu_gemv_t${_nt}          dpu_gemv.c          -DNR_TASKLETS=${_nt} -DBL=10)
     add_dpu_kernel(dpu_gemv_fermat_t${_nt}   dpu_gemv_fermat.c   -DNR_TASKLETS=${_nt} -DBL=10)
-    add_dpu_kernel(dpu_gemv_fermat_pack8_t${_nt} dpu_gemv_fermat_pack8.c -DNR_TASKLETS=${_nt} -DBL=11)
+    add_dpu_kernel(dpu_gemv_fermat_pack8_t${_nt} dpu_gemv_fermat_pack8.c -DNR_TASKLETS=${_nt} -DBL=10)
     add_dpu_kernel(dpu_gemv_rns_t${_nt}      dpu_gemv_rns.c      -DNR_TASKLETS=${_nt})
   endforeach()
 
@@ -113,9 +108,8 @@ else()
   target_sources(emvp_core PRIVATE pim/pim_accelerator.cpp)
 endif()
 
-# ---------------------------------------------------------------------------
+
 # Apps (demo, benchmark, tests)
-# ---------------------------------------------------------------------------
 add_executable(slsn_mvp_demo apps/demo.cpp)
 target_link_libraries(slsn_mvp_demo PRIVATE emvp_core)
 target_compile_definitions(slsn_mvp_demo PRIVATE
@@ -141,12 +135,11 @@ target_compile_definitions(slsn_mvp_bench PRIVATE
   DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
 )
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(slsn_mvp_bench PRIVATE -O3 -march=native)
+  target_compile_options(slsn_mvp_bench PRIVATE -O2 )
 endif()
 
-# ---------------------------------------------------------------------------
+
 # Tests
-# ---------------------------------------------------------------------------
 add_executable(slsn_mvp_correctness apps/correctness_test.cpp)
 target_link_libraries(slsn_mvp_correctness PRIVATE emvp_core)
 
@@ -159,9 +152,8 @@ if (DPU_PROFILE_LOG)
   target_compile_definitions(pim_kernel_test PRIVATE DPU_PROFILE_LOG)
 endif()
 
-# ---------------------------------------------------------------------------
+
 # DPU binary dependencies
-# ---------------------------------------------------------------------------
 if (ENABLE_PIM AND TARGET dpu_gemv)
   set(_common_dpu_targets
       dpu_gemv

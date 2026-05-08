@@ -8,11 +8,15 @@ DATASETS_DIR="$ROOT_DIR/datasets"
 
 PORT="9091"
 SERVER_BIND_IP="0.0.0.0"
-CPU_SERVER_IP="172.28.30.129"
+# CPU_SERVER_IP="172.28.30.136"
+CPU_SERVER_IP="127.0.0.1"
 PIM_SERVER_IP="172.28.100.133"
 
-SERVER_THREADS="$(nproc)"
-CLIENT_THREADS="$(nproc)"
+# SERVER_THREADS="$(nproc)"
+# CLIENT_THREADS="$(nproc)"
+SERVER_THREADS="16"
+CLIENT_THREADS="16"
+
 PIM_DPUS="0"
 PIM_BINARY="$ROOT_DIR/build/dpu_gemv_fermat.bin"
 CONNECT_RETRIES="60"
@@ -21,6 +25,7 @@ CONNECT_RETRY_SLEEP="2"
 TOPK="10"
 MAX_QUERIES="1000"
 OUT_ROOT="$ROOT_DIR/benchmarks/search_ogp"
+DATASETS_OVERRIDE="${DATASETS:-}"
 
 DATASETS=(
   "deep1b-1M"
@@ -29,7 +34,12 @@ DATASETS=(
   "deep1b-20M"
   "deep1b-50M"
   "ms_marco"
+  "tripclick"
 )
+
+if [[ -n "$DATASETS_OVERRIDE" ]]; then
+  read -r -a DATASETS <<< "$DATASETS_OVERRIDE"
+fi
 
 usage() {
   cat <<EOF

@@ -29,6 +29,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Patch
 from matplotlib.lines import Line2D
+from matplotlib.ticker import AutoMinorLocator
 
 
 # ---------------------------------------------------------------------------
@@ -60,17 +61,17 @@ FAMILY_PROFILE_NORMAL = "BM_PimKernelProfileNormal"
 FAMILY_PROFILE_FERMAT = "BM_PimKernelProfileFermat"
 FAMILY_PROFILE_RNS = "BM_PimKernelProfileRns"
 
-# Colours (consistent across all subplots)
-COLOR_NAIVE = "#fe7070"
-COLOR_FERMAT = "#6db1ff"
-COLOR_RNS = "#00c2a8"
-COLOR_CPU = "#dfe3e8"
-COLOR_PHASE_H2D = "#fff3d9"
-COLOR_PHASE_D2H = "#fcfcca"
+# Colour palette — matches plot_latency_vs_docs.py / plot_mrr_vs_latency.py
+COLOR_NAIVE = "#d1495b"   # red
+COLOR_FERMAT = "#2e86ab"  # blue
+COLOR_RNS = "#f4a261"     # orange
+COLOR_CPU = "#dfe3e8"     # light gray
+COLOR_PHASE_H2D = "#8ac926"  # green
+COLOR_PHASE_D2H = "#e9c46a"  # yellow
 COLOR_SPEEDUP_NAIVE = COLOR_NAIVE
 COLOR_SPEEDUP_FERMAT = COLOR_FERMAT
 COLOR_SPEEDUP_RNS = COLOR_RNS
-COLOR_SPEEDUP = "#2B2B2B"
+COLOR_SPEEDUP = "#444444"
 
 
 # Raw phases that get merged into the 3 display phases
@@ -86,9 +87,12 @@ FERMAT_PHASE_COLORS = [COLOR_PHASE_H2D, COLOR_FERMAT, COLOR_PHASE_D2H]
 RNS_PHASE_COLORS = [COLOR_PHASE_H2D, COLOR_RNS, COLOR_PHASE_D2H]
 
 # Visual weight controls
-BAR_EDGE_LINEWIDTH = 2
-LINE_PLOT_LINEWIDTH = 2.5
-AXIS_BORDER_LINEWIDTH = 1.5
+BAR_EDGE_LINEWIDTH = 0.75
+BAR_EDGE_COLOR = "white"
+LINE_PLOT_LINEWIDTH = 2.0
+MARKER_SIZE = 6
+MARKER_EDGE_WIDTH = 0.8
+MARKER_EDGE_COLOR = "white"
 BAR_ALPHA = 1
 
 
@@ -177,48 +181,48 @@ def safe_div(a: float, b: float) -> float:
 # Matplotlib setup
 # ---------------------------------------------------------------------------
 def configure_matplotlib() -> None:
-    try:
-        plt.style.use("seaborn-v0_8-whitegrid")
-    except OSError:
-        pass
+    plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["Liberation Serif", "EB Garamond", "DejaVu Serif"]
+    plt.rcParams["mathtext.fontset"] = "cm"
     plt.rcParams.update({
-        "font.family": "serif",
-        "font.serif": ["Helvectica","EB Garamond", "Garamond", "DejaVu Serif"],
-        "font.size": 30,
-        "text.color": "black",
-        "axes.labelcolor": "black",
-        "axes.edgecolor": "black",
-        "axes.titlecolor": "black",
-        "xtick.color": "black",
-        "ytick.color": "black",
-        "axes.titlesize": 30,
-        "axes.titleweight": "semibold",
-        "axes.titlepad": 18,
-        "axes.labelsize": 30,
-        "legend.fontsize": 20,
-        "xtick.major.pad": 10,
-        "ytick.major.pad": 10,
+        "font.size":         12,
+        "axes.titlesize":    12,
+        "axes.titleweight":  "bold",
+        "axes.labelsize":    12,
+        "xtick.labelsize":   11,
+        "ytick.labelsize":   11,
+        "legend.fontsize":   9,
+        "axes.linewidth":    1.5,
+        "xtick.major.size":  6,
+        "xtick.minor.size":  0,
+        "ytick.major.size":  6,
+        "ytick.minor.size":  0,
+        "xtick.major.width": 2.0,
+        "ytick.major.width": 2.0,
+        "xtick.direction":   "in",
+        "ytick.direction":   "in",
+        "xtick.top":         False,
+        "ytick.right":       False,
+        # Embed TrueType fonts in PDF/PS — required by ACM, IEEE, etc.
+        "pdf.fonttype":      42,
+        "ps.fonttype":       42,
     })
 
 
 def style_axis(ax: plt.Axes) -> None:
-    """Apply consistent axis styling."""
-    for spine in ax.spines.values():
-        spine.set_linewidth(AXIS_BORDER_LINEWIDTH)
-        spine.set_visible(True)
-    ax.tick_params(axis="both", which="major", direction="in", length=8, width=2)
-    ax.tick_params(axis="both", which="minor", bottom=False, left=False)
-    ax.grid(True, axis="both", alpha=0.25, color="black", linestyle="dotted")
+    """Apply paper-quality axis styling (matches plot_latency_vs_docs.py)."""
+    ax.grid(True, which="major", linestyle="--", alpha=0.5)
+    ax.set_axisbelow(True)
+    ax.yaxis.set_minor_locator(AutoMinorLocator(2))
+    ax.tick_params(axis="x", which="minor", bottom=False, top=False)
     ax.set_ylim(bottom=0)
 
 
 def style_speedup_axis(ax2: plt.Axes) -> None:
     """Style the right-hand speedup axis."""
-    ax2.set_ylabel("Speedup", color="black")
-    ax2.tick_params(axis="y", colors="black", direction="in", length=8, width=2)
-    ax2.spines["right"].set_color("black")
-    ax2.spines["right"].set_linewidth(AXIS_BORDER_LINEWIDTH)
+    ax2.set_ylabel("Speedup")
     ax2.set_ylim(bottom=0)
+    ax2.grid(False)
 
 
 def _nice_step(raw_step: float) -> float:
@@ -272,15 +276,15 @@ def align_y_axes(ax_left: plt.Axes, ax_right: plt.Axes, n_ticks: int = 6) -> Non
 # ---------------------------------------------------------------------------
 def plot_tasklets(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
     kernel_families = [
-        (FAMILY_TASKLET_NORMAL, "Naive", COLOR_NAIVE),
-        (FAMILY_TASKLET_FERMAT, "Fermat", COLOR_FERMAT),
-        (FAMILY_TASKLET_RNS, "RNS", COLOR_RNS),
+        (FAMILY_TASKLET_NORMAL, "Naive", COLOR_NAIVE, "o"),
+        (FAMILY_TASKLET_FERMAT, "Fermat", COLOR_FERMAT, "D"),
+        (FAMILY_TASKLET_RNS, "RNS", COLOR_RNS, "s"),
     ]
 
     # Only plot these tasklet counts
     allowed_tasklets = {1, 2, 4, 8, 16}
     all_tasklets: set[int] = set()
-    for fam_name, _, _ in kernel_families:
+    for fam_name, _, _, _ in kernel_families:
         for r in families.get(fam_name, []):
             t = r.m("tasklets")
             if math.isfinite(t) and int(t) in allowed_tasklets:
@@ -290,52 +294,27 @@ def plot_tasklets(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
         ax.text(0.5, 0.5, "No tasklet data", transform=ax.transAxes, ha="center")
         return
 
-    n_groups = len(tasklets)
-    n_kernels = len(kernel_families)
-    bar_width = 0.22
-    x = np.arange(n_groups, dtype=float)
+    x = np.arange(len(tasklets), dtype=float)
 
-    for ki, (fam_name, label, color) in enumerate(kernel_families):
+    for fam_name, label, color, marker in kernel_families:
         by_tasklet = indexed(families.get(fam_name, []), "tasklets")
         kernel_ms = [by_tasklet[float(t)].m("kernel_ms") if float(t) in by_tasklet else math.nan
                      for t in tasklets]
-        offset = (ki - (n_kernels - 1) / 2.0) * bar_width
-        ax.bar(x + offset, kernel_ms, bar_width, color=color, edgecolor="black",
-               linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA, label=label)
-
-    # One speedup line per kernel, each relative to its own 1-tasklet baseline.
-    ax2 = ax.twinx()
-    line_style = {
-        "Naive":  ("o", COLOR_SPEEDUP_NAIVE,  "-."),
-        "Fermat": ("D", COLOR_SPEEDUP_FERMAT, "--"),
-        "RNS":    ("s", COLOR_SPEEDUP_RNS,    ":"),
-    }
-    drew_any = False
-    for ki, (fam_name, label, _) in enumerate(kernel_families):
-        by_t = indexed(families.get(fam_name, []), "tasklets")
-        if 1.0 not in by_t:
-            continue
-        baseline = by_t[1.0].m("kernel_ms")
-        if not (math.isfinite(baseline) and baseline > 0):
-            continue
-        speedups = [safe_div(baseline, by_t[float(t)].m("kernel_ms"))
-                    if float(t) in by_t else math.nan for t in tasklets]
-        marker, line_color, ls = line_style.get(label, ("D", COLOR_SPEEDUP, "--"))
-        ax2.plot(x, speedups, color=line_color, marker=marker, markersize=8,
-                 markeredgecolor="black", markeredgewidth=1.2,
-                 linewidth=LINE_PLOT_LINEWIDTH, linestyle=ls,
-                 label=f"Speedup ({label})", zorder=5)
-        drew_any = True
-    if drew_any:
-        style_speedup_axis(ax2)
+        ax.plot(x, kernel_ms, color=color, marker=marker, markersize=MARKER_SIZE + 1,
+                markeredgecolor=MARKER_EDGE_COLOR, markeredgewidth=MARKER_EDGE_WIDTH,
+                linewidth=LINE_PLOT_LINEWIDTH, label=label)
 
     ax.set_xticks(x)
     ax.set_xticklabels([str(t) for t in tasklets])
-    ax.set_xlabel("#PIM Threads")
-    ax.set_ylabel("Time (ms)")
-    ax.set_title("(b) PIM Threads Scaling")
-    style_axis(ax)
-    align_y_axes(ax, ax2)
+    ax.set_xlabel("#DPU threads")
+    ax.set_ylabel("Execution time (ms)")
+    ax.set_title("(a) DPU threads vs Exec time")
+    ax.set_yscale("log", base=2)
+    ax.grid(True, which="major", linestyle="--", alpha=0.5)
+    ax.grid(True, which="minor", linestyle=":", alpha=0.25)
+    ax.set_axisbelow(True)
+    ax.legend(loc="upper right", frameon=False, ncol=1,
+              handlelength=1.4, handletextpad=0.5, borderaxespad=0.4)
 
 
 # ---------------------------------------------------------------------------
@@ -400,13 +379,13 @@ def plot_kernel_efficiency(ax: plt.Axes, families: dict[str, list[Record]]) -> N
     bar_width = 0.5
     colors = [COLOR_NAIVE, COLOR_FERMAT, COLOR_RNS]
 
-    bars = ax.bar(x, cycles_per_mac, bar_width, color=colors, edgecolor="black",
+    bars = ax.bar(x, cycles_per_mac, bar_width, color=colors, edgecolor=BAR_EDGE_COLOR,
                   linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA)
     # Annotate bars with values
     for bar, val in zip(bars, cycles_per_mac):
         if math.isfinite(val):
             ax.text(bar.get_x() + bar.get_width() / 2.0, bar.get_height(),
-                    f"{val:.0f}", ha="center", va="bottom", fontsize=12)
+                    f"{val:.0f}", ha="center", va="bottom", fontsize=8)
 
     ax.set_xticks(x)
     ax.set_xticklabels(labels)
@@ -416,16 +395,16 @@ def plot_kernel_efficiency(ax: plt.Axes, families: dict[str, list[Record]]) -> N
 
     # MRAM bandwidth % on right axis
     ax2 = ax.twinx()
-    ax2.plot(x, bw_pct, color=COLOR_SPEEDUP, marker="D", markersize=6,
+    ax2.plot(x, bw_pct, color=COLOR_SPEEDUP, marker="D", markersize=MARKER_SIZE,
+             markeredgecolor=MARKER_EDGE_COLOR, markeredgewidth=MARKER_EDGE_WIDTH,
              linewidth=LINE_PLOT_LINEWIDTH, linestyle="--", zorder=5)
     for xi, val in zip(x, bw_pct):
         if math.isfinite(val):
             ax2.annotate(f"{val:.0f}%", (xi, val), textcoords="offset points",
-                         xytext=(0, 8), ha="center", fontsize=14, color=COLOR_SPEEDUP)
-    ax2.set_ylabel("MRAM BW (% of peak)", color="black")
-    ax2.tick_params(axis="y", colors="black", direction="in", length=8, width=2)
-    ax2.spines["right"].set_color("black")
+                         xytext=(0, 8), ha="center", fontsize=8, color=COLOR_SPEEDUP)
+    ax2.set_ylabel("MRAM BW (% of peak)")
     ax2.set_ylim(bottom=0)
+    ax2.grid(False)
 
     style_axis(ax)
     align_y_axes(ax, ax2)
@@ -452,74 +431,52 @@ def _draw_stacked_bars(ax: plt.Axes, x_positions: np.ndarray, records: list[Reco
     for i, (phase_name, raw_phases) in enumerate(zip(PHASE_NAMES, PHASE_RAW)):
         values = np.array([_merged_phase_value(r, raw_phases) for r in records])
         ax.bar(x_positions, values, bar_width, bottom=bottom, color=colors[i],
-               edgecolor="black", linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA,
+               edgecolor=BAR_EDGE_COLOR, linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA,
                label="_nolegend_")
         bottom += np.nan_to_num(values, nan=0.0)
 
 
 def plot_dpu_breakdown(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
-    fermat_recs = sorted(families.get(FAMILY_DPU_SCALE, []), key=lambda r: r.m("nr_dpus"))
-    rns_recs = sorted(families.get(FAMILY_DPU_SCALE_RNS, []), key=lambda r: r.m("nr_dpus"))
+    kernel_families = [
+        (FAMILY_DPU_SCALE_NORMAL, "Naive", COLOR_NAIVE, "o"),
+        (FAMILY_DPU_SCALE, "Fermat", COLOR_FERMAT, "D"),
+        (FAMILY_DPU_SCALE_RNS, "RNS", COLOR_RNS, "s"),
+    ]
 
-    if not fermat_recs and not rns_recs:
+    all_dpus: set[int] = set()
+    for fam_name, _, _, _ in kernel_families:
+        for r in families.get(fam_name, []):
+            d = r.m("nr_dpus")
+            if math.isfinite(d):
+                all_dpus.add(int(d))
+
+    if not all_dpus:
         ax.text(0.5, 0.5, "No DPU scaling data", transform=ax.transAxes, ha="center")
         return
 
-    fermat_by_dpu = indexed(fermat_recs, "nr_dpus")
-    rns_by_dpu = indexed(rns_recs, "nr_dpus")
-
-    # Only keep DPU counts where EVERY present series has a value
-    required = []
-    if fermat_by_dpu:
-        required.append(fermat_by_dpu)
-    if rns_by_dpu:
-        required.append(rns_by_dpu)
-    common_keys = sorted(set.intersection(*(set(d) for d in required))) if required else []
-    dpus = [int(k) for k in common_keys]
-    if not dpus:
-        ax.text(0.5, 0.5, "No DPU scaling data", transform=ax.transAxes, ha="center")
-        return
-    fermat_recs = [fermat_by_dpu[k] for k in common_keys] if fermat_by_dpu else []
-    rns_recs_matched = [rns_by_dpu[k] for k in common_keys] if rns_by_dpu else []
-
+    dpus = sorted(all_dpus)
     x = np.arange(len(dpus), dtype=float)
-    bar_width = 0.30
-    gap = bar_width / 2
 
-    # Fermat stacked bars (left)
-    if fermat_recs:
-        _draw_stacked_bars(ax, x - gap, fermat_recs, bar_width,
-                           colors=FERMAT_PHASE_COLORS, kernel_label="Fermat Kernel")
-
-    # RNS stacked bars (right)
-    if rns_recs_matched:
-        _draw_stacked_bars(ax, x + gap, rns_recs_matched, bar_width,
-                           colors=RNS_PHASE_COLORS, kernel_label="RNS Kernel")
-
-    # Speedup lines relative to first DPU count
-    ax2 = ax.twinx()
-    if fermat_recs:
-        baseline = fermat_recs[0].time_ms
-        sp = [safe_div(baseline, r.time_ms) for r in fermat_recs]
-        ax2.plot(x, sp, color=COLOR_SPEEDUP_FERMAT, marker="D", markersize=8,
-                 markeredgecolor="black", markeredgewidth=1.2,
-                 linewidth=LINE_PLOT_LINEWIDTH, linestyle="--", label="Speedup (Fermat)", zorder=5)
-    if rns_recs_matched:
-        rns_baseline = rns_recs_matched[0].time_ms
-        if rns_baseline:
-            sp_rns = [safe_div(rns_baseline, r.time_ms) for r in rns_recs_matched]
-            ax2.plot(x, sp_rns, color=COLOR_SPEEDUP_RNS, marker="s", markersize=8,
-                     markeredgecolor="black", markeredgewidth=1.2,
-                     linewidth=LINE_PLOT_LINEWIDTH, linestyle=":", label="Speedup (RNS)", zorder=5)
-    style_speedup_axis(ax2)
+    for fam_name, label, color, marker in kernel_families:
+        by_dpu = indexed(families.get(fam_name, []), "nr_dpus")
+        kernel_ms = [by_dpu[float(d)].m("kernel_ms") if float(d) in by_dpu else math.nan
+                     for d in dpus]
+        if not any(math.isfinite(v) for v in kernel_ms):
+            continue
+        ax.plot(x, kernel_ms, color=color, marker=marker, markersize=MARKER_SIZE + 1,
+                markeredgecolor=MARKER_EDGE_COLOR, markeredgewidth=MARKER_EDGE_WIDTH,
+                linewidth=LINE_PLOT_LINEWIDTH, label=label)
 
     ax.set_xticks(x)
     ax.set_xticklabels([str(d) for d in dpus])
     ax.set_xlabel("#DPUs")
-    ax.set_ylabel("Time (ms)")
-    ax.set_title("(c) DPU Scaling")
-    style_axis(ax)
-    align_y_axes(ax, ax2)
+    ax.set_title("(b) #DPU vs Exec time")
+    ax.set_yscale("log", base=2)
+    ax.grid(True, which="major", linestyle="--", alpha=0.5)
+    ax.grid(True, which="minor", linestyle=":", alpha=0.25)
+    ax.set_axisbelow(True)
+    ax.legend(loc="upper right", frameon=False, ncol=1,
+              handlelength=1.4, handletextpad=0.5, borderaxespad=0.4)
 
 
 # ---------------------------------------------------------------------------
@@ -559,32 +516,15 @@ def plot_db_breakdown(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
 
     # CPU bars (solid, single colour) — right
     cpu_times = np.array([cpu_by_db[d].time_ms for d in common])
-    ax.bar(x + offsets[2], cpu_times, bar_width, color=COLOR_CPU, edgecolor="black",
+    ax.bar(x + offsets[2], cpu_times, bar_width, color=COLOR_CPU, edgecolor=BAR_EDGE_COLOR,
             linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA, label="CPU")
-
-    # Two speedup lines: Fermat vs CPU and RNS vs CPU
-    ax2 = ax.twinx()
-    if any(d in fermat_by_db for d in common):
-        sp_fermat = [safe_div(cpu_by_db[d].time_ms, fermat_by_db[d].time_ms)
-                     if d in fermat_by_db else math.nan for d in common]
-        ax2.plot(x, sp_fermat, color=COLOR_SPEEDUP_FERMAT, marker="D", markersize=8,
-                 markeredgecolor="black", markeredgewidth=1.2,
-                 linewidth=LINE_PLOT_LINEWIDTH, linestyle="--", label="Speedup Fermat", zorder=5)
-    if any(d in rns_by_db for d in common):
-        sp_rns = [safe_div(cpu_by_db[d].time_ms, rns_by_db[d].time_ms)
-                  if d in rns_by_db else math.nan for d in common]
-        ax2.plot(x, sp_rns, color=COLOR_SPEEDUP_RNS, marker="s", markersize=8,
-                 markeredgecolor="black", markeredgewidth=1.2,
-                 linewidth=LINE_PLOT_LINEWIDTH, linestyle=":", label="Speedup RNS", zorder=5)
-    style_speedup_axis(ax2)
 
     ax.set_xticks(x)
     ax.set_xticklabels(db_labels)
     ax.set_xlabel("DB Size (GiB)")
     ax.set_ylabel("Time (ms)")
-    ax.set_title("(d) Database Scaling")
+    ax.set_title("(c) Database Scaling")
     style_axis(ax)
-    align_y_axes(ax, ax2)
 
 
 # ---------------------------------------------------------------------------
@@ -617,44 +557,17 @@ def main() -> None:
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    fig, axes = plt.subplots(1, 4, figsize=(40, 8.5))
+    fig, axes = plt.subplots(1, 2, figsize=(7, 3.2))
 
-    plot_kernel_efficiency(axes[0], all_families)
-    plot_tasklets(axes[1], all_families)
-    plot_dpu_breakdown(axes[2], all_families)
-    plot_db_breakdown(axes[3], all_families)
+    plot_tasklets(axes[0], all_families)
+    plot_dpu_breakdown(axes[1], all_families)
+    # plot_db_breakdown(axes[2], all_families)
 
-    merged_handles = [
-         Patch(facecolor=COLOR_NAIVE, edgecolor="black", linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA, label="Naive"),
-         Patch(facecolor=COLOR_FERMAT, edgecolor="black", linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA, label="Fermat"),
-         Patch(facecolor=COLOR_RNS, edgecolor="black", linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA, label="RNS"),
-         Patch(facecolor=COLOR_CPU, edgecolor="black", linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA, label="CPU"),
-         Patch(facecolor=COLOR_PHASE_H2D, edgecolor="black", linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA, label="Process H2D"),
-         Patch(facecolor=COLOR_PHASE_D2H, edgecolor="black", linewidth=BAR_EDGE_LINEWIDTH, alpha=BAR_ALPHA, label="Process D2H"),
-         Line2D([0], [0], color=COLOR_SPEEDUP, marker="D", linestyle="--", linewidth=LINE_PLOT_LINEWIDTH,
-               markersize=6, label="MRAM BW"),
-         Line2D([0], [0], color=COLOR_SPEEDUP_NAIVE, marker="o", linestyle="-.",
-               linewidth=LINE_PLOT_LINEWIDTH, markersize=6,
-               markeredgecolor="black", markeredgewidth=1.0, label="Speedup (Naive)"),
-         Line2D([0], [0], color=COLOR_SPEEDUP_FERMAT, marker="D", linestyle="--",
-               linewidth=LINE_PLOT_LINEWIDTH, markersize=6,
-               markeredgecolor="black", markeredgewidth=1.0, label="Speedup (Fermat)"),
-         Line2D([0], [0], color=COLOR_SPEEDUP_RNS, marker="s", linestyle=":",
-               linewidth=LINE_PLOT_LINEWIDTH, markersize=6,
-               markeredgecolor="black", markeredgewidth=1.0, label="Speedup (RNS)"),
-    ]
-
-    fig.legend(handles=merged_handles, loc="lower center", bbox_to_anchor=(0.5, 0.85),
-               ncol=len(merged_handles), frameon=True, fancybox=True, edgecolor="#888888",
-               labelspacing=0.2, handletextpad=0.6, columnspacing=1.2)
-
-    fig.tight_layout(pad=2.2, h_pad=2, w_pad=2, rect=(0.0, 0.0, 1.0, 0.89))
-    # Force columns to align vertically regardless of y-tick label widths
-    fig.subplots_adjust(left=0.05, right=0.97, top=0.78, bottom=0.12,
-                        wspace=0.55)
+    plt.tight_layout()
+    fig.subplots_adjust(wspace=0.18)
     for ext in ("pdf", "png"):
         out_path = args.output_dir / f"pim_evaluation.{ext}"
-        fig.savefig(out_path, dpi=600, bbox_inches="tight")
+        fig.savefig(out_path, dpi=360, bbox_inches="tight")
         print(f"Saved: {out_path}")
     plt.close(fig)
 

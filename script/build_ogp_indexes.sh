@@ -3,11 +3,47 @@ set -euo pipefail
 
 ROOT="${ROOT:-/home/ubuntu/mpoki}"
 DATASETS_DIR="${DATASETS_DIR:-${ROOT}/IMPRESS/datasets}"
-BUILD_GP_INDEX="${BUILD_GP_INDEX:-${ROOT}/gp-ann/release_mips/BuildGPIndex}"
+BUILD_GP_INDEX_L2="${BUILD_GP_INDEX_L2:-${ROOT}/gp-ann/release_l2/BuildGPIndex}"
+BUILD_GP_INDEX_MIPS="${BUILD_GP_INDEX_MIPS:-${ROOT}/gp-ann/release_mips/BuildGPIndex}"
+AUTO_BUILD_GP_INDEX="${AUTO_BUILD_GP_INDEX:-1}"
 
 MODE="${MODE:-strong}"
 OVERLAP="${OVERLAP:-0.1}"
 SKIP_EXISTING="${SKIP_EXISTING:-1}"
+DATASETS="${DATASETS:-}"
+
+ensure_build_gp_index() {
+  local distance_mode="$1"  # l2|mips
+  local binary_path="$2"
+  local build_dir
+
+  if [[ -x "${binary_path}" ]]; then
+    return 0
+  fi
+
+  if [[ "${AUTO_BUILD_GP_INDEX}" != "1" ]]; then
+    echo "BuildGPIndex not found or not executable: ${binary_path}" >&2
+    echo "Set AUTO_BUILD_GP_INDEX=1 to auto-compile it." >&2
+    return 1
+  fi
+
+  if [[ "${distance_mode}" == "l2" ]]; then
+    build_dir="${ROOT}/gp-ann/release_l2"
+    echo "[build-bin] Building L2 BuildGPIndex at ${binary_path}"
+    cmake -S "${ROOT}/gp-ann" -B "${build_dir}" -DCMAKE_BUILD_TYPE=Release -DMIPS_DISTANCE=OFF
+  else
+    build_dir="${ROOT}/gp-ann/release_mips"
+    echo "[build-bin] Building MIPS BuildGPIndex at ${binary_path}"
+    cmake -S "${ROOT}/gp-ann" -B "${build_dir}" -DCMAKE_BUILD_TYPE=Release -DMIPS_DISTANCE=ON
+  fi
+
+  cmake --build "${build_dir}" --target BuildGPIndex -j
+
+  if [[ ! -x "${binary_path}" ]]; then
+    echo "Build succeeded but binary still missing: ${binary_path}" >&2
+    return 1
+  fi
+}
 
 # dataset_dir output_prefix requested_k max_corpus target_actual_shards
 CONFIGS=(
@@ -17,15 +53,15 @@ CONFIGS=(
   "deep1b-20M deep 977 20000000 1024"
   "deep1b-50M deep 1954 50000000 2048"
   "ms_marco msmarco 488 8841823 512"
+  "tripclick tripclick 122 1523871 128"
 )
-
-if [[ ! -x "${BUILD_GP_INDEX}" ]]; then
-  echo "BuildGPIndex not found or not executable: ${BUILD_GP_INDEX}" >&2
-  exit 1
-fi
 
 for cfg in "${CONFIGS[@]}"; do
   read -r dataset output_prefix requested_k max_corpus target_actual <<<"${cfg}"
+
+  if [[ -n "${DATASETS}" && ! " ${DATASETS} " =~ " ${dataset} " ]]; then
+    continue
+  fi
 
   dataset_dir="${DATASETS_DIR}/${dataset}"
   corpus="${dataset_dir}/corpus.fbin"
@@ -43,6 +79,15 @@ for cfg in "${CONFIGS[@]}"; do
 
   mkdir -p "${out_dir}"
 
+  # DEEP1B-family datasets should use L2 partitioning/routing artifacts.
+  distance_mode="mips"
+  build_gp_index="${BUILD_GP_INDEX_MIPS}"
+  if [[ "${dataset}" == deep1b-* ]]; then
+    distance_mode="l2"
+    build_gp_index="${BUILD_GP_INDEX_L2}"
+  fi
+  ensure_build_gp_index "${distance_mode}" "${build_gp_index}"
+
   if [[ "${SKIP_EXISTING}" == "1" &&
         -s "${clusters}" &&
         -s "${hnsw}" &&
@@ -55,11 +100,13 @@ for cfg in "${CONFIGS[@]}"; do
   echo "[build] dataset=${dataset}"
   echo "        requested_k=${requested_k}"
   echo "        target_actual_shards=${target_actual}"
+  echo "        distance_mode=${distance_mode}"
+  echo "        build_gp_index=${build_gp_index}"
   echo "        overlap=${OVERLAP}"
   echo "        output_prefix=${prefix}"
   echo "============================================================"
 
-  "${BUILD_GP_INDEX}" \
+  "${build_gp_index}" \
     "${corpus}" \
     "${prefix}" \
     "${requested_k}" \

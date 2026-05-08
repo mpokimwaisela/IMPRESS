@@ -6,7 +6,7 @@
 #include <built_ins.h>
 #include <defs.h>
 #include <mram.h>
-#define SEQREAD_CACHE_SIZE 1024
+#define SEQREAD_CACHE_SIZE 2048u
 
 __host dpu_arguments_t DPU_INPUT_ARGUMENTS;
 
@@ -161,7 +161,7 @@ int main(void)
    * C: [nr_residues][nr_blocks][max_rows]                 (uint8_t)
    * meta: [nr_residues] rns_modulus_info_t, 8-byte aligned
    *
-   * The hot loop walks A through a 1024-byte seqread cache in 32-byte
+   * The hot loop walks A through a seqread cache in 32-byte
    * [4 columns][8 rows] batches. It stops at n_size, so any host padding is
    * present only to satisfy MRAM/seqread alignment, not to add arithmetic.
    */
@@ -239,8 +239,8 @@ int main(void)
         mram_read((__mram_ptr void const *)(group_addr +
                                             (col << RNS_SEQREAD_ROWS_LOG2)),
                   cache_A, chunk_bytes_A);
-        mram_read((__mram_ptr void const *)(block_B_base + col),
-                  cache_B, chunk_bytes_B);
+        mram_read((__mram_ptr void const *)(block_B_base + col), cache_B,
+                  chunk_bytes_B);
 
         const uint8_t *a_ptr = cache_A;
         const uint8_t *b_ptr = cache_B;

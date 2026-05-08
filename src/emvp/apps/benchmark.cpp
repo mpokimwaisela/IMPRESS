@@ -38,9 +38,9 @@
 
 namespace {
 
-// ---------------------------------------------------------------------------
+//
 // Parameters
-// ---------------------------------------------------------------------------
+// 
 constexpr double   kSecurityBits    = 128.0;
 constexpr double   kExpansionFactor = 1.25;
 constexpr uint32_t kPrime           = 65537;
@@ -320,14 +320,15 @@ void ReportPimAnswerCounters(benchmark::State& state,
 void RunPimAnswerBenchmark(benchmark::State& state,
                            const emvp::SlsnDerivedParams& d,
                            uint32_t requested_dpus,
-                           const char* dpu_binary) {
+                           const char* dpu_binary,
+                           uint32_t prime = kPrime) {
   try {
     auto encoded_matrix =
-        emvp::GeneratePrimeFieldMatrix(d.m, d.n, kPrime, kSeed);
-    auto query_vec = emvp::RandomPrimeFieldVector(d.n, kPrime);
+        emvp::GeneratePrimeFieldMatrix(d.m, d.n, prime, kSeed);
+    auto query_vec = emvp::RandomPrimeFieldVector(d.n, prime);
 
     emvp::PimContext pim(requested_dpus, dpu_binary);
-    pim.LoadMatrix(encoded_matrix, d.s, kPrime);
+    pim.LoadMatrix(encoded_matrix, d.s, prime);
 
     uint64_t total_pack_ns = 0;
     uint64_t total_h2d_ns = 0;
@@ -418,6 +419,60 @@ static void BM_PimAnswerDpusScaleRns(benchmark::State& state) {
 BENCHMARK(BM_PimAnswerDpusScaleRns)->Apply(ApplyDpuScaleArgs);
 
 // ---------------------------------------------------------------------------
+// BM_PimAnswerDpusScaleNormal – PIM Answer (Naive) DPU scaling.
+// ---------------------------------------------------------------------------
+static void BM_PimAnswerDpusScaleNormal(benchmark::State& state) {
+  const uint32_t nr_dpus = static_cast<uint32_t>(state.range(0));
+  const auto d = GetBenchParamsForDims(static_cast<uint32_t>(state.range(1)),
+                                       static_cast<uint32_t>(state.range(2)));
+  RunPimAnswerBenchmark(state, d, nr_dpus, kDpuBinaryNormal.c_str());
+}
+BENCHMARK(BM_PimAnswerDpusScaleNormal)->Apply(ApplyDpuScaleArgs);
+
+// ---------------------------------------------------------------------------
+// Prime-modulus sweep: vary the prime field over a fixed (DB, DPU) point.
+// Only Naive and RNS sweep — Fermat is locked to p = 65537.
+// ---------------------------------------------------------------------------
+constexpr std::array<int64_t, 5> kDefaultPrimes{{
+    65537, 786433, 7340033, 469762049, 998244353,
+}};
+
+std::vector<int64_t> DefaultPrimes() {
+  return std::vector<int64_t>(kDefaultPrimes.begin(), kDefaultPrimes.end());
+}
+
+void ApplyPrimeSweepArgs(benchmark::internal::Benchmark* benchmark_def) {
+  const auto preset = GetScalingDbPreset();
+  benchmark_def->ArgNames({"prime", "m_rows", "l_cols"});
+  for (const int64_t prime :
+       ParsePositiveCsvEnv("EMVP_BENCH_PRIMES", DefaultPrimes())) {
+    benchmark_def->Args({prime,
+                         static_cast<int64_t>(preset.m_rows),
+                         static_cast<int64_t>(preset.l_cols)});
+  }
+}
+
+static void BM_PimPrimeSweepNormal(benchmark::State& state) {
+  const uint32_t prime = static_cast<uint32_t>(state.range(0));
+  const auto d = GetBenchParamsForDims(static_cast<uint32_t>(state.range(1)),
+                                       static_cast<uint32_t>(state.range(2)));
+  RunPimAnswerBenchmark(state, d, ParseUintEnv("EMVP_BENCH_SIZE_DPUS", 0),
+                        kDpuBinaryNormal.c_str(), prime);
+  state.counters["prime"] = static_cast<double>(prime);
+}
+BENCHMARK(BM_PimPrimeSweepNormal)->Apply(ApplyPrimeSweepArgs);
+
+static void BM_PimPrimeSweepRns(benchmark::State& state) {
+  const uint32_t prime = static_cast<uint32_t>(state.range(0));
+  const auto d = GetBenchParamsForDims(static_cast<uint32_t>(state.range(1)),
+                                       static_cast<uint32_t>(state.range(2)));
+  RunPimAnswerBenchmark(state, d, ParseUintEnv("EMVP_BENCH_SIZE_DPUS", 0),
+                        kDpuBinaryRns.c_str(), prime);
+  state.counters["prime"] = static_cast<double>(prime);
+}
+BENCHMARK(BM_PimPrimeSweepRns)->Apply(ApplyPrimeSweepArgs);
+
+// ---------------------------------------------------------------------------
 // Tasklet scaling benchmarks – vary NR_TASKLETS at a fixed DB size.
 // ---------------------------------------------------------------------------
 static void BM_PimTaskletScaleFermat(benchmark::State& state) {
@@ -461,7 +516,8 @@ BENCHMARK(BM_PimTaskletScaleRns)->Apply(ApplyTaskletScaleArgs);
 // ---------------------------------------------------------------------------
 void RunPimProfileBenchmark(benchmark::State& state,
                             const emvp::SlsnDerivedParams& d,
-                            const char* dpu_binary) {
+                            const char* dpu_binary,
+                            int tasklets) {
   try {
     auto encoded_matrix =
         emvp::GeneratePrimeFieldMatrix(d.m, d.n, kPrime, kSeed);
@@ -480,7 +536,7 @@ void RunPimProfileBenchmark(benchmark::State& state,
       ++iterations;
     }
 
-    const auto counters = pim.ReadProfileCounters(16);
+    const auto counters = pim.ReadProfileCounters(tasklets);
     state.counters["cycles_dpu"] = static_cast<double>(counters.cycles);
     state.counters["mram_read_bytes"] =
         static_cast<double>(counters.mram_read_bytes);
@@ -507,24 +563,27 @@ void ApplyProfileDbArgs(benchmark::internal::Benchmark* benchmark_def) {
                        static_cast<int64_t>(preset.l_cols)});
 }
 
+// Tasklet counts must match NR_TASKLETS used to build each *_perf.bin
+// (see src/emvp/CMakeLists.txt). Fermat is built with 12 because of its
+// WRAM footprint; the others use 16.
 static void BM_PimKernelProfileNormal(benchmark::State& state) {
   const auto d = GetBenchParamsForDims(static_cast<uint32_t>(state.range(0)),
                                        static_cast<uint32_t>(state.range(1)));
-  RunPimProfileBenchmark(state, d, kDpuBinaryNormalPerf.c_str());
+  RunPimProfileBenchmark(state, d, kDpuBinaryNormalPerf.c_str(), 16);
 }
 BENCHMARK(BM_PimKernelProfileNormal)->Apply(ApplyProfileDbArgs);
 
 static void BM_PimKernelProfileFermat(benchmark::State& state) {
   const auto d = GetBenchParamsForDims(static_cast<uint32_t>(state.range(0)),
                                        static_cast<uint32_t>(state.range(1)));
-  RunPimProfileBenchmark(state, d, kDpuBinaryFermatPerf.c_str());
+  RunPimProfileBenchmark(state, d, kDpuBinaryFermatPerf.c_str(), 12);
 }
 BENCHMARK(BM_PimKernelProfileFermat)->Apply(ApplyProfileDbArgs);
 
 static void BM_PimKernelProfileRns(benchmark::State& state) {
   const auto d = GetBenchParamsForDims(static_cast<uint32_t>(state.range(0)),
                                        static_cast<uint32_t>(state.range(1)));
-  RunPimProfileBenchmark(state, d, kDpuBinaryRnsPerf.c_str());
+  RunPimProfileBenchmark(state, d, kDpuBinaryRnsPerf.c_str(), 16);
 }
 BENCHMARK(BM_PimKernelProfileRns)->Apply(ApplyProfileDbArgs);
 
