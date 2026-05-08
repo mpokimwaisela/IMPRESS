@@ -65,11 +65,18 @@ inline void SSE2MulVector(uint32_t* r, const uint32_t* a, uint32_t b, uint64_t l
     __m128i mask = op.get_mask();
     uint32_t shift = op.get_shift();
     __m128i vb = _mm_set1_epi32(b);
+    __m128i mask32 = _mm_set1_epi64x((1ULL << 32) - 1);
     for (; i + 4 <= length; i += 4) {
         __m128i va0 = _mm_loadu_si128((__m128i*)(a + i));
         __m128i va1 = _mm_srli_si128(va0, 4);
-        __m128i vr0 = _mm_mul_epu32(va0, vb);
-        __m128i vr1 = _mm_mul_epu32(va1, vb);
+        __m128i vx0 = _mm_mul_epu32(va0, vb);
+        __m128i vx1 = _mm_mul_epu32(va1, vb);
+        __m128i vr0 = _mm_or_si128(_mm_and_si128(vx0, mask32),
+                                   _mm_slli_epi64(_mm_and_si128(vx1, mask32), 32));
+        __m128i vy0 = _mm_srli_si128(vx0, 4);
+        __m128i vy1 = _mm_srli_si128(vx1, 4);
+        __m128i vr1 = _mm_or_si128(_mm_and_si128(vy0, mask32),
+                                   _mm_slli_epi64(_mm_and_si128(vy1, mask32), 32));
         __m128i U = _mm_and_si128(vr0, mask);
         __m128i T0 = _mm_srli_epi32(vr0, shift);
         __m128i T1 = _mm_slli_epi32(vr1, 32U - shift);
@@ -95,12 +102,20 @@ inline void SSE2MulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
     }
     __m128i mask = op.get_mask();
     uint32_t shift = op.get_shift();
+    __m128i mask32 = _mm_set1_epi64x((1ULL << 32) - 1);
     for (; i + 4 <= length; i += 4) {
         __m128i va0 = _mm_loadu_si128((__m128i*)(a + i));
         __m128i va1 = _mm_srli_si128(va0, 4);
-        __m128i vb = _mm_loadu_si128((__m128i*)(b + i));
-        __m128i vr0 = _mm_mul_epu32(va0, vb);
-        __m128i vr1 = _mm_mul_epu32(va1, vb);
+        __m128i vb0 = _mm_loadu_si128((__m128i*)(b + i));
+        __m128i vb1 = _mm_srli_si128(vb0, 4);
+        __m128i vx0 = _mm_mul_epu32(va0, vb0);
+        __m128i vx1 = _mm_mul_epu32(va1, vb1);
+        __m128i vr0 = _mm_or_si128(_mm_and_si128(vx0, mask32),
+                                   _mm_slli_epi64(_mm_and_si128(vx1, mask32), 32));
+        __m128i vy0 = _mm_srli_si128(vx0, 4);
+        __m128i vy1 = _mm_srli_si128(vx1, 4);
+        __m128i vr1 = _mm_or_si128(_mm_and_si128(vy0, mask32),
+                                   _mm_slli_epi64(_mm_and_si128(vy1, mask32), 32));
         __m128i U = _mm_and_si128(vr0, mask);
         __m128i T0 = _mm_srli_epi32(vr0, shift);
         __m128i T1 = _mm_slli_epi32(vr1, 32U - shift);

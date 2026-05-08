@@ -41,7 +41,7 @@ target_include_directories(emvp_core
 )
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(emvp_core PRIVATE -O2 )
+  target_compile_options(emvp_core PRIVATE -O2)
 endif()
 
 find_package(OpenMP)
@@ -135,7 +135,7 @@ target_compile_definitions(slsn_mvp_bench PRIVATE
   DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
 )
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(slsn_mvp_bench PRIVATE -O2 )
+  target_compile_options(slsn_mvp_bench PRIVATE -O2)
 endif()
 
 
