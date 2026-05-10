@@ -20,7 +20,7 @@ __host uint64_t PROF_mac_count[NR_TASKLETS];
 BARRIER_INIT(global_barrier, NR_TASKLETS);
 
 #ifndef PACKETS_PER_TILE
-#define PACKETS_PER_TILE 16u
+#define PACKETS_PER_TILE 128u
 #endif
 
 #define T_BYTES_LOG2 2u
@@ -31,15 +31,8 @@ static inline uint32_t div_ceil_u32(uint32_t num, uint32_t den) {
     return (num + den - 1u) / den;
 }
 
-static __attribute__((noinline)) uint32_t dpu_mul_u16_u16(uint32_t a16, uint32_t b16) {
-    uint32_t p00, p01, p10, p11;
-    __builtin_mul_ul_ul_rrr(p00, a16, b16);
-    __builtin_mul_ul_uh_rrr(p01, a16, b16);
-    __builtin_mul_uh_ul_rrr(p10, a16, b16);
-    __builtin_mul_uh_uh_rrr(p11, a16, b16);
-
-    return p00 + ((p01 + p10) << 8) + (p11 << 16);
-}
+/* Mirrors dpu_gemv_fermat.c: bypass header macros (which use "=r" without
+ * early-clobber) and accumulate byte-lane partial products directly. */
 
 static inline uint32_t fermat_reduce(uint32_t x) {
     uint32_t lo = x & 0xFFFFu;
@@ -70,17 +63,22 @@ static inline uint32_t fermat_mul_highbit(uint32_t a, uint32_t b) {
     return (a >> 16) ? (FERMAT_P - b) : (FERMAT_P - a);
 }
 
-#define ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, aval, bval)                    \
-    do {                                                                    \
-        const uint32_t a_ = (aval);                                         \
-        const uint32_t b_ = (bval);                                         \
-        if (__builtin_expect((a_ | b_) >> 16, 0)) {                         \
-            (sum_lo) += fermat_mul_highbit(a_, b_);                         \
-        } else {                                                            \
-            const uint32_t prod_ = dpu_mul_u16_u16(a_, b_);                 \
-            (sum_lo) += prod_ & 0xFFFFu;                                    \
-            (sum_hi) += prod_ >> 16;                                        \
-        }                                                                   \
+#define ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, aval, bval)            \
+    do {                                                                     \
+        const uint32_t a_ = (aval);                                          \
+        const uint32_t b_ = (bval);                                          \
+        if (__builtin_expect((a_ | b_) >> 16, 0)) {                          \
+            (sum_lo) += fermat_mul_highbit(a_, b_);                          \
+        } else {                                                             \
+            uint32_t p00_, p01_, p10_, p11_;                                 \
+            __asm__("mul_ul_ul %0, %1, %2" : "=&r"(p00_) : "r"(a_), "r"(b_)); \
+            __asm__("mul_ul_uh %0, %1, %2" : "=&r"(p01_) : "r"(a_), "r"(b_)); \
+            __asm__("mul_uh_ul %0, %1, %2" : "=&r"(p10_) : "r"(a_), "r"(b_)); \
+            __asm__("mul_uh_uh %0, %1, %2" : "=&r"(p11_) : "r"(a_), "r"(b_)); \
+            (sum_lo) += p00_;                                               \
+            (sum_mid) += p01_ + p10_;                                       \
+            (sum_hi) += p11_;                                               \
+        }                                                                    \
     } while (0)
 
 int main(void) {
@@ -130,9 +128,8 @@ int main(void) {
 
     T *cache_A = (T *)mem_alloc(BLOCK_SIZE);
     T *cache_B = (T *)mem_alloc(BLOCK_SIZE);
-    T *cache_C = (T *)mem_alloc(PACKETS_PER_TILE * 8u);
     uint32_t *acc32 = (uint32_t *)mem_alloc(rows_per_tile_max * sizeof(uint32_t));
-    if (cache_A == NULL || cache_B == NULL || cache_C == NULL || acc32 == NULL) {
+    if (cache_A == NULL || cache_B == NULL || acc32 == NULL) {
         PROF_RECORD_CYCLES();
         return 0;
     }
@@ -182,7 +179,7 @@ int main(void) {
             const uint32_t valid_tile_rows =
                 (base_row + tile_rows > nr_rows) ? (nr_rows - base_row) : tile_rows;
 
-            for (uint32_t r = 0; r < valid_tile_rows; r++) {
+            for (uint32_t r = 0; r < tile_rows; r++) {
                 acc32[r] = 0u;
             }
 
@@ -203,39 +200,38 @@ int main(void) {
 
                     const T *ap = cache_A;
                     const T *bp = cache_B;
-                    uint32_t sum_lo = 0, sum_hi = 0;
+                    uint32_t sum_lo = 0, sum_mid = 0, sum_hi = 0;
 
-                    uint32_t groups4 = chunk_elems >> 2;
-                    while (groups4 != 0u) {
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[0], bp[0]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[1], bp[1]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[2], bp[2]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[3], bp[3]);
-                        ap += 4;
-                        bp += 4;
-                        --groups4;
+                    uint32_t groups8 = chunk_elems >> 3;
+                    while (groups8 != 0u) {
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[0], bp[0]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[1], bp[1]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[2], bp[2]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[3], bp[3]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[4], bp[4]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[5], bp[5]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[6], bp[6]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[7], bp[7]);
+                        ap += 8;
+                        bp += 8;
+                        --groups8;
                     }
 
-                    for (uint32_t tail = chunk_elems & 3u; tail != 0u; --tail) {
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, *ap, *bp);
+                    for (uint32_t tail = chunk_elems & 7u; tail != 0u; --tail) {
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, *ap, *bp);
                         ++ap;
                         ++bp;
                     }
                     PROF_ADD_MACS(chunk_elems);
 
+                    sum_lo += (sum_mid & 0xFFu) << 8;
+                    sum_hi += sum_mid >> 8;
                     acc32[r] = fermat_add(acc32[r],
                                           fermat_reduce_diff(sum_lo, sum_hi));
                 }
             }
 
-            for (uint32_t r = 0; r < valid_tile_rows; r++) {
-                cache_C[r] = (T)acc32[r];
-            }
-            for (uint32_t r = valid_tile_rows; r < tile_rows; r++) {
-                cache_C[r] = 0;
-            }
-
-            PROF_WRITE_MRAM(cache_C, (__mram_ptr void *)(block_C_base + (base_row << T_BYTES_LOG2)), tile_packets * 8u);
+            PROF_WRITE_MRAM(acc32, (__mram_ptr void *)(block_C_base + (base_row << T_BYTES_LOG2)), tile_packets * 8u);
         }
 
         cur_pkt += tile_packets;

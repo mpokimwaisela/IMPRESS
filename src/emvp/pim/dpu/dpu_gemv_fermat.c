@@ -38,22 +38,20 @@ static inline uint32_t div_ceil_u32(uint32_t num, uint32_t den)
     return (num + den - 1u) / den;
 }
 
-/* 16×16 → 32-bit multiply using DPU byte-lane multiply instructions.
- * Four 8×8 partial products avoid the __mulsi3 software multiply.
+/* 16×16 byte-lane partial-product accumulation.
  *
- * MUST be noinline: DPU clang miscompiles byte-select builtins when
- * inlined into loop bodies (produces wrong results on some DPUs).
- * Verified on 509-DPU allocation. */
-static __attribute__((noinline)) uint32_t dpu_mul_u16_u16(uint32_t a16, uint32_t b16)
-{
-    uint32_t p00, p01, p10, p11;
-    __builtin_mul_ul_ul_rrr(p00, a16, b16); /* a[7:0]  * b[7:0]  */
-    __builtin_mul_ul_uh_rrr(p01, a16, b16); /* a[7:0]  * b[15:8] */
-    __builtin_mul_uh_ul_rrr(p10, a16, b16); /* a[15:8] * b[7:0]  */
-    __builtin_mul_uh_uh_rrr(p11, a16, b16); /* a[15:8] * b[15:8] */
-
-    return p00 + ((p01 + p10) << 8) + (p11 << 16);
-}
+ * The header macros __builtin_mul_*_*_rrr declare outputs as "=r" (no
+ * early-clobber), so when inlined into a hot loop the register allocator
+ * can place the destination on the same register as one of the sources,
+ * corrupting subsequent multiplies. We bypass those macros and emit the
+ * asm directly with "=&r" so the destination is guaranteed distinct from
+ * the inputs. With early-clobber, this is safe to inline.
+ *
+ * Product = p00 + (p01 + p10) * 2^8 + p11 * 2^16.
+ * Because 2^16 == -1 (mod 65537), defer only:
+ *   lo += p00 + low8(mid) * 2^8
+ *   hi += p11 + high(mid)
+ * instead of materializing a 32-bit product for every MAC. */
 
 /* Fermat reduction: x mod 65537 using 2^16 ≡ −1 (mod p).
  * x = hi·65536 + lo  →  lo − hi (mod p).  One correction suffices. */
@@ -96,21 +94,26 @@ static inline uint32_t fermat_mul_highbit(uint32_t a, uint32_t b)
     return (a >> 16) ? (FERMAT_P - b) : (FERMAT_P - a);
 }
 
-#define ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, aval, bval)    \
-    do                                                      \
-    {                                                       \
-        const uint32_t a_ = (aval);                         \
-        const uint32_t b_ = (bval);                         \
-        if (__builtin_expect((a_ | b_) >> 16, 0))           \
-        {                                                   \
-            (sum_lo) += fermat_mul_highbit(a_, b_);         \
-        }                                                   \
-        else                                                \
-        {                                                   \
-            const uint32_t prod_ = dpu_mul_u16_u16(a_, b_); \
-            (sum_lo) += prod_ & 0xFFFFu;                    \
-            (sum_hi) += prod_ >> 16;                        \
-        }                                                   \
+#define ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, aval, bval)     \
+    do                                                                \
+    {                                                                 \
+        const uint32_t a_ = (aval);                                   \
+        const uint32_t b_ = (bval);                                   \
+        if (__builtin_expect((a_ | b_) >> 16, 0))                     \
+        {                                                             \
+            (sum_lo) += fermat_mul_highbit(a_, b_);                   \
+        }                                                             \
+        else                                                          \
+        {                                                             \
+            uint32_t p00_, p01_, p10_, p11_;                          \
+            __asm__("mul_ul_ul %0, %1, %2" : "=&r"(p00_) : "r"(a_), "r"(b_)); \
+            __asm__("mul_ul_uh %0, %1, %2" : "=&r"(p01_) : "r"(a_), "r"(b_)); \
+            __asm__("mul_uh_ul %0, %1, %2" : "=&r"(p10_) : "r"(a_), "r"(b_)); \
+            __asm__("mul_uh_uh %0, %1, %2" : "=&r"(p11_) : "r"(a_), "r"(b_)); \
+            (sum_lo) += p00_;                                        \
+            (sum_mid) += p01_ + p10_;                                \
+            (sum_hi) += p11_;                                        \
+        }                                                             \
     } while (0)
 
 int main(void)
@@ -161,9 +164,8 @@ int main(void)
 
     T *cache_A = (T *)mem_alloc(BLOCK_SIZE);
     T *cache_B = (T *)mem_alloc(BLOCK_SIZE);
-    T *cache_C = (T *)mem_alloc(PACKETS_PER_TILE * 8u);
     uint32_t *acc32 = (uint32_t *)mem_alloc(rows_per_tile_max * sizeof(uint32_t));
-    if (cache_A == NULL || cache_B == NULL || cache_C == NULL || acc32 == NULL)
+    if (cache_A == NULL || cache_B == NULL || acc32 == NULL)
     {
         return 0;
     }
@@ -204,9 +206,9 @@ int main(void)
     /* ================================================================
      * Fermat-specialized GEMV kernel (p = 65537)
      *
-     * - Split accumulation: two 32-bit accumulators (sum_lo, sum_hi)
-     *   track the low and high 16-bit halves of raw products separately.
-     *   Using 2^16 ≡ -1 (mod p): sum ≡ sum_lo - sum_hi (mod p).
+     * - Split accumulation: three 32-bit accumulators track byte-lane
+     *   partial products. Using 2^16 ≡ -1 (mod p), the deferred chunk
+     *   reduction converts them to sum_lo - sum_hi modulo p.
      * - fast high-bit path for rare 65536 operands (~0.003%)
      * - Byte-select multiply builtins (4× 8×8 partial products)
      *
@@ -236,7 +238,7 @@ int main(void)
             const uint32_t valid_tile_rows =
                 (base_row + tile_rows > nr_rows) ? (nr_rows - base_row) : tile_rows;
 
-            for (uint32_t r = 0; r < valid_tile_rows; r++)
+            for (uint32_t r = 0; r < tile_rows; r++)
             {
                 acc32[r] = 0u;
             }
@@ -260,42 +262,39 @@ int main(void)
 
                     const T *ap = cache_A;
                     const T *bp = cache_B;
-                    uint32_t sum_lo = 0, sum_hi = 0;
+                    uint32_t sum_lo = 0, sum_mid = 0, sum_hi = 0;
 
-                    uint32_t groups4 = chunk_elems >> 2;
-                    while (groups4 != 0u)
+                    uint32_t groups8 = chunk_elems >> 3;
+                    while (groups8 != 0u)
                     {
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[0], bp[0]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[1], bp[1]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[2], bp[2]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, ap[3], bp[3]);
-                        ap += 4;
-                        bp += 4;
-                        --groups4;
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[0], bp[0]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[1], bp[1]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[2], bp[2]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[3], bp[3]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[4], bp[4]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[5], bp[5]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[6], bp[6]);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[7], bp[7]);
+                        ap += 8;
+                        bp += 8;
+                        --groups8;
                     }
 
-                    for (uint32_t tail = chunk_elems & 3u; tail != 0u; --tail)
+                    for (uint32_t tail = chunk_elems & 7u; tail != 0u; --tail)
                     {
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_hi, *ap, *bp);
+                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, *ap, *bp);
                         ++ap;
                         ++bp;
                     }
 
+                    sum_lo += (sum_mid & 0xFFu) << 8;
+                    sum_hi += sum_mid >> 8;
                     acc32[r] = fermat_add(acc32[r],
                                           fermat_reduce_diff(sum_lo, sum_hi));
                 }
             }
 
-            for (uint32_t r = 0; r < valid_tile_rows; r++)
-            {
-                cache_C[r] = (T)acc32[r];
-            }
-            for (uint32_t r = valid_tile_rows; r < tile_rows; r++)
-            {
-                cache_C[r] = 0;
-            }
-
-            mram_write(cache_C, (__mram_ptr void *)(block_C_base + (base_row << T_BYTES_LOG2)), tile_packets * 8u);
+            mram_write(acc32, (__mram_ptr void *)(block_C_base + (base_row << T_BYTES_LOG2)), tile_packets * 8u);
         }
 
         cur_pkt += tile_packets;

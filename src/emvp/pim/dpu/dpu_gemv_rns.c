@@ -39,6 +39,15 @@ static inline uint32_t div_ceil_u32(uint32_t num, uint32_t den)
     (dst) = mul_p00_ + ((mul_p01_ + mul_p10_) << 8) + (mul_p11_ << 16); \
   } while (0)
 
+#define DPU_MUL_U16_U8_INTO(dst, a16, b8)        \
+  do                                             \
+  {                                              \
+    uint32_t mul_p0_, mul_p1_;                   \
+    __builtin_mul_ul_ul_rrr(mul_p0_, a16, b8);   \
+    __builtin_mul_uh_ul_rrr(mul_p1_, a16, b8);   \
+    (dst) = mul_p0_ + (mul_p1_ << 8);            \
+  } while (0)
+
 #define DPU_ACCUMULATE_U8X8_SEQREAD_SUMS(sum0, sum1, sum2, sum3, sum4, sum5, \
                                          sum6, sum7, vals, scalar)           \
   do                                                                         \
@@ -98,7 +107,7 @@ static inline uint32_t barrett_reduce_u16(uint32_t value, uint32_t modulus,
 
   DPU_MUL_U16_U16_INTO(q, value, barrett_mu);
   q >>= 16;
-  DPU_MUL_U16_U16_INTO(r, q, modulus);
+  DPU_MUL_U16_U8_INTO(r, q, modulus);
   r = value - r;
   if (r >= modulus)
   {
@@ -107,8 +116,8 @@ static inline uint32_t barrett_reduce_u16(uint32_t value, uint32_t modulus,
   return r;
 }
 
-static inline uint8_t reduce_u32_mod_small(uint32_t value, uint32_t modulus,
-                                           uint32_t barrett_mu)
+static __attribute__((noinline)) uint8_t
+reduce_u32_mod_small(uint32_t value, uint32_t modulus, uint32_t barrett_mu)
 {
   uint32_t r = value >> 24;
   r = barrett_reduce_u16((r << 8) | ((value >> 16) & 0xFFu), modulus,
