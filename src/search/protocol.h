@@ -10,10 +10,11 @@
 namespace IMPRESS {
 
 enum class MsgType : uint32_t {
-  Init   = 201,  // deprecated
-  Upload = 202,  // metadata + matrix payload
-  Search = 203,
-  Result = 301,
+  Init      = 201,  // deprecated
+  Upload    = 202,  // metadata + matrix payload
+  Search    = 203,
+  Result    = 301,
+  UploadAck = 302,  // sent after server finishes preload, ready for queries
 };
 
 // Metadata sent to the server so it can reconstruct SlsnParams for Answer().

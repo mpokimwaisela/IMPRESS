@@ -172,6 +172,10 @@ bool HandleUpload(int fd, const ServerOptions& options, ServerState* state) {
               << " nr_dpus=" << state->pim->NumDpus();
   }
   std::cout << "\n";
+  if (!IMPRESS::SendU32(fd, static_cast<uint32_t>(IMPRESS::MsgType::UploadAck))) {
+    std::cerr << "Failed to send UploadAck\n";
+    return false;
+  }
   return true;
 }
 

@@ -20,6 +20,13 @@ void SendUpload(int fd, const Meta& meta, const emvp::Matrix& payload) {
   if (!SendU32Buffer(fd, payload.data.data(), total)) {
     throw std::runtime_error("Failed to send payload matrix data");
   }
+  uint32_t ack = 0;
+  if (!RecvU32(fd, &ack)) {
+    throw std::runtime_error("Failed to read UploadAck");
+  }
+  if (static_cast<MsgType>(ack) != MsgType::UploadAck) {
+    throw std::runtime_error("Unexpected message in place of UploadAck");
+  }
 }
 
 void SendSearch(int fd, int n_probe,
