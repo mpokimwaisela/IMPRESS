@@ -176,7 +176,7 @@ EOF
 write_server_csv_header() {
   local csv="$1"
   cat > "$csv" <<EOF
-backend,search_index,probes,recv_ms,answer_ms,send_ms,total_ms,pim_total_ms,pim_non_kernel_ms,pim_pack_query_ms,pim_h2d_query_ms,pim_d2h_prepare_ms,pim_kernel_ms,pim_d2h_result_ms,pim_result_reconstruct_ms,pim_unpack_ms,pim_residual_ms,pim_avg_total_per_probe_ms,pim_avg_kernel_per_probe_ms
+backend,search_index,probes,recv_ms,answer_ms,send_ms,total_ms
 EOF
 }
 
@@ -189,59 +189,13 @@ parse_server_csv() {
       }
       return ""
     }
-    function reset_pending() {
-      pending = 0
-      backend = probes = recv = answer = send = total = ""
-      pim_total = pim_non_kernel = pim_pack_query = pim_h2d_query = ""
-      pim_d2h_prepare = pim_kernel = pim_d2h_result = ""
-      pim_result_reconstruct = pim_unpack = pim_residual = ""
-      pim_avg_total = pim_avg_kernel = ""
-    }
-    function print_pending() {
-      if (!pending) return
-      ++search_index
-      printf "%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n",
-        backend, search_index, probes, recv, answer, send, total,
-        pim_total, pim_non_kernel, pim_pack_query, pim_h2d_query,
-        pim_d2h_prepare, pim_kernel, pim_d2h_result, pim_result_reconstruct,
-        pim_unpack, pim_residual, pim_avg_total, pim_avg_kernel
-      fflush()
-      reset_pending()
-    }
     /^Search timing:/ {
-      print_pending()
-      backend = value_for("backend")
-      probes = value_for("probes")
-      recv = value_for("recv")
-      answer = value_for("answer")
-      send = value_for("send")
-      total = value_for("total")
-      pending = 1
-      if (backend != "pim") {
-        print_pending()
-      }
-      next
-    }
-    /^[[:space:]]*pim_answer\(ms\):/ {
-      if (pending && backend == "pim") {
-        pim_total = value_for("total")
-        pim_non_kernel = value_for("non_kernel")
-        pim_pack_query = value_for("pack_query")
-        pim_h2d_query = value_for("h2d_query")
-        pim_d2h_prepare = value_for("d2h_prepare")
-        pim_kernel = value_for("kernel")
-        pim_d2h_result = value_for("d2h_result")
-        pim_result_reconstruct = value_for("result_reconstruct")
-        pim_unpack = value_for("unpack")
-        pim_residual = value_for("residual")
-        pim_avg_total = value_for("avg_total_per_probe")
-        pim_avg_kernel = value_for("avg_kernel_per_probe")
-        print_pending()
-      }
-      next
-    }
-    END {
-      print_pending()
+      ++search_index
+      printf "%s,%d,%s,%s,%s,%s,%s\n",
+        value_for("backend"), search_index, value_for("probes"),
+        value_for("recv"), value_for("answer"),
+        value_for("send"), value_for("total")
+      fflush()
     }
   '
 }

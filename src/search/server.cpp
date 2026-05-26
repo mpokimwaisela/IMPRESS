@@ -203,15 +203,6 @@ bool HandleSearch(int fd, ServerState* state) {
   double recv_ms = 0.0;
   double answer_ms = 0.0;
   double send_ms = 0.0;
-  double pim_total_ms = 0.0;
-  double pim_pack_ms = 0.0;
-  double pim_h2d_ms = 0.0;
-  double pim_d2h_prepare_ms = 0.0;
-  double pim_kernel_ms = 0.0;
-  double pim_d2h_ms = 0.0;
-  double pim_reconstruct_ms = 0.0;
-  double pim_unpack_ms = 0.0;
-  double pim_residual_ms = 0.0;
 
   state->query_buffer.resize(total_query_len);
   state->response_buffer.resize(total_resp_len);
@@ -238,26 +229,6 @@ bool HandleSearch(int fd, ServerState* state) {
         std::copy(response.begin(), response.end(),
                   state->response_buffer.begin() +
                       static_cast<size_t>(p) * resp_len);
-        const auto timing = state->pim->LastAnswerTiming();
-        pim_total_ms += static_cast<double>(timing.total_ns) / 1'000'000.0;
-        pim_pack_ms += static_cast<double>(timing.pack_query_ns) / 1'000'000.0;
-        pim_h2d_ms += static_cast<double>(timing.h2d_query_ns) / 1'000'000.0;
-        pim_d2h_prepare_ms +=
-            static_cast<double>(timing.d2h_prepare_ns) / 1'000'000.0;
-        pim_kernel_ms += static_cast<double>(timing.kernel_ns) / 1'000'000.0;
-        pim_d2h_ms += static_cast<double>(timing.d2h_result_ns) / 1'000'000.0;
-        pim_reconstruct_ms +=
-            static_cast<double>(timing.result_reconstruct_ns) / 1'000'000.0;
-        pim_unpack_ms +=
-            static_cast<double>(timing.unpack_result_ns) / 1'000'000.0;
-        const uint64_t accounted_ns =
-            timing.pack_query_ns + timing.h2d_query_ns + timing.d2h_prepare_ns +
-            timing.kernel_ns + timing.d2h_result_ns +
-            timing.result_reconstruct_ns + timing.unpack_result_ns;
-        if (timing.total_ns > accounted_ns) {
-          pim_residual_ms +=
-              static_cast<double>(timing.total_ns - accounted_ns) / 1'000'000.0;
-        }
       }
     } catch (const std::exception& ex) {
       std::cerr << "PIM Answer failed: " << ex.what() << "\n";
@@ -303,24 +274,6 @@ bool HandleSearch(int fd, ServerState* state) {
             << " answer=" << answer_ms << " ms"
             << " send=" << send_ms << " ms"
             << " total=" << ElapsedMs(total_start) << " ms\n";
-  if (state->backend == AnswerBackend::kPim && n_probe > 0) {
-    const double pim_non_kernel_ms = pim_total_ms - pim_kernel_ms;
-    std::cout << "  pim_answer(ms): total=" << pim_total_ms
-              << " non_kernel=" << pim_non_kernel_ms
-              << " pack_query=" << pim_pack_ms
-              << " h2d_query=" << pim_h2d_ms
-              << " d2h_prepare=" << pim_d2h_prepare_ms
-              << " kernel=" << pim_kernel_ms
-              << " d2h_result=" << pim_d2h_ms
-              << " result_reconstruct=" << pim_reconstruct_ms
-              << " unpack=" << pim_unpack_ms
-              << " residual=" << pim_residual_ms
-              << " avg_total_per_probe="
-              << (pim_total_ms / static_cast<double>(n_probe))
-              << " avg_kernel_per_probe="
-              << (pim_kernel_ms / static_cast<double>(n_probe))
-              << "\n";
-  }
 
   return true;
 }
