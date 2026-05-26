@@ -39,7 +39,6 @@
 
 namespace {
 
-using IMPRESS::AverageStageTotals;
 using IMPRESS::BuildMetaFromState;
 using IMPRESS::BuildPlaintextMatrix;
 using IMPRESS::BuildState;
@@ -842,10 +841,6 @@ int main(int argc, char** argv) {
       double avg_decode_ms = 0.0;
       double avg_rank_ms = 0.0;
       double avg_total_ms = 0.0;
-      double avg_query_eval_mask_ms = 0.0;
-      double avg_query_dual_matvec_ms = 0.0;
-      double avg_decode_core_ms = 0.0;
-      double avg_decode_extract_ms = 0.0;
       std::vector<StageTotals> query_stage_totals;
       query_stage_totals.reserve(n_queries_total);
       bool decode_replay_dump_saved = false;
@@ -881,8 +876,6 @@ int main(int argc, char** argv) {
         aux_list.reserve(actual_probes);
         double extend_ms = 0.0;
         double query_build_ms = 0.0;
-        double query_eval_mask_ms = 0.0;
-        double query_dual_matvec_ms = 0.0;
 
         stage_timer.Reset();
         if (chunked_state) {
@@ -942,20 +935,15 @@ int main(int argc, char** argv) {
             static_cast<size_t>(actual_probes) * bs.M_max;
         candidate_ids.reserve(candidate_reserve);
         candidate_scores.reserve(candidate_reserve);
-        double decode_core_ms = 0.0;
-        double decode_extract_ms = 0.0;
         for (int pi = 0; pi < actual_probes; ++pi) {
           const uint32_t* resp_ptr = result.ResponseData(pi);
           std::vector<uint32_t> response_pi(resp_ptr,
                                             resp_ptr + result.resp_size);
-          Timer decode_probe_timer;
           const int c = probe_clusters[pi];
           std::vector<uint32_t> decoded = chunked_state
               ? cmvp->Decode(response_pi, c, aux_list[pi], sk)
               : mvp->Decode(sk, response_pi, aux_list[pi]);
-          decode_core_ms += decode_probe_timer.ElapsedMs();
 
-          Timer extract_probe_timer;
           const uint32_t sz = bs.cluster_sizes[c];
           for (uint32_t row = 0; row < sz; ++row) {
             int32_t orig_id =
@@ -964,7 +952,6 @@ int main(int argc, char** argv) {
             candidate_scores.push_back(
                 IMPRESS::FpToSignedScore(decoded[row], bs.p));
           }
-          decode_extract_ms += extract_probe_timer.ElapsedMs();
         }
         const double decode_ms = stage_timer.ElapsedMs();
 
@@ -985,10 +972,6 @@ int main(int argc, char** argv) {
         avg_decode_ms += decode_ms;
         avg_rank_ms += rank_ms;
         avg_total_ms += query_ms;
-        avg_query_eval_mask_ms += query_eval_mask_ms;
-        avg_query_dual_matvec_ms += query_dual_matvec_ms;
-        avg_decode_core_ms += decode_core_ms;
-        avg_decode_extract_ms += decode_extract_ms;
         const StageTotals stage_totals{copy_ms,
                                        coarse_ms,
                                        quantize_ms,
@@ -998,11 +981,7 @@ int main(int argc, char** argv) {
                                        recv_ms,
                                        decode_ms,
                                        rank_ms,
-                                       query_ms,
-                                       query_eval_mask_ms,
-                                       query_dual_matvec_ms,
-                                       decode_core_ms,
-                                       decode_extract_ms};
+                                       query_ms};
         query_stage_totals.push_back(stage_totals);
 
         if (qi == n_queries_total - 1 || qi < 3) {
@@ -1043,25 +1022,16 @@ int main(int argc, char** argv) {
                                   avg_recv_ms / denom,
                                   avg_decode_ms / denom,
                                   avg_rank_ms / denom,
-                                  avg_total_ms / denom,
-                                  avg_query_eval_mask_ms / denom,
-                                  avg_query_dual_matvec_ms / denom,
-                                  avg_decode_core_ms / denom,
-                                  avg_decode_extract_ms / denom};
-        PrintClientStageTotals("Average", avg_all);
-
-        const StageTotals avg_steady =
-            AverageStageTotals(query_stage_totals, 0);
-        PrintClientStageTotals("Steady-state average", avg_steady);
+                                  avg_total_ms / denom};
+        PrintClientStageTotals("AVG Latency", avg_all);
 
         std::vector<double> all_total_ms;
         all_total_ms.reserve(query_stage_totals.size());
         for (const auto& st : query_stage_totals) {
           all_total_ms.push_back(st.total_ms);
         }
-        std::cout << "Latency(ms): median="
-                  << PercentileMs(all_total_ms, 50.0)
-                  << " p95=" << PercentileMs(all_total_ms, 95.0)
+        std::cout << "P95 Latency(ms): p95="
+                  << PercentileMs(all_total_ms, 95.0)
                   << " samples=" << all_total_ms.size() << "\n";
       }
 

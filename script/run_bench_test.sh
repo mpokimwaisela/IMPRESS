@@ -12,8 +12,8 @@ SERVER_BIND_IP="0.0.0.0"
 CPU_SERVER_IP="172.28.30.152"
 PIM_SERVER_IP="172.28.100.133"
 
-SERVER_THREADS="64"
-CLIENT_THREADS="16"
+SERVER_THREADS="$(nproc)"
+CLIENT_THREADS="$(nproc)"
 
 PIM_DPUS="0"
 PIM_BINARY="$ROOT_DIR/build/dpu_gemv_fermat.bin"
@@ -176,7 +176,7 @@ EOF
 write_server_csv_header() {
   local csv="$1"
   cat > "$csv" <<EOF
-backend,search_index,probes,recv_ms,answer_ms,send_ms,total_ms,avg_answer_per_probe_ms,pim_total_ms,pim_non_kernel_ms,pim_pack_query_ms,pim_h2d_query_ms,pim_d2h_prepare_ms,pim_kernel_ms,pim_d2h_result_ms,pim_result_reconstruct_ms,pim_unpack_ms,pim_residual_ms,pim_avg_total_per_probe_ms,pim_avg_kernel_per_probe_ms
+backend,search_index,probes,recv_ms,answer_ms,send_ms,total_ms,pim_total_ms,pim_non_kernel_ms,pim_pack_query_ms,pim_h2d_query_ms,pim_d2h_prepare_ms,pim_kernel_ms,pim_d2h_result_ms,pim_result_reconstruct_ms,pim_unpack_ms,pim_residual_ms,pim_avg_total_per_probe_ms,pim_avg_kernel_per_probe_ms
 EOF
 }
 
@@ -191,7 +191,7 @@ parse_server_csv() {
     }
     function reset_pending() {
       pending = 0
-      backend = probes = recv = answer = send = total = avg_answer = ""
+      backend = probes = recv = answer = send = total = ""
       pim_total = pim_non_kernel = pim_pack_query = pim_h2d_query = ""
       pim_d2h_prepare = pim_kernel = pim_d2h_result = ""
       pim_result_reconstruct = pim_unpack = pim_residual = ""
@@ -200,8 +200,8 @@ parse_server_csv() {
     function print_pending() {
       if (!pending) return
       ++search_index
-      printf "%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n",
-        backend, search_index, probes, recv, answer, send, total, avg_answer,
+      printf "%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n",
+        backend, search_index, probes, recv, answer, send, total,
         pim_total, pim_non_kernel, pim_pack_query, pim_h2d_query,
         pim_d2h_prepare, pim_kernel, pim_d2h_result, pim_result_reconstruct,
         pim_unpack, pim_residual, pim_avg_total, pim_avg_kernel
@@ -216,7 +216,6 @@ parse_server_csv() {
       answer = value_for("answer")
       send = value_for("send")
       total = value_for("total")
-      avg_answer = value_for("avg_answer_per_probe")
       pending = 1
       if (backend != "pim") {
         print_pending()
@@ -392,21 +391,19 @@ run_client_backend() {
     local ranking_avg
     local total_p95
     local samples
-    local warmup
     local mrr
     local recall
     local dim
     local num_queries
 
-    total_avg="$(extract_metric "$search_log" '^Steady-state average stages' 'total')"
-    query_prep_avg="$(extract_metric "$search_log" '^Steady-state average stages' 'query_prep')"
-    send_avg="$(extract_metric "$search_log" '^Steady-state average stages' 'send')"
-    recv_avg="$(extract_metric "$search_log" '^Steady-state average stages' 'recv')"
-    decode_avg="$(extract_metric "$search_log" '^Steady-state average stages' 'decode')"
-    ranking_avg="$(extract_metric "$search_log" '^Steady-state average stages' 'ranking')"
-    total_p95="$(extract_metric "$search_log" '^Steady-state latency' 'p95')"
-    samples="$(extract_metric "$search_log" '^Steady-state latency' 'samples')"
-    warmup="$(extract_metric "$search_log" '^Steady-state latency' 'warmup_discarded')"
+    total_avg="$(extract_metric "$search_log" '^AVG Latency stages' 'total')"
+    query_prep_avg="$(extract_metric "$search_log" '^AVG Latency stages' 'query_prep')"
+    send_avg="$(extract_metric "$search_log" '^AVG Latency stages' 'send')"
+    recv_avg="$(extract_metric "$search_log" '^AVG Latency stages' 'recv')"
+    decode_avg="$(extract_metric "$search_log" '^AVG Latency stages' 'decode')"
+    ranking_avg="$(extract_metric "$search_log" '^AVG Latency stages' 'ranking')"
+    total_p95="$(extract_metric "$search_log" '^P95 Latency' 'p95')"
+    samples="$(extract_metric "$search_log" '^P95 Latency' 'samples')"
     mrr="$(extract_mrr "$search_log")"
     recall="$(extract_recall "$search_log")"
     dim="$(awk '/^Loaded state:/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "D") { print kv[2]; exit } } }' "$search_log")"
@@ -419,12 +416,11 @@ run_client_backend() {
     require_nonempty "$ranking_avg" "ranking_avg_ms" "$search_log"
     require_nonempty "$total_p95" "total_p95_ms" "$search_log"
     require_nonempty "$samples" "samples" "$search_log"
-    require_nonempty "$warmup" "warmup_discarded" "$search_log"
     require_nonempty "$mrr" "mrr_at10" "$search_log"
     require_nonempty "$recall" "recall_at10" "$search_log"
     require_nonempty "$dim" "dim" "$search_log"
 
-    num_queries=$((samples + warmup))
+    num_queries=$samples
 
     write_csv_header "$dataset_csv"
     append_csv_row "$dataset_csv" \

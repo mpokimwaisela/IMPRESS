@@ -30,16 +30,8 @@ struct StageTotals {
   double decode_ms = 0.0;
   double rank_ms = 0.0;
   double total_ms = 0.0;
-  double query_eval_mask_ms = 0.0;
-  double query_dual_matvec_ms = 0.0;
-  double decode_core_ms = 0.0;
-  double decode_extract_ms = 0.0;
 };
 
 double PercentileMs(std::vector<double> values, double percentile);
-StageTotals AverageStageTotals(const std::vector<StageTotals>& all,
-                               size_t begin_index);
-void PrintStageTotals(const char* label, const StageTotals& avg);
-void PrintQueryInternals(const char* label, const StageTotals& avg);
 
 }  // namespace IMPRESS

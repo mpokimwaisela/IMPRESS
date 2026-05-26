@@ -298,12 +298,7 @@ bool HandleSearch(int fd, ServerState* state) {
             << " recv=" << recv_ms << " ms"
             << " answer=" << answer_ms << " ms"
             << " send=" << send_ms << " ms"
-            << " total=" << ElapsedMs(total_start) << " ms";
-  if (n_probe > 0) {
-    std::cout << " avg_answer_per_probe=" << (answer_ms / static_cast<double>(n_probe))
-              << " ms";
-  }
-  std::cout << "\n";
+            << " total=" << ElapsedMs(total_start) << " ms\n";
   if (state->backend == AnswerBackend::kPim && n_probe > 0) {
     const double pim_non_kernel_ms = pim_total_ms - pim_kernel_ms;
     std::cout << "  pim_answer(ms): total=" << pim_total_ms
