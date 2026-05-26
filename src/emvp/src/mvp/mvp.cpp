@@ -208,163 +208,163 @@ void BlockMatVecProduct(
     }
 }
 
-static inline bool row_sum_fits_u64(uint32_t cols, uint32_t p)
-{
-    if (p <= 1) return true;
+// static inline bool row_sum_fits_u64(uint32_t cols, uint32_t p)
+// {
+//     if (p <= 1) return true;
 
-    const unsigned __int128 max_prod =
-        static_cast<unsigned __int128>(p - 1) *
-        static_cast<unsigned __int128>(p - 1);
+//     const unsigned __int128 max_prod =
+//         static_cast<unsigned __int128>(p - 1) *
+//         static_cast<unsigned __int128>(p - 1);
 
-    const unsigned __int128 max_row_sum =
-        static_cast<unsigned __int128>(cols) * max_prod;
+//     const unsigned __int128 max_row_sum =
+//         static_cast<unsigned __int128>(cols) * max_prod;
 
-    return max_row_sum <=
-           static_cast<unsigned __int128>(std::numeric_limits<uint64_t>::max());
-}
+//     return max_row_sum <=
+//            static_cast<unsigned __int128>(std::numeric_limits<uint64_t>::max());
+// }
 
-static inline uint64_t safe_block_terms(uint32_t p)
-{
-    if (p <= 1) return 1;
+// static inline uint64_t safe_block_terms(uint32_t p)
+// {
+//     if (p <= 1) return 1;
 
-    const unsigned __int128 max_prod =
-        static_cast<unsigned __int128>(p - 1) *
-        static_cast<unsigned __int128>(p - 1);
+//     const unsigned __int128 max_prod =
+//         static_cast<unsigned __int128>(p - 1) *
+//         static_cast<unsigned __int128>(p - 1);
 
-    if (max_prod == 0) return 1;
+//     if (max_prod == 0) return 1;
 
-    unsigned __int128 safe =
-        static_cast<unsigned __int128>(std::numeric_limits<uint64_t>::max()) /
-        max_prod;
+//     unsigned __int128 safe =
+//         static_cast<unsigned __int128>(std::numeric_limits<uint64_t>::max()) /
+//         max_prod;
 
-    if (safe == 0) return 1;
+//     if (safe == 0) return 1;
 
-    // Cap for predictable behavior. This keeps the baseline simple and avoids
-    // very large unreduced blocks for small moduli.
-    if (safe > 4096) return 4096;
+//     // Cap for predictable behavior. This keeps the baseline simple and avoids
+//     // very large unreduced blocks for small moduli.
+//     if (safe > 4096) return 4096;
 
-    return static_cast<uint64_t>(safe);
-}
+//     return static_cast<uint64_t>(safe);
+// }
 
-static inline uint32_t dot_scalar_blocked_u32(
-    const uint32_t* a,
-    const uint32_t* x,
-    uint32_t n,
-    uint32_t p)
-{
-    if (p <= 1) return 0;
+// static inline uint32_t dot_scalar_blocked_u32(
+//     const uint32_t* a,
+//     const uint32_t* x,
+//     uint32_t n,
+//     uint32_t p)
+// {
+//     if (p <= 1) return 0;
 
-    const uint64_t block_terms = safe_block_terms(p);
+//     const uint64_t block_terms = safe_block_terms(p);
 
-    uint64_t acc_mod = 0;
-    uint32_t j = 0;
+//     uint64_t acc_mod = 0;
+//     uint32_t j = 0;
 
-    while (j < n) {
-        const uint32_t end =
-            static_cast<uint32_t>(std::min<uint64_t>(
-                static_cast<uint64_t>(n),
-                static_cast<uint64_t>(j) + block_terms));
+//     while (j < n) {
+//         const uint32_t end =
+//             static_cast<uint32_t>(std::min<uint64_t>(
+//                 static_cast<uint64_t>(n),
+//                 static_cast<uint64_t>(j) + block_terms));
 
-        uint64_t block_acc = 0;
+//         uint64_t block_acc = 0;
 
-        for (; j < end; ++j) {
-            block_acc += static_cast<uint64_t>(a[j]) *
-                         static_cast<uint64_t>(x[j]);
-        }
+//         for (; j < end; ++j) {
+//             block_acc += static_cast<uint64_t>(a[j]) *
+//                          static_cast<uint64_t>(x[j]);
+//         }
 
-        acc_mod += block_acc % p;
-        acc_mod %= p;
-    }
+//         acc_mod += block_acc % p;
+//         acc_mod %= p;
+//     }
 
-    return static_cast<uint32_t>(acc_mod);
-}
+//     return static_cast<uint32_t>(acc_mod);
+// }
 
-#if defined(__AVX2__)
-static inline uint32_t dot_avx2_fullrow_u64(
-    const uint32_t* a,
-    const uint32_t* x,
-    uint32_t n,
-    uint32_t p)
-{
-    __m256i acc_even = _mm256_setzero_si256();
-    __m256i acc_odd  = _mm256_setzero_si256();
+// #if defined(__AVX2__)
+// static inline uint32_t dot_avx2_fullrow_u64(
+//     const uint32_t* a,
+//     const uint32_t* x,
+//     uint32_t n,
+//     uint32_t p)
+// {
+//     __m256i acc_even = _mm256_setzero_si256();
+//     __m256i acc_odd  = _mm256_setzero_si256();
 
-    uint32_t j = 0;
+//     uint32_t j = 0;
 
-    for (; j + 8 <= n; j += 8) {
-        const __m256i av =
-            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + j));
-        const __m256i xv =
-            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(x + j));
+//     for (; j + 8 <= n; j += 8) {
+//         const __m256i av =
+//             _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + j));
+//         const __m256i xv =
+//             _mm256_loadu_si256(reinterpret_cast<const __m256i*>(x + j));
 
-        // _mm256_mul_epu32 multiplies uint32 lanes 0,2,4,6.
-        acc_even = _mm256_add_epi64(acc_even, _mm256_mul_epu32(av, xv));
+//         // _mm256_mul_epu32 multiplies uint32 lanes 0,2,4,6.
+//         acc_even = _mm256_add_epi64(acc_even, _mm256_mul_epu32(av, xv));
 
-        // Shift odd uint32 lanes into even positions.
-        const __m256i av_odd = _mm256_srli_epi64(av, 32);
-        const __m256i xv_odd = _mm256_srli_epi64(xv, 32);
+//         // Shift odd uint32 lanes into even positions.
+//         const __m256i av_odd = _mm256_srli_epi64(av, 32);
+//         const __m256i xv_odd = _mm256_srli_epi64(xv, 32);
 
-        acc_odd = _mm256_add_epi64(acc_odd, _mm256_mul_epu32(av_odd, xv_odd));
-    }
+//         acc_odd = _mm256_add_epi64(acc_odd, _mm256_mul_epu32(av_odd, xv_odd));
+//     }
 
-    alignas(32) uint64_t even[4];
-    alignas(32) uint64_t odd[4];
+//     alignas(32) uint64_t even[4];
+//     alignas(32) uint64_t odd[4];
 
-    _mm256_store_si256(reinterpret_cast<__m256i*>(even), acc_even);
-    _mm256_store_si256(reinterpret_cast<__m256i*>(odd), acc_odd);
+//     _mm256_store_si256(reinterpret_cast<__m256i*>(even), acc_even);
+//     _mm256_store_si256(reinterpret_cast<__m256i*>(odd), acc_odd);
 
-    uint64_t acc =
-        even[0] + even[1] + even[2] + even[3] +
-        odd[0]  + odd[1]  + odd[2]  + odd[3];
+//     uint64_t acc =
+//         even[0] + even[1] + even[2] + even[3] +
+//         odd[0]  + odd[1]  + odd[2]  + odd[3];
 
-    for (; j < n; ++j) {
-        acc += static_cast<uint64_t>(a[j]) *
-               static_cast<uint64_t>(x[j]);
-    }
+//     for (; j < n; ++j) {
+//         acc += static_cast<uint64_t>(a[j]) *
+//                static_cast<uint64_t>(x[j]);
+//     }
 
-    return static_cast<uint32_t>(acc % p);
-}
-#endif
+//     return static_cast<uint32_t>(acc % p);
+// }
+// #endif
 
-void MatVecProduct(
-    const uint32_t* mat,
-    const uint32_t* vec,
-    uint32_t* result,
-    uint32_t rows,
-    uint32_t cols,
-    uint32_t p)
-{
-    if (p <= 1) {
-        std::memset(result, 0, sizeof(uint32_t) * static_cast<size_t>(rows));
-        return;
-    }
+// void MatVecProduct(
+//     const uint32_t* mat,
+//     const uint32_t* vec,
+//     uint32_t* result,
+//     uint32_t rows,
+//     uint32_t cols,
+//     uint32_t p)
+// {
+//     if (p <= 1) {
+//         std::memset(result, 0, sizeof(uint32_t) * static_cast<size_t>(rows));
+//         return;
+//     }
 
-#ifdef HAVE_FFLAS
-    if (MatVecFFlasSupports(p)) {
-        MatVecFFlas(mat, vec, result, rows, cols, p);
-        return;
-    }
-#endif
+// #ifdef HAVE_FFLAS
+//     if (MatVecFFlasSupports(p)) {
+//         MatVecFFlas(mat, vec, result, rows, cols, p);
+//         return;
+//     }
+// #endif
 
-    const bool full_row_safe = row_sum_fits_u64(cols, p);
+//     const bool full_row_safe = row_sum_fits_u64(cols, p);
 
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-    for (uint32_t row = 0; row < rows; ++row) {
-        const uint32_t* row_ptr =
-            mat + static_cast<size_t>(row) * static_cast<size_t>(cols);
+// #if defined(_OPENMP)
+// #pragma omp parallel for schedule(static)
+// #endif
+//     for (uint32_t row = 0; row < rows; ++row) {
+//         const uint32_t* row_ptr =
+//             mat + static_cast<size_t>(row) * static_cast<size_t>(cols);
 
-#if defined(__AVX2__)
-        if (full_row_safe) {
-            result[row] = dot_avx2_fullrow_u64(row_ptr, vec, cols, p);
-        } else
-#endif
-        {
-            result[row] = dot_scalar_blocked_u32(row_ptr, vec, cols, p);
-        }
-    }
-}
+// #if defined(__AVX2__)
+//         if (full_row_safe) {
+//             result[row] = dot_avx2_fullrow_u64(row_ptr, vec, cols, p);
+//         } else
+// #endif
+//         {
+//             result[row] = dot_scalar_blocked_u32(row_ptr, vec, cols, p);
+//         }
+//     }
+// }
 
 
 // M x v
@@ -500,6 +500,156 @@ void MatVecProduct(
 // #endif
 //     }
 // }
+
+static inline uint64_t safe_block_terms(uint32_t p)
+{
+    if (p <= 1) return 1;
+
+    const unsigned __int128 max_prod =
+        static_cast<unsigned __int128>(p - 1) *
+        static_cast<unsigned __int128>(p - 1);
+
+    unsigned __int128 safe =
+        static_cast<unsigned __int128>(std::numeric_limits<uint64_t>::max()) /
+        max_prod;
+
+    if (safe == 0) return 1;
+
+    // Conservative cap for a general baseline.
+    // 4096 keeps p=65537 reasonably fast, but avoids a special full-row path.
+    if (safe > 4096) return 4096;
+
+    return static_cast<uint64_t>(safe);
+}
+
+#if defined(__AVX2__)
+static inline uint64_t avx2_block_sum_u64(
+    const uint32_t* a,
+    const uint32_t* x,
+    uint32_t begin,
+    uint32_t end)
+{
+    __m256i acc_even = _mm256_setzero_si256();
+    __m256i acc_odd  = _mm256_setzero_si256();
+
+    uint32_t j = begin;
+
+    for (; j + 8 <= end; j += 8) {
+        const __m256i av =
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + j));
+        const __m256i xv =
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(x + j));
+
+        // Multiplies uint32 lanes 0,2,4,6 into uint64 results.
+        acc_even = _mm256_add_epi64(acc_even, _mm256_mul_epu32(av, xv));
+
+        // Move uint32 lanes 1,3,5,7 into even positions, then multiply.
+        const __m256i av_odd = _mm256_srli_epi64(av, 32);
+        const __m256i xv_odd = _mm256_srli_epi64(xv, 32);
+
+        acc_odd = _mm256_add_epi64(acc_odd, _mm256_mul_epu32(av_odd, xv_odd));
+    }
+
+    alignas(32) uint64_t even[4];
+    alignas(32) uint64_t odd[4];
+
+    _mm256_store_si256(reinterpret_cast<__m256i*>(even), acc_even);
+    _mm256_store_si256(reinterpret_cast<__m256i*>(odd), acc_odd);
+
+    uint64_t acc =
+        even[0] + even[1] + even[2] + even[3] +
+        odd[0]  + odd[1]  + odd[2]  + odd[3];
+
+    for (; j < end; ++j) {
+        acc += static_cast<uint64_t>(a[j]) *
+               static_cast<uint64_t>(x[j]);
+    }
+
+    return acc;
+}
+#endif
+
+static inline uint64_t scalar_block_sum_u64(
+    const uint32_t* a,
+    const uint32_t* x,
+    uint32_t begin,
+    uint32_t end)
+{
+    uint64_t acc = 0;
+
+    for (uint32_t j = begin; j < end; ++j) {
+        acc += static_cast<uint64_t>(a[j]) *
+               static_cast<uint64_t>(x[j]);
+    }
+
+    return acc;
+}
+
+static inline uint32_t dot_u32_blocked_baseline(
+    const uint32_t* a,
+    const uint32_t* x,
+    uint32_t cols,
+    uint32_t p)
+{
+    if (p <= 1) return 0;
+
+    const uint64_t block_terms = safe_block_terms(p);
+
+    uint64_t acc_mod = 0;
+    uint32_t j = 0;
+
+    while (j < cols) {
+        const uint32_t end =
+            static_cast<uint32_t>(
+                std::min<uint64_t>(
+                    static_cast<uint64_t>(cols),
+                    static_cast<uint64_t>(j) + block_terms));
+
+#if defined(__AVX2__)
+        const uint64_t block_acc = avx2_block_sum_u64(a, x, j, end);
+#else
+        const uint64_t block_acc = scalar_block_sum_u64(a, x, j, end);
+#endif
+
+        acc_mod += block_acc % p;
+        acc_mod %= p;
+
+        j = end;
+    }
+
+    return static_cast<uint32_t>(acc_mod);
+}
+
+void MatVecProduct(
+    const uint32_t* mat,
+    const uint32_t* vec,
+    uint32_t* result,
+    uint32_t rows,
+    uint32_t cols,
+    uint32_t p)
+{
+    if (p <= 1) {
+        std::memset(result, 0, sizeof(uint32_t) * static_cast<size_t>(rows));
+        return;
+    }
+
+#ifdef HAVE_FFLAS
+    if (MatVecFFlasSupports(p)) {
+        MatVecFFlas(mat, vec, result, rows, cols, p);
+        return;
+    }
+#endif
+
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (uint32_t row = 0; row < rows; ++row) {
+        const uint32_t* row_ptr =
+            mat + static_cast<size_t>(row) * static_cast<size_t>(cols);
+
+        result[row] = dot_u32_blocked_baseline(row_ptr, vec, cols, p);
+    }
+}
 
 void BlockVecMatProduct(const uint32_t* mat, const uint32_t* vec, uint32_t* result, uint32_t n, uint32_t m, uint32_t s, uint32_t p)
 {
