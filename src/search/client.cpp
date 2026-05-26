@@ -1050,21 +1050,19 @@ int main(int argc, char** argv) {
                                   avg_decode_extract_ms / denom};
         PrintClientStageTotals("Average", avg_all);
 
-        const size_t steady_begin = query_stage_totals.size() > 1u ? 1u : 0u;
         const StageTotals avg_steady =
-            AverageStageTotals(query_stage_totals, steady_begin);
+            AverageStageTotals(query_stage_totals, 0);
         PrintClientStageTotals("Steady-state average", avg_steady);
 
-        std::vector<double> steady_total_ms;
-        steady_total_ms.reserve(query_stage_totals.size() - steady_begin);
-        for (size_t i = steady_begin; i < query_stage_totals.size(); ++i) {
-          steady_total_ms.push_back(query_stage_totals[i].total_ms);
+        std::vector<double> all_total_ms;
+        all_total_ms.reserve(query_stage_totals.size());
+        for (const auto& st : query_stage_totals) {
+          all_total_ms.push_back(st.total_ms);
         }
-        std::cout << "Steady-state latency(ms): median="
-                  << PercentileMs(steady_total_ms, 50.0)
-                  << " p95=" << PercentileMs(steady_total_ms, 95.0)
-                  << " samples=" << steady_total_ms.size()
-                  << " warmup_discarded=" << steady_begin << "\n";
+        std::cout << "Latency(ms): median="
+                  << PercentileMs(all_total_ms, 50.0)
+                  << " p95=" << PercentileMs(all_total_ms, 95.0)
+                  << " samples=" << all_total_ms.size() << "\n";
       }
 
       if (n_queries_total > 0) {

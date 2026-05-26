@@ -12,7 +12,7 @@ __host dpu_arguments_t DPU_INPUT_ARGUMENTS;
 BARRIER_INIT(global_barrier, NR_TASKLETS);
 
 #ifndef PACKETS_PER_TILE
-#define PACKETS_PER_TILE 32u
+#define PACKETS_PER_TILE 128u
 #endif
 
 /* sizeof(T) == 4 bytes == 1 << 2; use shifts instead of multiply/divide */
@@ -114,6 +114,48 @@ static inline uint32_t fermat_mul_highbit(uint32_t a, uint32_t b)
             (sum_mid) += p01_ + p10_;                                \
             (sum_hi) += p11_;                                        \
         }                                                             \
+    } while (0)
+
+/* Unguarded variant: requires both operands to fit in 16 bits. The caller
+ * must have already ruled out the bit-16 case via a chunk-level prescan.
+ *
+ * Trailing asm barrier forces sum_lo / sum_mid / sum_hi to be re-materialized
+ * in registers before the next ACCUM. Without it, the compiler reorders the
+ * 8-element unrolled body to defer all mid-lane (p01 + p10) folds to the end,
+ * which exceeds the register file and spills 4 values to the stack. */
+#define ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, aval, bval) \
+    do                                                                \
+    {                                                                 \
+        const uint32_t a_ = (aval);                                   \
+        const uint32_t b_ = (bval);                                   \
+        uint32_t p00_, p01_, p10_, p11_;                              \
+        __asm__("mul_ul_ul %0, %1, %2" : "=&r"(p00_) : "r"(a_), "r"(b_)); \
+        __asm__("mul_ul_uh %0, %1, %2" : "=&r"(p01_) : "r"(a_), "r"(b_)); \
+        __asm__("mul_uh_ul %0, %1, %2" : "=&r"(p10_) : "r"(a_), "r"(b_)); \
+        __asm__("mul_uh_uh %0, %1, %2" : "=&r"(p11_) : "r"(a_), "r"(b_)); \
+        (sum_lo) += p00_;                                             \
+        (sum_mid) += p01_ + p10_;                                     \
+        (sum_hi) += p11_;                                             \
+        __asm__ volatile("" : "+r"(sum_lo), "+r"(sum_mid), "+r"(sum_hi)); \
+    } while (0)
+
+/* OR-reduce 8 consecutive elements (32 bytes) using 64-bit WRAM loads.
+ * The DPU `ld` instruction loads 8 bytes in one cycle into a register pair,
+ * halving the load count vs. four scalar lw's. cache_A and cache_B come
+ * from mem_alloc and are 8-byte aligned, so the punned uint64_t access is
+ * legal. */
+#define PRESCAN_OR8(acc_lo, acc_hi, ptr)                              \
+    do                                                                \
+    {                                                                 \
+        const uint64_t *q_ = (const uint64_t *)(ptr);                 \
+        const uint64_t v0_ = q_[0];                                   \
+        const uint64_t v1_ = q_[1];                                   \
+        const uint64_t v2_ = q_[2];                                   \
+        const uint64_t v3_ = q_[3];                                   \
+        (acc_lo) |= (uint32_t)v0_ | (uint32_t)v1_                     \
+                 |  (uint32_t)v2_ | (uint32_t)v3_;                    \
+        (acc_hi) |= (uint32_t)(v0_ >> 32) | (uint32_t)(v1_ >> 32)     \
+                 |  (uint32_t)(v2_ >> 32) | (uint32_t)(v3_ >> 32);    \
     } while (0)
 
 int main(void)
@@ -253,6 +295,28 @@ int main(void)
 
                 mram_read((__mram_ptr void const *)(block_B_base + read_col_bytes), cache_B, read_bytes);
 
+                /* Chunk-level prescan: OR every consumed value of cache_B and
+                 * test bit 16 once. If no element of B's chunk equals 65536,
+                 * b_chunk_high_pair has bit 16 clear in BOTH halves and the
+                 * per-element guard inside the inner MAC loop can be skipped.
+                 * We carry separate lo/hi accumulators so the compiler can use
+                 * 64-bit `ld` loads (1 instr per 2 elements). */
+                uint32_t b_acc_lo = 0u, b_acc_hi = 0u;
+                {
+                    const uint32_t scan_groups = chunk_elems >> 3;
+                    const T *bsp = cache_B;
+                    for (uint32_t i = 0; i < scan_groups; i++)
+                    {
+                        PRESCAN_OR8(b_acc_lo, b_acc_hi, bsp);
+                        bsp += 8;
+                    }
+                    for (uint32_t i = scan_groups << 3; i < chunk_elems; i++)
+                    {
+                        b_acc_lo |= cache_B[i];
+                    }
+                }
+                const uint32_t b_chunk_high = (b_acc_lo | b_acc_hi) & 0xFFFF0000u;
+
                 uint32_t cur_row_addr = base_row_addr + read_col_bytes;
 
                 for (uint32_t r = 0; r < valid_tile_rows; r++)
@@ -260,31 +324,79 @@ int main(void)
                     mram_read((__mram_ptr void const *)cur_row_addr, cache_A, read_bytes);
                     cur_row_addr += row_stride;
 
+                    /* Same prescan for cache_A using 64-bit loads. Combined
+                     * with b_chunk_high this picks the unguarded fast inner
+                     * loop ~99.6% of the time at chunk_elems = 256. */
+                    uint32_t a_acc_lo = 0u, a_acc_hi = 0u;
+                    {
+                        const uint32_t scan_groups = chunk_elems >> 3;
+                        const T *asp = cache_A;
+                        for (uint32_t i = 0; i < scan_groups; i++)
+                        {
+                            PRESCAN_OR8(a_acc_lo, a_acc_hi, asp);
+                            asp += 8;
+                        }
+                        for (uint32_t i = scan_groups << 3; i < chunk_elems; i++)
+                        {
+                            a_acc_lo |= cache_A[i];
+                        }
+                    }
+                    const uint32_t use_slow_path =
+                        ((a_acc_lo | a_acc_hi) & 0xFFFF0000u) | b_chunk_high;
+
                     const T *ap = cache_A;
                     const T *bp = cache_B;
                     uint32_t sum_lo = 0, sum_mid = 0, sum_hi = 0;
 
-                    uint32_t groups8 = chunk_elems >> 3;
-                    while (groups8 != 0u)
+                    if (__builtin_expect(use_slow_path != 0u, 0))
                     {
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[0], bp[0]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[1], bp[1]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[2], bp[2]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[3], bp[3]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[4], bp[4]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[5], bp[5]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[6], bp[6]);
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[7], bp[7]);
-                        ap += 8;
-                        bp += 8;
-                        --groups8;
-                    }
+                        uint32_t groups8 = chunk_elems >> 3;
+                        while (groups8 != 0u)
+                        {
+                            ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[0], bp[0]);
+                            ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[1], bp[1]);
+                            ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[2], bp[2]);
+                            ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[3], bp[3]);
+                            ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[4], bp[4]);
+                            ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[5], bp[5]);
+                            ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[6], bp[6]);
+                            ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, ap[7], bp[7]);
+                            ap += 8;
+                            bp += 8;
+                            --groups8;
+                        }
 
-                    for (uint32_t tail = chunk_elems & 7u; tail != 0u; --tail)
+                        for (uint32_t tail = chunk_elems & 7u; tail != 0u; --tail)
+                        {
+                            ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, *ap, *bp);
+                            ++ap;
+                            ++bp;
+                        }
+                    }
+                    else
                     {
-                        ACCUM_FERMAT_PRODUCT(sum_lo, sum_mid, sum_hi, *ap, *bp);
-                        ++ap;
-                        ++bp;
+                        uint32_t groups8 = chunk_elems >> 3;
+                        while (groups8 != 0u)
+                        {
+                            ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, ap[0], bp[0]);
+                            ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, ap[1], bp[1]);
+                            ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, ap[2], bp[2]);
+                            ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, ap[3], bp[3]);
+                            ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, ap[4], bp[4]);
+                            ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, ap[5], bp[5]);
+                            ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, ap[6], bp[6]);
+                            ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, ap[7], bp[7]);
+                            ap += 8;
+                            bp += 8;
+                            --groups8;
+                        }
+
+                        for (uint32_t tail = chunk_elems & 7u; tail != 0u; --tail)
+                        {
+                            ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, *ap, *bp);
+                            ++ap;
+                            ++bp;
+                        }
                     }
 
                     sum_lo += (sum_mid & 0xFFu) << 8;

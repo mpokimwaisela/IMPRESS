@@ -148,6 +148,7 @@ static bool TestDpuKernels() {
   const char* kernels[] = {
     "./dpu_gemv.bin",
     "./dpu_gemv_fermat.bin",
+    "./dpu_gemv_fermat_rowblock.bin",
     "./dpu_gemv_rns.bin",
   };
 #endif
@@ -178,6 +179,7 @@ static bool TestDpuKernels() {
     const char* reg_kernels[] = {
       "./dpu_gemv.bin",
       "./dpu_gemv_fermat.bin",
+      "./dpu_gemv_fermat_rowblock.bin",
       "./dpu_gemv_rns.bin",
     };
     for (const char* kern : reg_kernels) {
@@ -206,6 +208,7 @@ static bool TestDpuKernels() {
     const char* reg_kernels[] = {
       "./dpu_gemv.bin",
       "./dpu_gemv_fermat.bin",
+      "./dpu_gemv_fermat_rowblock.bin",
       "./dpu_gemv_rns.bin",
     };
     for (const char* kern : reg_kernels) {
@@ -240,6 +243,7 @@ static bool TestDpuKernels() {
     const char* reg_kernels[] = {
       "./dpu_gemv.bin",
       "./dpu_gemv_fermat.bin",
+      "./dpu_gemv_fermat_rowblock.bin",
       "./dpu_gemv_rns.bin",
     };
     for (const char* kern : reg_kernels) {
@@ -268,6 +272,7 @@ static bool TestDpuKernels() {
     const char* reg_kernels[] = {
       "./dpu_gemv.bin",
       "./dpu_gemv_fermat.bin",
+      "./dpu_gemv_fermat_rowblock.bin",
       "./dpu_gemv_rns.bin",
     };
     for (const char* kern : reg_kernels) {

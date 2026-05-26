@@ -22,12 +22,7 @@ int32_t ComputeSafeScale(uint32_t p, int dim) {
 }
 
 QuantParams DefaultQuantParams(int dim) {
-  // p = 998244353 = 119 * 2^23 + 1. Supports NTT up to n = 2^23, which is
-  // required for the ring-SLSN variant at full-corpus scale (n = next_pow2(L)
-  // can reach 2^20 on MSMARCO). The previous Fermat prime 65537 capped n at
-  // 2^16.
-  // 786433
-  constexpr uint32_t kP = 998244353; 
+  constexpr uint32_t kP = 65537; 
   return {kP, ComputeSafeScale(kP, dim)};
 }
 

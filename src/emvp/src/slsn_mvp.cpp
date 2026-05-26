@@ -166,13 +166,13 @@ std::vector<uint32_t> SlsnMVP::Answer(const Matrix& encoded_matrix,
 
   std::vector<uint32_t> result(static_cast<size_t>(params_.s) * params_.m, 0);
 
-  BlockMatVecProductOmp(encoded_matrix.data.data(),
-                        client_query.vec.data(),
-                        result.data(),
-                        params_.m,
-                        params_.n,
-                        params_.s,
-                        params_.p);
+  BlockMatVecProduct(encoded_matrix.data.data(),
+                     client_query.vec.data(),
+                     result.data(),
+                     params_.m,
+                     params_.n,
+                     params_.s,
+                     params_.p);
 
   return result;
 }

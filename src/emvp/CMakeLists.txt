@@ -41,7 +41,10 @@ target_include_directories(emvp_core
 )
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(emvp_core PRIVATE -O2)
+  target_compile_options(emvp_core PRIVATE -O3 -march=native)
+  # Strip asserts in hot paths — fflas headers have many internal precondition
+  # checks (FFLASFFPACK_check, assert) that fire on every fgemv call.
+  target_compile_definitions(emvp_core PRIVATE NDEBUG)
 endif()
 
 find_package(OpenMP)
@@ -50,7 +53,19 @@ if (OpenMP_CXX_FOUND)
 endif()
 
 
-option(ENABLE_PIM "Enable UPMEM PIM acceleration" OFF)
+option(ENABLE_FFLAS "Enable fflas-ffpack modular GEMV" ON)
+if (ENABLE_FFLAS)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(FFLAS fflas-ffpack)
+  if (FFLAS_FOUND)
+    target_compile_definitions(emvp_core PUBLIC HAVE_FFLAS)
+    target_include_directories(emvp_core PUBLIC ${FFLAS_INCLUDE_DIRS})
+    target_link_libraries(emvp_core PUBLIC ${FFLAS_LIBRARIES})
+  else()
+    message(WARNING "fflas-ffpack not found; falling back to AVX2 kernel only")
+  endif()
+endif()
+
 
 # Helper macro to reduce DPU kernel boilerplate.
 # Usage: add_dpu_kernel(<target> <source> [flags...])
@@ -70,9 +85,25 @@ macro(add_dpu_kernel target_name source_file)
   add_custom_target(${target_name} ALL DEPENDS ${CMAKE_BINARY_DIR}/${target_name}.bin)
 endmacro()
 
-if (ENABLE_PIM)
-  find_package(PkgConfig REQUIRED)
-  pkg_check_modules(DPU REQUIRED dpu)
+# Auto-detect the UPMEM DPU SDK and enable PIM acceleration if present.
+# ENABLE_PIM is honored as an optional override: set to OFF to force-disable
+# even when the SDK is detected, ON to require it.
+find_package(PkgConfig)
+if (PkgConfig_FOUND)
+  pkg_check_modules(DPU dpu)
+endif()
+
+if (DEFINED ENABLE_PIM)
+  if (ENABLE_PIM AND NOT DPU_FOUND)
+    message(FATAL_ERROR "ENABLE_PIM=ON but the UPMEM DPU SDK was not found via pkg-config")
+  endif()
+  if (NOT ENABLE_PIM)
+    set(DPU_FOUND FALSE)
+  endif()
+endif()
+
+if (DPU_FOUND)
+  message(STATUS "UPMEM DPU SDK found (version ${DPU_VERSION}) — enabling PIM acceleration")
 
   target_sources(emvp_core PRIVATE pim/rns.cpp pim/pim_accelerator.cpp)
   target_compile_definitions(emvp_core PUBLIC ENABLE_PIM)
@@ -84,6 +115,7 @@ if (ENABLE_PIM)
   # Default kernels.
   add_dpu_kernel(dpu_gemv                dpu_gemv.c                -DNR_TASKLETS=16 -DBL=10)
   add_dpu_kernel(dpu_gemv_fermat         dpu_gemv_fermat.c         -DNR_TASKLETS=12 -DBL=10)
+  add_dpu_kernel(dpu_gemv_fermat_rowblock dpu_gemv_fermat_rowblock.c -DNR_TASKLETS=12 -DBL=10)
   add_dpu_kernel(dpu_gemv_fermat_pack8   dpu_gemv_fermat_pack8.c   -DNR_TASKLETS=12 -DBL=10)
   add_dpu_kernel(dpu_gemv_rns            dpu_gemv_rns.c            -DNR_TASKLETS=16)
 
@@ -91,6 +123,7 @@ if (ENABLE_PIM)
   foreach(_nt 1 2 4 8 12)
     add_dpu_kernel(dpu_gemv_t${_nt}          dpu_gemv.c          -DNR_TASKLETS=${_nt} -DBL=10)
     add_dpu_kernel(dpu_gemv_fermat_t${_nt}   dpu_gemv_fermat.c   -DNR_TASKLETS=${_nt} -DBL=10)
+    add_dpu_kernel(dpu_gemv_fermat_rowblock_t${_nt} dpu_gemv_fermat_rowblock.c -DNR_TASKLETS=${_nt} -DBL=10)
     add_dpu_kernel(dpu_gemv_fermat_pack8_t${_nt} dpu_gemv_fermat_pack8.c -DNR_TASKLETS=${_nt} -DBL=10)
     add_dpu_kernel(dpu_gemv_rns_t${_nt}      dpu_gemv_rns.c      -DNR_TASKLETS=${_nt})
   endforeach()
@@ -105,6 +138,7 @@ if (ENABLE_PIM)
   add_dpu_kernel(dpu_gemv_fermat_perf dpu_gemv_fermat_perf.c -DNR_TASKLETS=12 -DBL=10)
   add_dpu_kernel(dpu_gemv_rns_perf    dpu_gemv_rns_perf.c    -DNR_TASKLETS=16)
 else()
+  message(STATUS "UPMEM DPU SDK not found — PIM acceleration disabled")
   target_sources(emvp_core PRIVATE pim/pim_accelerator.cpp)
 endif()
 
@@ -115,6 +149,9 @@ target_link_libraries(slsn_mvp_demo PRIVATE emvp_core)
 target_compile_definitions(slsn_mvp_demo PRIVATE
   DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
 )
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(slsn_mvp_demo PRIVATE -O3 -march=native)
+endif()
 
 include(FetchContent)
 FetchContent_Declare(
@@ -135,7 +172,7 @@ target_compile_definitions(slsn_mvp_bench PRIVATE
   DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
 )
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(slsn_mvp_bench PRIVATE -O2)
+  target_compile_options(slsn_mvp_bench PRIVATE -O3 -march=native)
 endif()
 
 
@@ -146,6 +183,11 @@ target_link_libraries(slsn_mvp_correctness PRIVATE emvp_core)
 add_executable(pim_kernel_test apps/pim_kernel_test.cpp)
 target_link_libraries(pim_kernel_test PRIVATE emvp_core)
 
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(slsn_mvp_correctness PRIVATE -O3 -march=native)
+  target_compile_options(pim_kernel_test       PRIVATE -O3 -march=native)
+endif()
+
 option(DPU_PROFILE_LOG "Use profiling DPU kernel and dump DPU logs" OFF)
 if (DPU_PROFILE_LOG)
   target_compile_definitions(emvp_core PUBLIC DPU_PROFILE_LOG)
@@ -154,10 +196,11 @@ endif()
 
 
 # DPU binary dependencies
-if (ENABLE_PIM AND TARGET dpu_gemv)
+if (DPU_FOUND AND TARGET dpu_gemv)
   set(_common_dpu_targets
       dpu_gemv
       dpu_gemv_fermat
+      dpu_gemv_fermat_rowblock
       dpu_gemv_fermat_pack8)
   if (TARGET dpu_gemv_profile)
     list(APPEND _common_dpu_targets dpu_gemv_profile)
@@ -168,11 +211,13 @@ if (ENABLE_PIM AND TARGET dpu_gemv)
   add_dependencies(pim_kernel_test ${_pim_kernel_test_targets})
 
   # Bench depends on default kernels + all tasklet-sweep variants + perf kernels
-  set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_fermat_pack8 dpu_gemv_rns
+  set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_fermat_rowblock
+      dpu_gemv_fermat_pack8 dpu_gemv_rns
       dpu_gemv_perf dpu_gemv_fermat_perf dpu_gemv_rns_perf)
   foreach(_nt 1 2 4 8 12)
     list(APPEND _bench_dpu_targets dpu_gemv_t${_nt} dpu_gemv_fermat_t${_nt}
-         dpu_gemv_fermat_pack8_t${_nt} dpu_gemv_rns_t${_nt})
+         dpu_gemv_fermat_rowblock_t${_nt} dpu_gemv_fermat_pack8_t${_nt}
+         dpu_gemv_rns_t${_nt})
   endforeach()
   add_dependencies(slsn_mvp_bench ${_bench_dpu_targets})
 endif()

@@ -112,6 +112,7 @@ enum class KernelMode {
   kStandard = 0,
   kRnsPack8Seqread = 1,
   kFermatPack8 = 2,
+  kFermatRowBlock = 3,
 };
 
 static bool IsRnsKernelBinary(const char *binary_path) {
@@ -127,12 +128,19 @@ static bool IsFermatPack8KernelBinary(const char *binary_path) {
          std::string::npos;
 }
 
+static bool IsFermatRowBlockKernelBinary(const char *binary_path) {
+  if (binary_path == nullptr) return false;
+  return std::string(binary_path).find("dpu_gemv_fermat_rowblock") !=
+         std::string::npos;
+}
+
 static bool IsRnsKernelMode(KernelMode mode) {
   return mode == KernelMode::kRnsPack8Seqread;
 }
 
 static bool UsesPlainU32Packing(KernelMode mode) {
-  return mode == KernelMode::kStandard || mode == KernelMode::kFermatPack8;
+  return mode == KernelMode::kStandard || mode == KernelMode::kFermatPack8 ||
+         mode == KernelMode::kFermatRowBlock;
 }
 
 static bool UsesPack8RnsLayout(KernelMode mode) {
@@ -141,6 +149,10 @@ static bool UsesPack8RnsLayout(KernelMode mode) {
 
 static bool UsesFermatPack8Layout(KernelMode mode) {
   return mode == KernelMode::kFermatPack8;
+}
+
+static bool UsesFermatRowBlockLayout(KernelMode mode) {
+  return mode == KernelMode::kFermatRowBlock;
 }
 
 static uint32_t ColumnAlignElemsForMode(KernelMode mode) {
@@ -169,6 +181,9 @@ static KernelMode DetectKernelMode(const char *binary_path) {
   }
   if (IsFermatPack8KernelBinary(binary_path)) {
     return KernelMode::kFermatPack8;
+  }
+  if (IsFermatRowBlockKernelBinary(binary_path)) {
+    return KernelMode::kFermatRowBlock;
   }
   return KernelMode::kStandard;
 }
@@ -380,10 +395,12 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     input_args[d].max_rows = max_rows;
     input_args[d].nr_blocks = s;
     input_args[d].modulus = p;
-    input_args[d].aux_data_0 = IsRnsKernelMode(impl_->kernel_mode)
-                                   ? static_cast<uint32_t>(
-                                         impl_->rns_basis.metadata.size())
-                                   : 0u;
+    if (IsRnsKernelMode(impl_->kernel_mode)) {
+      input_args[d].aux_data_0 =
+          static_cast<uint32_t>(impl_->rns_basis.metadata.size());
+    } else {
+      input_args[d].aux_data_0 = 0u;
+    }
   }
 
   // Transfer arguments
@@ -462,6 +479,42 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     DPU_FOREACH(impl_->dpu_set, dpu, i) {
       DPU_ASSERT(dpu_prepare_xfer(
           dpu, packed_A.data() + static_cast<size_t>(i) * impl_->bytes_A_per_dpu));
+    }
+    DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
+                             DPU_MRAM_HEAP_POINTER_NAME, 0,
+                             impl_->bytes_A_per_dpu, DPU_XFER_DEFAULT));
+  } else if (UsesFermatRowBlockLayout(impl_->kernel_mode)) {
+    std::vector<uint32_t> packed_A(
+        static_cast<size_t>(impl_->nr_dpus) * elems_A, pad_value);
+
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (uint32_t d = 0; d < impl_->nr_dpus; d++) {
+      const uint32_t global_row_start = d * rows_per_dpu;
+      const uint32_t local_rows =
+          (global_row_start < m) ? std::min(rows_per_dpu, m - global_row_start)
+                                 : 0u;
+      uint32_t *A_d = packed_A.data() + static_cast<size_t>(d) * elems_A;
+
+      for (uint32_t lr = 0; lr < local_rows; lr++) {
+        const uint32_t gr = global_row_start + lr;
+        uint32_t *dst_row =
+            A_d + static_cast<size_t>(lr) * s * n_size_pad;
+        for (uint32_t blk = 0; blk < s; blk++) {
+          const uint32_t *src = encoded_matrix.data.data() +
+                                static_cast<size_t>(blk) * m * b +
+                                static_cast<size_t>(gr) * b;
+          uint32_t *dst = dst_row + static_cast<size_t>(blk) * n_size_pad;
+          CopyU32Vectorized(dst, src, b);
+        }
+      }
+    }
+
+    i = 0;
+    DPU_FOREACH(impl_->dpu_set, dpu, i) {
+      DPU_ASSERT(dpu_prepare_xfer(dpu, packed_A.data() +
+                                           static_cast<size_t>(i) * elems_A));
     }
     DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
                              DPU_MRAM_HEAP_POINTER_NAME, 0,

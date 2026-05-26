@@ -10,6 +10,16 @@
 #include <immintrin.h>
 #endif
 
+#ifdef HAVE_FFLAS
+// Match the OpenMP setting the Debian package's autoconf would have set;
+// avoids a noisy #warning when we compile with -fopenmp.
+#if defined(_OPENMP) && !defined(__FFLASFFPACK_USE_OPENMP)
+#define __FFLASFFPACK_USE_OPENMP
+#endif
+#include <givaro/modular.h>
+#include <fflas-ffpack/fflas/fflas.h>
+#endif
+
 namespace {
 
 inline uint32_t AddModP(uint32_t a, uint32_t b, uint32_t p) {
@@ -53,6 +63,31 @@ void AddContiguousModP(const uint32_t* a,
     }
 #endif
 }
+
+#ifdef HAVE_FFLAS
+// fflas-ffpack with Modular<uint32_t,uint64_t>: pointers go in as-is, fflas
+// internally converts to double, calls cblas_dgemv, writes back as uint32.
+// Only usable when p stays inside fflas's auto-conversion bound — see
+// fflas_fgemv.inl:101: 16*p < ModularBalanced<double>::maxCardinality()
+// (= 189812531). Caller must check via MatVecFFlasSupports().
+// Apparently using fflas is very slow 23.4x slower that PIM implementation, 
+// while using our own implementation is just 3.84 slower than PIM
+inline bool MatVecFFlasSupports(uint32_t p) {
+    return p > 2 && uint64_t(p) * 16 < 189812531ULL;
+}
+
+void MatVecFFlas(const uint32_t* mat, const uint32_t* vec, uint32_t* result,
+                 uint32_t n, uint32_t m, uint32_t p) {
+    using Field = Givaro::Modular<uint32_t, uint64_t>;
+    Field F(p);
+    FFLAS::fgemv(F, FFLAS::FflasNoTrans, n, m,
+                 F.one,
+                 const_cast<uint32_t*>(mat), m,
+                 const_cast<uint32_t*>(vec), 1,
+                 F.zero,
+                 result, 1);
+}
+#endif
 
 }  // namespace
 
@@ -150,10 +185,7 @@ void MaterializeBlockRowMajorNoMask(const uint32_t* input,
 
 extern "C" {
 
-// Optimized block matrix-vector product: single OpenMP region + AVX2.
-// Same signature and semantics as BlockMatVecProduct but avoids s separate
-// fork/join barriers by collapsing (blk, row) into one parallel region.
-void BlockMatVecProductOmp(
+void BlockMatVecProduct(
     const uint32_t* __restrict__ mat,    // block-row-major: s blocks, each n × b
     const uint32_t* __restrict__ vec,    // length m  (m = s * b)
     uint32_t*       __restrict__ result, // output: s × n, row-major blocks
@@ -168,67 +200,14 @@ void BlockMatVecProductOmp(
     assert(m % s == 0);
     const uint32_t b = m / s;
 
-    const unsigned __int128 max_elem =
-        static_cast<unsigned __int128>(p - 1) * static_cast<unsigned __int128>(p - 1);
-    const unsigned __int128 max_row_sum = static_cast<unsigned __int128>(b) * max_elem;
-    const bool can_use_u64_acc =
-        max_row_sum <= static_cast<unsigned __int128>(std::numeric_limits<uint64_t>::max());
-
-#if defined(_OPENMP)
-#pragma omp parallel for collapse(2) schedule(static)
-#endif
+    #if defined(_OPENMP)
+    #pragma omp parallel for schedule(static)
+    #endif
     for (uint32_t blk = 0; blk < s; ++blk) {
-        for (uint32_t row = 0; row < n; ++row) {
-            const uint32_t* row_ptr = mat + size_t(blk) * n * b + size_t(row) * b;
-            const uint32_t* vec_blk = vec + size_t(blk) * b;
-
-#if defined(__AVX2__)
-            if (can_use_u64_acc) {
-                __m256i acc_even = _mm256_setzero_si256();
-                __m256i acc_odd  = _mm256_setzero_si256();
-                uint32_t j = 0;
-                for (; j + 8 <= b; j += 8) {
-                    __m256i mv = _mm256_loadu_si256(
-                        reinterpret_cast<const __m256i*>(row_ptr + j));
-                    __m256i vv = _mm256_loadu_si256(
-                        reinterpret_cast<const __m256i*>(vec_blk + j));
-                    acc_even = _mm256_add_epi64(acc_even,
-                                                _mm256_mul_epu32(mv, vv));
-                    acc_odd  = _mm256_add_epi64(acc_odd,
-                        _mm256_mul_epu32(_mm256_srli_epi64(mv, 32),
-                                         _mm256_srli_epi64(vv, 32)));
-                }
-                __m256i acc_vec = _mm256_add_epi64(acc_even, acc_odd);
-                uint64_t sums[4];
-                _mm256_storeu_si256(reinterpret_cast<__m256i*>(sums), acc_vec);
-                uint64_t total = sums[0] + sums[1] + sums[2] + sums[3];
-                for (; j < b; ++j) {
-                    total += static_cast<uint64_t>(row_ptr[j]) * vec_blk[j];
-                }
-                result[size_t(blk) * n + row] = static_cast<uint32_t>(total % p);
-            } else {
-                unsigned __int128 acc = 0;
-                for (uint32_t j = 0; j < b; ++j) {
-                    acc += static_cast<unsigned __int128>(row_ptr[j]) * vec_blk[j];
-                }
-                result[size_t(blk) * n + row] = static_cast<uint32_t>(acc % p);
-            }
-#else
-            if (can_use_u64_acc) {
-                uint64_t acc = 0;
-                for (uint32_t j = 0; j < b; ++j) {
-                    acc += static_cast<uint64_t>(row_ptr[j]) * vec_blk[j];
-                }
-                result[size_t(blk) * n + row] = static_cast<uint32_t>(acc % p);
-            } else {
-                unsigned __int128 acc = 0;
-                for (uint32_t j = 0; j < b; ++j) {
-                    acc += static_cast<unsigned __int128>(row_ptr[j]) * vec_blk[j];
-                }
-                result[size_t(blk) * n + row] = static_cast<uint32_t>(acc % p);
-            }
-#endif
-        }
+        MatVecProduct(mat    + size_t(blk) * n * b,
+                      vec    + size_t(blk) * b,
+                      result + size_t(blk) * n,
+                      n, b, p);
     }
 }
 
@@ -240,6 +219,13 @@ void MatVecProduct(const uint32_t* mat, const uint32_t* vec, uint32_t* result, u
         std::memset(result, 0, sizeof(uint32_t) * size_t(n));
         return;
     }
+
+#ifdef HAVE_FFLAS
+    if (MatVecFFlasSupports(p)) {
+        MatVecFFlas(mat, vec, result, n, m, p);
+        return;
+    }
+#endif
 
     const unsigned __int128 max_elem =
         static_cast<unsigned __int128>(p - 1) * static_cast<unsigned __int128>(p - 1);
