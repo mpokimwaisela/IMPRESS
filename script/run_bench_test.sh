@@ -176,7 +176,7 @@ EOF
 write_server_csv_header() {
   local csv="$1"
   cat > "$csv" <<EOF
-backend,search_index,probes,recv_ms,answer_ms,send_ms,total_ms
+backend,search_index,recv_ms,answer_ms,send_ms,total_ms
 EOF
 }
 
@@ -191,8 +191,8 @@ parse_server_csv() {
     }
     /^Search timing:/ {
       ++search_index
-      printf "%s,%d,%s,%s,%s,%s,%s\n",
-        value_for("backend"), search_index, value_for("probes"),
+      printf "%s,%d,%s,%s,%s,%s\n",
+        value_for("backend"), search_index,
         value_for("recv"), value_for("answer"),
         value_for("send"), value_for("total")
       fflush()

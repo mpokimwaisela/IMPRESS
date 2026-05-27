@@ -269,7 +269,6 @@ bool HandleSearch(int fd, ServerState* state) {
 
   std::cout << "Search timing:"
             << " backend=" << AnswerBackendName(state->backend)
-            << " probes=" << n_probe
             << " recv=" << recv_ms << " ms"
             << " answer=" << answer_ms << " ms"
             << " send=" << send_ms << " ms"

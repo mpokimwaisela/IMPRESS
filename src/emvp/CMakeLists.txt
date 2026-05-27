@@ -53,7 +53,7 @@ if (OpenMP_CXX_FOUND)
 endif()
 
 
-option(ENABLE_FFLAS "Enable fflas-ffpack modular GEMV" OFF)
+option(ENABLE_FFLAS "Enable fflas-ffpack modular GEMV" ON)
 if (ENABLE_FFLAS)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(FFLAS fflas-ffpack)

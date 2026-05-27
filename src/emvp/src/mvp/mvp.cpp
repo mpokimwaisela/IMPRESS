@@ -200,6 +200,9 @@ void BlockMatVecProduct(
     assert(m % s == 0);
     const uint32_t b = m / s;
 
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
     for (uint32_t blk = 0; blk < s; ++blk) {
         MatVecProduct(mat    + size_t(blk) * n * b,
                       vec    + size_t(blk) * b,
