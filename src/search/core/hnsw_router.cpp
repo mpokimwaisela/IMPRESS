@@ -3,6 +3,7 @@
 #include "hnswlib/hnswlib.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -31,12 +32,23 @@ HnswRouter::HnswRouter(const std::string& hnsw_index_path,
                        const std::string& routing_partition_path,
                        int dimension,
                        int num_voting_neighbors,
-                       int ef_search)
+                       int ef_search,
+                       HnswMetric metric,
+                       VoteMode vote,
+                       double alpha,
+                       double beta)
     : dimension_(dimension),
-      num_voting_neighbors_(num_voting_neighbors) {
+      num_voting_neighbors_(num_voting_neighbors),
+      vote_(vote),
+      alpha_(alpha),
+      beta_(beta) {
   if (dimension_ <= 0) throw std::invalid_argument("dimension must be positive");
   if (num_voting_neighbors_ <= 0)
     throw std::invalid_argument("num_voting_neighbors must be positive");
+  if (!std::isfinite(alpha_) || alpha_ < 0.0)
+    throw std::invalid_argument("alpha must be finite and non-negative");
+  if (!std::isfinite(beta_) || beta_ < 0.0)
+    throw std::invalid_argument("beta must be finite and non-negative");
 
   routing_partition_ = LoadRoutingPartition(routing_partition_path);
 
@@ -48,8 +60,18 @@ HnswRouter::HnswRouter(const std::string& hnsw_index_path,
     if (s > max_shard) max_shard = s;
   }
   num_shards_ = max_shard + 1;
+  routing_point_count_.assign(num_shards_, 0);
+  for (int s : routing_partition_) routing_point_count_[s] += 1;
 
-  space_ = std::make_unique<hnswlib::L2Space>(dimension_);
+  // The space must match how gp-ann serialized the index (graph links were
+  // built with that metric). hnswlib's InnerProductDistance returns 1 - IP, so
+  // smaller = higher IP -> the min-distance shard voting below still means
+  // "highest-IP routing point wins" with no change to Search().
+  if (metric == HnswMetric::kInnerProduct) {
+    space_ = std::make_unique<hnswlib::InnerProductSpace>(dimension_);
+  } else {
+    space_ = std::make_unique<hnswlib::L2Space>(dimension_);
+  }
   hnsw_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(space_.get(),
                                                             hnsw_index_path);
   hnsw_->setEf(static_cast<size_t>(ef_search));
@@ -57,35 +79,96 @@ HnswRouter::HnswRouter(const std::string& hnsw_index_path,
 
 HnswRouter::~HnswRouter() = default;
 
-std::vector<int> HnswRouter::Search(const std::vector<float>& query,
-                                    int n_probe) const {
+std::vector<int> HnswRouter::OrderShards(const std::vector<float>& query,
+                                         int* num_voted) const {
   if (static_cast<int>(query.size()) != dimension_) {
-    throw std::invalid_argument("HnswRouter::Search: query dim mismatch");
+    throw std::invalid_argument("HnswRouter::OrderShards: query dim mismatch");
   }
-  if (n_probe <= 0) return {};
-  if (n_probe > num_shards_) n_probe = num_shards_;
-
   auto pq = hnsw_->searchKnn(query.data(),
                              static_cast<size_t>(num_voting_neighbors_));
 
-  std::vector<float> min_dist(num_shards_,
-                              std::numeric_limits<float>::max());
+  std::vector<float> min_dist(num_shards_, std::numeric_limits<float>::max());
+  std::vector<int> frequency(num_shards_, 0);
+  std::vector<std::pair<float, int>> neighbors;
+  neighbors.reserve(static_cast<size_t>(num_voting_neighbors_));
+  int voted_count = 0;
   while (!pq.empty()) {
     auto [dist, point_id] = pq.top();
     pq.pop();
-    const int shard = routing_partition_[point_id];
-    if (dist < min_dist[shard]) min_dist[shard] = dist;
+    const int s = routing_partition_[point_id];
+    neighbors.emplace_back(dist, s);
+    if (frequency[s] == 0) ++voted_count;
+    if (dist < min_dist[s]) min_dist[s] = dist;
+    frequency[s] += 1;
   }
+  if (num_voted) *num_voted = voted_count;
 
-  std::vector<int> shards(num_shards_);
-  for (int i = 0; i < num_shards_; ++i) shards[i] = i;
+  std::vector<int> order(num_shards_);
+  for (int i = 0; i < num_shards_; ++i) order[i] = i;
 
-  if (n_probe < num_shards_) {
-    std::nth_element(shards.begin(), shards.begin() + n_probe, shards.end(),
-                     [&](int a, int b) { return min_dist[a] < min_dist[b]; });
-    shards.resize(n_probe);
-  }
-  std::sort(shards.begin(), shards.end(),
+  // gp-ann RoutingQuery: every shard by min distance (unvoted = max -> last).
+  std::sort(order.begin(), order.end(),
             [&](int a, int b) { return min_dist[a] < min_dist[b]; });
-  return shards;
+
+  // gp-ann FrequencyQuery: move the single highest-frequency shard to the front
+  // (argmax frequency, ties by lowest id); the rest stay in min-distance order.
+  if (vote_ == VoteMode::kFrequency && voted_count > 0) {
+    int hf = 0;
+    for (int s = 1; s < num_shards_; ++s)
+      if (frequency[s] > frequency[hf]) hf = s;
+    auto it = std::find(order.begin(), order.end(), hf);
+    if (it != order.end()) {
+      order.erase(it);
+      order.insert(order.begin(), hf);
+    }
+  } else if ((vote_ == VoteMode::kWeighted ||
+              vote_ == VoteMode::kWeightedNormalized ||
+              vote_ == VoteMode::kCombined) &&
+             !neighbors.empty()) {
+    const float nearest_dist = min_dist[order.front()];
+    std::vector<double> score(num_shards_, 0.0);
+    for (const auto& [dist, s] : neighbors)
+      score[s] += std::exp(-alpha_ * (dist - nearest_dist));
+    if (vote_ == VoteMode::kWeightedNormalized) {
+      for (int s = 0; s < num_shards_; ++s)
+        if (routing_point_count_[s] > 0)
+          score[s] /= routing_point_count_[s];
+    } else if (vote_ == VoteMode::kCombined) {
+      const double avg_routing_points =
+          static_cast<double>(routing_partition_.size()) / num_shards_;
+      for (int s = 0; s < num_shards_; ++s) {
+        if (frequency[s] == 0) continue;
+        const double closest =
+            std::exp(-alpha_ * (min_dist[s] - nearest_dist));
+        const double normalized_vote =
+            score[s] * avg_routing_points / routing_point_count_[s];
+        score[s] = closest + beta_ * normalized_vote;
+      }
+    }
+    std::sort(order.begin(), order.end(), [&](int a, int b) {
+      if (score[a] != score[b]) return score[a] > score[b];
+      if ((frequency[a] > 0) != (frequency[b] > 0))
+        return frequency[a] > 0;
+      if (min_dist[a] != min_dist[b]) return min_dist[a] < min_dist[b];
+      return a < b;
+    });
+  }
+  return order;
+}
+
+std::vector<int> HnswRouter::Search(const std::vector<float>& query,
+                                    int n_probe) const {
+  if (n_probe <= 0) return {};
+  if (n_probe > num_shards_) n_probe = num_shards_;
+  std::vector<int> order = OrderShards(query, nullptr);
+  order.resize(n_probe);
+  return order;
+}
+
+std::vector<int> HnswRouter::RankedShards(
+    const std::vector<float>& query) const {
+  int num_voted = 0;
+  std::vector<int> order = OrderShards(query, &num_voted);
+  order.resize(num_voted);  // keep only shards that received a vote
+  return order;
 }

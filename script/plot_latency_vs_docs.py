@@ -36,18 +36,16 @@ plt.rcParams.update({
 })
 
 csv_data = """backend,dataset,n_docs,dim,clusters,num_queries,total_avg_ms,total_p95_ms,query_prep_avg_ms,send_avg_ms,recv_avg_ms,decode_avg_ms,ranking_avg_ms,mrr_at10,recall_at10
-cpu,deep1b-1M,1000000,96,64,1000,80.043,85.8983,8.10777,0.0500308,58.1428,13.6174,0.123039,0.999,0.09863
-cpu,deep1b-5M,5000000,96,256,1000,203.956,210.606,39.1723,0.0751188,149.921,14.6345,0.151645,0.48975,0.08128
-cpu,deep1b-10M,10000000,96,512,1000,286.342,298.563,43.5422,0.126159,228.492,14.026,0.153635,0.997,0.09748
-cpu,deep1b-20M,20000000,96,1024,1000,555.899,559.137,74.6606,0.215863,461.844,19.0227,0.154321,0.9972,0.09728
-cpu,deep1b-50M,50000000,96,2048,1000,1224.33,1234.34,61.2315,0.509611,1124.47,37.9506,0.161789,0.994,0.09661
-cpu,ms_marco,8841823,384,512,1000,898.652,903.146,68.2464,0.479693,803.041,26.7455,0.137274,0.25426,0.422
-pim,deep1b-1M,1000000,96,64,1000,79.7113,94.276,8.11967,0.0525799,57.4873,13.923,0.126808,0.999,0.09863
-pim,deep1b-5M,5000000,96,256,1000,172.426,188.973,39.2267,0.0718397,118.353,14.6214,0.151431,0.48975,0.08128
-pim,deep1b-10M,10000000,96,512,1000,238.297,253.409,44.0136,0.12536,179.966,14.037,0.153541,0.997,0.09748
-pim,deep1b-20M,20000000,96,1024,1000,447.747,460.157,74.4555,0.223356,354.062,18.8512,0.152557,0.9972,0.09728
-pim,deep1b-50M,50000000,96,2048,1000,934.497,951.225,61.4131,0.507519,834.629,37.7837,0.161414,0.994,0.09661
-pim,ms_marco,8841823,384,512,1000,704.122,718.922,68.1638,0.517442,608.586,26.7155,0.136959,0.25426,0.422
+cpu,deep1b-1M,1000000,96,64,10,78.1257,86.1178,8.13676,0.0557038,56.6446,13.1667,0.120083,1,1
+cpu,deep1b-5M,5000000,96,256,10,179.821,206.464,38.5597,0.110847,125.873,15.1203,0.155497,0.47,0.79
+cpu,deep1b-10M,10000000,96,512,10,269.685,315.014,41.906,0.166178,212.779,14.6753,0.156321,1,1
+cpu,deep1b-20M,20000000,96,1024,10,515.225,599.094,68.9327,1.05008,425.477,19.6052,0.158259,1,1
+cpu,deep1b-50M,50000000,96,2048,10,1145.46,1361.48,57.1557,5.03477,1043.63,39.4766,0.15815,1,0.96
+pim,deep1b-1M,1000000,96,64,10,86.7713,101.168,7.99576,0.0516534,64.6718,13.9224,0.127747,1,1
+pim,deep1b-5M,5000000,96,256,10,165.853,177.164,36.9072,0.0969311,113.682,14.9901,0.175037,0.47,0.79
+pim,deep1b-10M,10000000,96,512,10,218.678,223.007,42.2433,0.162882,161.526,14.593,0.150642,1,1
+pim,deep1b-20M,20000000,96,1024,10,382.549,388.329,68.167,1.47117,293.143,19.6076,0.157361,1,1
+pim,deep1b-50M,50000000,96,2048,10,787.466,801.969,58.782,4.34422,685.07,39.1094,0.158507,1,0.96
 """
 
 df = pd.read_csv(io.StringIO(csv_data))
@@ -56,22 +54,20 @@ df = df[df["n_docs"] != 5_000_000].copy()
 df = df.sort_values(["backend", "n_docs"]).reset_index(drop=True)
 
 # ---- server-side data (used to replace client `recv` with server-side breakdown) ----
-cpu_server_csv = """dataset,samples,avg_recv_ms,avg_answer_ms,avg_send_ms,avg_total_ms,avg_answer_per_probe_ms
-deep1b-1M,1000,0.238115,22.288420,25.980688,48.547412,22.288420
-deep1b-5M,1000,1.015839,111.225408,27.251823,139.535928,111.225408
-deep1b-10M,1000,2.080963,191.062236,20.879286,214.109708,191.062236
-deep1b-20M,1000,4.177096,384.627912,57.330144,446.255752,384.627912
-deep1b-50M,1000,8.584834,932.279353,166.912050,1107.995510,932.279353
-ms_marco,1000,8.484095,664.856749,112.152641,785.693029,664.856749
+cpu_server_csv = """dataset,samples,avg_recv_ms,avg_answer_ms,avg_send_ms,avg_total_ms
+deep1b-1M,1000,0.230864,20.39869,27.63498,48.6927
+deep1b-5M,1000,1.0105788,86.64479,27.74663,115.8736
+deep1b-10M,1000,2.078583,173.7326,25.27583,202.5878
+deep1b-20M,1000,4.234806,348.4436,59.59845,413.1608
+deep1b-50M,1000,8.650828,852.9388,170.858,1034.4919
 """
 
 pim_server_csv = """dataset,samples,avg_recv_ms,avg_answer_ms,avg_send_ms,avg_total_ms
-deep1b-1M,1000,0.262701,21.775092,25.527356,47.645155
-deep1b-5M,1000,1.073651,79.323424,26.656530,107.111890
-deep1b-10M,1000,2.150003,142.206350,21.177138,165.628402
-deep1b-20M,1000,4.283740,276.746005,56.392157,337.571497
-deep1b-50M,1000,8.715961,642.798683,167.364884,819.080726
-ms_marco,1000,8.636821,470.267685,114.231249,593.332001
+deep1b-1M,1000,0.2551944,28.13391,27.81916,56.85748
+deep1b-5M,1000,1.0474649,74.06181,28.92675,104.78206
+deep1b-10M,1000,2.128355,123.2033,27.0301,153.0944
+deep1b-20M,1000,4.256802,215.9647,59.64057,281.2176
+deep1b-50M,1000,8.675739,493.4711,170.7503,675.7446
 """
 
 cpu_srv = pd.read_csv(io.StringIO(cpu_server_csv))[["dataset", "avg_recv_ms", "avg_send_ms", "avg_answer_ms"]]
@@ -207,16 +203,16 @@ ax2.set_title("(b) Latency breakdown", fontweight="bold")
 from matplotlib.patches import Patch
 import matplotlib.colors as mcolors
 legend_handles = [
-    Patch(facecolor=stage_colors[0], edgecolor="black", linewidth=0.75, label="query_prep"),
-    Patch(facecolor=stage_colors[1], edgecolor="black", linewidth=0.75, label="comm"),
-    Patch(facecolor=stage_colors[2], edgecolor="black", linewidth=0.75, label="compute (CPU)"),
-    Patch(facecolor=stage_colors[2], edgecolor="black", linewidth=0.75, hatch="////", label="compute (PIM)"),
+    Patch(facecolor=stage_colors[2], edgecolor="black", linewidth=0.75, label="CPU"),
+    Patch(facecolor=stage_colors[2], edgecolor="black", linewidth=0.75, hatch="////", label="PIM"),
+    Patch(facecolor=stage_colors[0], edgecolor="black", linewidth=0.75, label="encrypt"),
+    Patch(facecolor=stage_colors[1], edgecolor="black", linewidth=0.75, label="communication"),
     Patch(facecolor=stage_colors[3], edgecolor="black", linewidth=0.75, label="decrypt"),
     Patch(facecolor=stage_colors[4], edgecolor="black", linewidth=0.75, label="rank"),
 ]
 # Force white hatch on the compute (PIM) legend swatch (matplotlib ties hatch
 # color to edgecolor by default; this overrides via the private attribute).
-legend_handles[3]._hatch_color = mcolors.to_rgba("white")
+legend_handles[1]._hatch_color = mcolors.to_rgba("white")
 ax2.legend(
     handles=legend_handles,
     frameon=False, fontsize=8, ncol=2,
@@ -243,3 +239,115 @@ plt.savefig(out_pdf, bbox_inches="tight")
 plt.savefig(out_png, dpi=360, bbox_inches="tight")
 print("Saved:", out_pdf)
 print("Saved:", out_png)
+
+
+# ============================================================================
+# Independent figure: (a) speedup vs CPU baseline, (b) execution breakdown
+# ============================================================================
+fig2, axes2 = plt.subplots(1, 2, figsize=(7, 3.2))
+
+# Per-stage colors for this figure (sequential PuBu ramp). compute (CPU & PIM)
+# share one color; decrypt keeps its distinct hue.
+# order matches `stages`: query_prep, communication, computation, decode, ranking
+fig2_stage_colors = ["#74a9cf", "#bdc9e1", "#045a8d", "#ffffcc", "#f1eef6"]
+fig2_compute_color = "#045a8d"
+
+# ---------- subplot 1: speedup (CPU normalized to 1, PIM = speedup) ----------
+ax3 = axes2[0]
+
+cpu_tot = df[df["backend"] == "cpu"].set_index("n_docs")["total_avg_ms"]
+pim_tot = df[df["backend"] == "pim"].set_index("n_docs")["total_avg_ms"]
+
+n_groups = len(sizes_sorted)
+x_base = np.arange(n_groups)
+bar_width = 0.35
+
+cpu_speedup = np.ones(n_groups)                                   # baseline = 1
+pim_speedup = np.array([cpu_tot[n] / pim_tot[n] for n in sizes_sorted])
+
+# CPU: solid compute-blue. PIM: same blue with white hatch (matches breakdown).
+compute_color = fig2_compute_color
+ax3.bar(x_base - bar_width / 2, cpu_speedup, bar_width,
+        color=compute_color, edgecolor="black", linewidth=1)
+ax3.bar(x_base + bar_width / 2, pim_speedup, bar_width,
+        color=compute_color, hatch="////", edgecolor="white", linewidth=0)
+ax3.bar(x_base + bar_width / 2, pim_speedup, bar_width,
+        color="none", edgecolor="black", linewidth=1)
+
+# horizontal baseline at 1x
+ax3.axhline(1.0, color="#8b0000", linewidth=1.5, linestyle="--", zorder=3)
+
+ax3.set_xticks(x_base)
+ax3.set_xticklabels([f"{int(s/1e6)}M" for s in sizes_sorted])
+ax3.tick_params(axis="x", pad=5)
+ax3.set_xlabel("#documents", labelpad=5)
+ax3.set_ylabel("Speedup")
+ax3.set_title("(a) End-to-end speedup", fontweight="bold")
+ax3.grid(True, axis="y", which="major", linestyle="--", alpha=0.4)
+ax3.set_axisbelow(True)
+ax3.yaxis.set_minor_locator(AutoMinorLocator(2))
+ax3.tick_params(axis="x", which="minor", bottom=False, top=False)
+ax3.set_ylim(0, max(pim_speedup.max() * 1.15, 1.15))
+
+# ---------- subplot 2: execution breakdown (normalized contribution) ----------
+ax4 = axes2[1]
+
+b_ymax = df.groupby(["backend", "n_docs"])[stages].sum().sum(axis=1).max()
+
+for i, backend in enumerate(["cpu", "pim"]):
+    sub = df[df["backend"] == backend].set_index("n_docs").loc[sizes_sorted]
+    bottoms = np.zeros(n_groups)
+    offset = (i - 0.5) * bar_width
+    for stage, color in zip(stages, fig2_stage_colors):
+        vals = sub[stage].values  # absolute latency (seconds)
+        is_pim_compute = (backend == "pim") and (stage == "computation_ms")
+        if is_pim_compute:
+            ax4.bar(x_base + offset, vals, bar_width, bottom=bottoms,
+                    color=color, hatch="////", edgecolor="white", linewidth=0)
+            ax4.bar(x_base + offset, vals, bar_width, bottom=bottoms,
+                    color="none", edgecolor="black", linewidth=1)
+        else:
+            ax4.bar(x_base + offset, vals, bar_width, bottom=bottoms,
+                    color=color, edgecolor="black", linewidth=1)
+        bottoms += vals
+
+ax4.set_xticks(x_base)
+ax4.set_xticklabels([f"{int(s/1e6)}M" for s in sizes_sorted])
+ax4.tick_params(axis="x", pad=5)
+ax4.set_xlabel("#documents", labelpad=5)
+ax4.set_ylabel("Latency (s)")
+ax4.set_title("(b) Latency breakdown", fontweight="bold")
+ax4.set_ylim(0, b_ymax * 1.05)
+ax4.yaxis.set_minor_locator(AutoMinorLocator(2))
+ax4.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "" if abs(v) < 1e-9 else f"{v:.1f}"))
+ax4.grid(True, axis="y", which="major", linestyle="--", alpha=0.4)
+ax4.set_axisbelow(True)
+ax4.tick_params(axis="x", which="minor", bottom=False, top=False)
+
+# single shared legend, flat (one row) above both subplots
+fig2_legend_handles = [
+    Patch(facecolor=fig2_stage_colors[2], edgecolor="black", linewidth=0.75, label="CPU"),
+    Patch(facecolor=fig2_stage_colors[2], edgecolor="black", linewidth=0.75, hatch="////", label="PIM"),
+    Patch(facecolor=fig2_stage_colors[0], edgecolor="black", linewidth=0.75, label="encrypt"),
+    Patch(facecolor=fig2_stage_colors[1], edgecolor="black", linewidth=0.75, label="communication"),
+    Patch(facecolor=fig2_stage_colors[3], edgecolor="black", linewidth=0.75, label="decrypt"),
+    Patch(facecolor=fig2_stage_colors[4], edgecolor="black", linewidth=0.75, label="rank"),
+]
+fig2_legend_handles[1]._hatch_color = mcolors.to_rgba("white")
+fig2.legend(
+    handles=fig2_legend_handles,
+    frameon=False, fontsize=11, ncol=len(fig2_legend_handles),
+    loc="center", bbox_to_anchor=(0.55, 0.975),
+    handlelength=1.2, handletextpad=0.4, columnspacing=0.8,
+)
+
+fig2.suptitle("")
+plt.tight_layout(rect=[0, 0, 1, 0.98])
+fig2.subplots_adjust(wspace=0.32)
+
+out_pdf2 = "deep1b_speedup_breakdown.pdf"
+out_png2 = "deep1b_speedup_breakdown.png"
+fig2.savefig(out_pdf2, bbox_inches="tight")
+fig2.savefig(out_png2, dpi=360, bbox_inches="tight")
+print("Saved:", out_pdf2)
+print("Saved:", out_png2)

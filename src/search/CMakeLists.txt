@@ -51,6 +51,9 @@ target_link_libraries(server PRIVATE search_utils emvp_core)
 add_executable(verify verify.cpp)
 target_link_libraries(verify PRIVATE search_support)
 
+add_executable(eval_ogp eval_ogp.cpp)
+target_link_libraries(eval_ogp PRIVATE search_support)
+
 add_executable(chunked_correctness_test chunked_correctness_test.cpp)
 target_link_libraries(chunked_correctness_test PRIVATE search_support)
 
@@ -73,6 +76,7 @@ foreach(target
     client
     server
     verify
+    eval_ogp
     chunked_correctness_test)
   configure_search_target(${target})
 endforeach()

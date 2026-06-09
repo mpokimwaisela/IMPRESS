@@ -38,7 +38,7 @@ RESULTS = {
 
     "DEEP1B-10M": {
         "scatter": {
-            "IMPRESS":    (0.238297,  0.9991), # Good
+            "IMPRESS":    (0.203683,  0.9991), # Good
             "Compass":    (0.672, 0.9963), # Both Good, but comm cost: 384552764 bytes 
             "HE-cluster": (216, 0.9998), # measured locally (single-query) + 6.3 transmission of ciphertexts of 786601508 bytes 
             "Plaintext":  (0.0012, 0.9976),
@@ -50,20 +50,20 @@ RESULTS = {
 
     "TripClick": {
         "scatter": {
-            "IMPRESS":    (0.323332001,   0.2309), # Good number
-            "Compass":    (1.498,   0.2988), # Both Good, but without comm cost: 992894588 bytes 
+            "IMPRESS":    (0.238514,   0.298582), # Good number
+            "Compass":    (1.498,   0.3048), # Both Good, but without comm cost: 992894588 bytes 
             "HE-cluster": (507.0, 0.1317), # extrapolated from DEEP1B (compute scales as 2935*768/10000*96 = 2.35x; +15s comm @1Gbps)
-            "Plaintext":  (0.0033, 0.3019),
+            "Plaintext":  (0.0033, 0.3048),
         },
         "lines": { # Good numbers here from compass, as i use their embeddings
             "BM25":       0.276,
             "TF-IDF":     0.231,
-            "Bruteforce": 0.305,  
+            "Bruteforce": 0.3161,  
         },
     },
     "MS MARCO": {
         "scatter": {
-            "IMPRESS":    (0.704122,   0.223037), # Good
+            "IMPRESS":    (0.552142,   0.245737), # Good
             "Compass":    (1.798,   0.3288), # Good, but without comm cost: 1069854524 bytes
             "HE-cluster": (863.0, 0.1913), # extrapolated from DEEP1B (compute 4x at npc=10000,dim=384; +25s comm @1Gbps)
             "Plaintext":  (0.0026, 0.3313),
@@ -89,9 +89,9 @@ Y_AXIS = {
 
 # ---- styling: scatter techniques (Pareto curves) ----
 SCATTER_STYLE = {
-    "IMPRESS":    {"color": "#d1495b", "marker": "o", "label": "IMPRESS"},
-    "Compass":    {"color": "#2e86ab", "marker": "s", "label": "Compass"},
-    "HE-cluster": {"color": "#8ac926", "marker": "^", "label": "HE-cluster"},
+    "IMPRESS":    {"color": "#2e86ab", "marker": "o", "label": "IMPRESS"},
+    "Compass":    {"color": "#d1495b", "marker": "s", "label": "Compass"},
+    "HE-cluster": {"color": "#2a9d8f", "marker": "^", "label": "HE-cluster"},
     "Plaintext":  {"color": "#444444", "marker": "D", "label": "Plaintext"},
 }
 
@@ -113,9 +113,9 @@ for ax, dataset in zip(axes, DATASETS):
         style = SCATTER_STYLE[tech]
         ax.plot(
             lat, mrr,
-            marker=style["marker"], markersize=11, linestyle="none",
+            marker=style["marker"], markersize=12, linestyle="none",
             color=style["color"], label=style["label"],
-            markeredgecolor="white", markeredgewidth=1.0,
+            markeredgecolor="black", markeredgewidth=1.0,
         )
 
     # horizontal reference lines

@@ -18,7 +18,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.ticker import AutoMinorLocator
+from matplotlib.ticker import AutoMinorLocator, MaxNLocator
 
 
 TIME_UNIT_TO_MS = {"ns": 1e-6, "us": 1e-3, "ms": 1.0, "s": 1000.0}
@@ -26,8 +26,8 @@ TIME_UNIT_TO_MS = {"ns": 1e-6, "us": 1e-3, "ms": 1.0, "s": 1000.0}
 FAMILY_PRIME_NORMAL = "BM_PimPrimeSweepNormal"
 FAMILY_PRIME_RNS = "BM_PimPrimeSweepRns"
 
-COLOR_NAIVE = "#d1495b"
-COLOR_RNS = "#f4a261"
+COLOR_NAIVE = "#bdc9e1"
+COLOR_RNS = "#74a9cf"
 
 BAR_EDGE_LINEWIDTH = 1
 BAR_EDGE_COLOR = "black"
@@ -133,8 +133,8 @@ def format_prime_label(p: int) -> str:
 
 def plot_prime_sweep(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
     kernel_families = [
-        (FAMILY_PRIME_NORMAL, "Naive", COLOR_NAIVE),
-        (FAMILY_PRIME_RNS, "RNS", COLOR_RNS),
+        (FAMILY_PRIME_NORMAL, r"PIM$_{\mathrm{NAIVE}}$", COLOR_NAIVE),
+        (FAMILY_PRIME_RNS,    r"PIM$_{\mathrm{RNS}}$",   COLOR_RNS),
     ]
 
     all_primes: set[int] = set()
@@ -152,28 +152,30 @@ def plot_prime_sweep(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
     primes = sorted(all_primes)
     n_groups = len(primes)
     n_kernels = len(kernel_families)
-    bar_width = 0.3
+    slot_width = 0.3   # center-to-center spacing within a group
+    bar_gap = 0.03     # small gap between adjacent bars
+    bar_width = slot_width - bar_gap
     x = np.arange(n_groups, dtype=float)
 
-    heights_by_label: dict[str, list[float]] = {}
+    heights_by_family: dict[str, list[float]] = {}
     for ki, (fam_name, label, color) in enumerate(kernel_families):
         by_prime: dict[int, Record] = {}
         for r in families.get(fam_name, []):
             p = r.m("prime")
             if math.isfinite(p):
                 by_prime[int(p)] = r
-        kernel_ms = [by_prime[p].m("kernel_ms") if p in by_prime else math.nan
-                     for p in primes]
-        heights_by_label[label] = kernel_ms
-        if not any(math.isfinite(v) for v in kernel_ms):
+        total_ms = [by_prime[p].time_ms if p in by_prime else math.nan
+                    for p in primes]
+        heights_by_family[fam_name] = total_ms
+        if not any(math.isfinite(v) for v in total_ms):
             continue
-        offset = (ki - (n_kernels - 1) / 2.0) * bar_width
-        ax.bar(x + offset, kernel_ms, bar_width, color=color,
+        offset = (ki - (n_kernels - 1) / 2.0) * slot_width
+        ax.bar(x + offset, total_ms, bar_width, color=color,
                edgecolor=BAR_EDGE_COLOR, linewidth=BAR_EDGE_LINEWIDTH, label=label)
 
     # Speedup indicator: vertical arrow from RNS top to Naive top per group.
-    naive_h = heights_by_label.get("Naive", [])
-    rns_h = heights_by_label.get("RNS", [])
+    naive_h = heights_by_family.get(FAMILY_PRIME_NORMAL, [])
+    rns_h = heights_by_family.get(FAMILY_PRIME_RNS, [])
     for i in range(n_groups):
         if i >= len(naive_h) or i >= len(rns_h):
             continue
@@ -197,14 +199,16 @@ def plot_prime_sweep(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
     ax.set_xticks(x)
     ax.set_xticklabels([format_prime_label(p) for p in primes])
     ax.set_xlabel("Prime modulus $p$")
-    ax.set_ylabel("Kernel Time (ms)")
+    ax.set_ylabel("Total Time (ms)")
     ax.grid(True, which="major", linestyle="--", alpha=0.5)
     ax.set_axisbelow(True)
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 5, 10]))
     ax.yaxis.set_minor_locator(AutoMinorLocator(2))
     ax.set_ylim(bottom=0)
-    ax.legend(loc="upper left", frameon=False, ncol=2,
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02),
+              frameon=False, ncol=2,
               handlelength=1.4, handletextpad=0.5, columnspacing=1.2,
-              borderaxespad=0.4)
+              borderaxespad=0.0)
 
 
 def parse_args() -> argparse.Namespace:

@@ -309,6 +309,7 @@ int main(int argc, char** argv) {
   int max_queries = -1;
   int max_corpus = -1;
   int voting_neighbors = 60;
+  HnswMetric router_metric = HnswMetric::kInnerProduct;  // ip; pass l2 for deep1b
   int chunk_B = 0;
   uint32_t prime = 65537;
   int decode_replay_iterations = 100;
@@ -344,6 +345,7 @@ int main(int argc, char** argv) {
     else if (arg == "--max-queries" && i + 1 < argc)      max_queries = std::stoi(argv[++i]);
     else if (arg == "--max-corpus" && i + 1 < argc)       max_corpus = std::stoi(argv[++i]);
     else if (arg == "--voting-neighbors" && i + 1 < argc) voting_neighbors = std::stoi(argv[++i]);
+    else if (arg == "--router-metric" && i + 1 < argc)    router_metric = ParseHnswMetric(argv[++i]);
     else if (arg == "--chunk-B" && i + 1 < argc)          chunk_B = std::stoi(argv[++i]);
     else if (arg == "--prime" && i + 1 < argc)            prime = static_cast<uint32_t>(std::stoul(argv[++i]));
     else if (arg == "--decode-replay-iterations" && i + 1 < argc)
@@ -801,7 +803,9 @@ int main(int argc, char** argv) {
             base + ".routing.hnsw",
             base + ".routing.hnsw.routing_index_partition",
             static_cast<int>(bs.D),
-            voting_neighbors);
+            voting_neighbors,
+            /*ef_search=*/200,
+            router_metric);
         if (static_cast<uint32_t>(ogp_router->num_clusters()) != bs.K) {
           throw std::runtime_error("OGP router shard count does not match state");
         }

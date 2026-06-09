@@ -102,7 +102,15 @@ int main(int argc, char** argv) {
   std::string partitioner = GetArg(argc, argv, "--partitioner", "kmeans");
   std::string gp_prefix   = GetArg(argc, argv, "--gp-prefix", "");
   int voting_neighbors    = std::stoi(GetArg(argc, argv, "--voting-neighbors", "60"));
-  int n_probe             = std::stoi(GetArg(argc, argv, "--n-probe", "1"));
+  int n_probe             = std::stoi(GetArg(argc, argv, "--n-probe", "4"));
+  // Router metric; must match the gp-ann build: ip for ms_marco/tripclick,
+  // l2 for deep1b-*.
+  HnswMetric router_metric =
+      ParseHnswMetric(GetArg(argc, argv, "--router-metric", "ip"));
+  const std::string vote_str = GetArg(argc, argv, "--vote", "min");
+  VoteMode vote_mode = ParseVoteMode(vote_str);
+  double alpha = std::stod(GetArg(argc, argv, "--alpha", "1"));
+  double beta = std::stod(GetArg(argc, argv, "--beta", "1"));
   std::string overlap_str = GetArg(argc, argv, "--overlap", "");
   uint32_t prime  = static_cast<uint32_t>(
       std::stoul(GetArg(argc, argv, "--prime", "65537")));
@@ -116,7 +124,10 @@ int main(int argc, char** argv) {
               << "[--mrr-k N] [--max-corpus N] [--max-queries N] [--seed N] "
               << "[--partitioner kmeans|graph|ogp] [--gp-prefix PATH] "
               << "[--n-probe N] "
-              << "[--voting-neighbors N] [--prime P] [--chunk-B N]\n";
+              << "[--voting-neighbors N] [--prime P] [--chunk-B N] "
+              << "[--router-metric ip|l2] "
+              << "[--vote min|freq|weighted|weighted-norm|combined] "
+              << "[--alpha F] [--beta F]\n";
     return 1;
   }
   if (prime < 3u || chunk_B < 0 || n_probe <= 0) {
@@ -245,7 +256,12 @@ int main(int argc, char** argv) {
     auto router = std::make_shared<HnswRouter>(hnsw_file,
                                                routing_partition_file,
                                                dim,
-                                               voting_neighbors);
+                                               voting_neighbors,
+                                               /*ef_search=*/200,
+                                               router_metric,
+                                               vote_mode,
+                                               alpha,
+                                               beta);
     train_ms = timer.ElapsedMs();
     std::cout << "GP partition + HNSW router: shards=" << n_clusters
               << " load=" << train_ms << " ms\n";
@@ -289,7 +305,12 @@ int main(int argc, char** argv) {
     auto router = std::make_shared<HnswRouter>(hnsw_file,
                                                routing_partition_file,
                                                dim,
-                                               voting_neighbors);
+                                               voting_neighbors,
+                                               /*ef_search=*/200,
+                                               router_metric,
+                                               vote_mode,
+                                               alpha,
+                                               beta);
     train_ms = timer.ElapsedMs();
     const double duplication =
         static_cast<double>(oc.total_assignments()) / n_samples;
@@ -307,6 +328,15 @@ int main(int argc, char** argv) {
   if (use_qrels) std::cout << "  qrels=" << qrels.size();
   std::cout << "  partitioner=" << partitioner
             << "  n_probe=" << n_probe << "  k=" << k << "\n";
+  if (partitioner == "graph" || partitioner == "ogp") {
+    std::cout << "Router: vote=" << vote_str;
+    if (vote_mode == VoteMode::kWeighted ||
+        vote_mode == VoteMode::kWeightedNormalized ||
+        vote_mode == VoteMode::kCombined)
+      std::cout << "  alpha=" << alpha;
+    if (vote_mode == VoteMode::kCombined) std::cout << "  beta=" << beta;
+    std::cout << "\n";
+  }
 
   // 4. Build IMPRESS matrix
   timer.Reset();

@@ -62,9 +62,9 @@ FAMILY_PROFILE_FERMAT = "BM_PimKernelProfileFermat"
 FAMILY_PROFILE_RNS = "BM_PimKernelProfileRns"
 
 # Colour palette — matches plot_latency_vs_docs.py / plot_mrr_vs_latency.py
-COLOR_NAIVE = "#d1495b"   # red
-COLOR_FERMAT = "#2e86ab"  # blue
-COLOR_RNS = "#f4a261"     # orange
+COLOR_NAIVE = "#7570b3"   # red
+COLOR_FERMAT = "#1b9e77"  # blue
+COLOR_RNS = "#d95f02"     # teal
 COLOR_CPU = "#dfe3e8"     # light gray
 COLOR_PHASE_H2D = "#8ac926"  # green
 COLOR_PHASE_D2H = "#e9c46a"  # yellow
@@ -89,8 +89,13 @@ RNS_PHASE_COLORS = [COLOR_PHASE_H2D, COLOR_RNS, COLOR_PHASE_D2H]
 # Visual weight controls
 BAR_EDGE_LINEWIDTH = 0.75
 BAR_EDGE_COLOR = "white"
-LINE_PLOT_LINEWIDTH = 2.0
+LINE_PLOT_LINEWIDTH = 2.8
 MARKER_SIZE = 6
+
+# Uniform solid line style across variants (diverging colors disambiguate).
+LINESTYLE_NAIVE = "-"
+LINESTYLE_FERMAT = "-"
+LINESTYLE_RNS = "-"
 MARKER_EDGE_WIDTH = 0.8
 MARKER_EDGE_COLOR = "white"
 BAR_ALPHA = 1
@@ -276,15 +281,15 @@ def align_y_axes(ax_left: plt.Axes, ax_right: plt.Axes, n_ticks: int = 6) -> Non
 # ---------------------------------------------------------------------------
 def plot_tasklets(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
     kernel_families = [
-        (FAMILY_TASKLET_NORMAL, "Naive", COLOR_NAIVE, "o"),
-        (FAMILY_TASKLET_FERMAT, "Fermat", COLOR_FERMAT, "D"),
-        (FAMILY_TASKLET_RNS, "RNS", COLOR_RNS, "s"),
+        (FAMILY_TASKLET_NORMAL, r"PIM$_{\mathrm{NAIVE}}$",  COLOR_NAIVE,  "o", LINESTYLE_NAIVE),
+        (FAMILY_TASKLET_FERMAT, r"PIM$_{\mathrm{FERMAT}}$", COLOR_FERMAT, "D", LINESTYLE_FERMAT),
+        (FAMILY_TASKLET_RNS,    r"PIM$_{\mathrm{RNS}}$",    COLOR_RNS,    "s", LINESTYLE_RNS),
     ]
 
     # Only plot these tasklet counts
     allowed_tasklets = {1, 2, 4, 8, 16}
     all_tasklets: set[int] = set()
-    for fam_name, _, _, _ in kernel_families:
+    for fam_name, _, _, _, _ in kernel_families:
         for r in families.get(fam_name, []):
             t = r.m("tasklets")
             if math.isfinite(t) and int(t) in allowed_tasklets:
@@ -296,13 +301,13 @@ def plot_tasklets(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
 
     x = np.arange(len(tasklets), dtype=float)
 
-    for fam_name, label, color, marker in kernel_families:
+    for fam_name, label, color, marker, linestyle in kernel_families:
         by_tasklet = indexed(families.get(fam_name, []), "tasklets")
         kernel_ms = [by_tasklet[float(t)].m("kernel_ms") if float(t) in by_tasklet else math.nan
                      for t in tasklets]
         ax.plot(x, kernel_ms, color=color, marker=marker, markersize=MARKER_SIZE + 1,
                 markeredgecolor=MARKER_EDGE_COLOR, markeredgewidth=MARKER_EDGE_WIDTH,
-                linewidth=LINE_PLOT_LINEWIDTH, label=label)
+                linewidth=LINE_PLOT_LINEWIDTH, linestyle=linestyle, label=label)
 
     ax.set_xticks(x)
     ax.set_xticklabels([str(t) for t in tasklets])
@@ -337,9 +342,9 @@ def plot_kernel_efficiency(ax: plt.Axes, families: dict[str, list[Record]]) -> N
     the DPU kernel itself observed.
     """
     kernel_sources = [
-        (FAMILY_PROFILE_NORMAL, "Naive", COLOR_NAIVE),
-        (FAMILY_PROFILE_FERMAT, "Fermat", COLOR_FERMAT),
-        (FAMILY_PROFILE_RNS, "RNS", COLOR_RNS),
+        (FAMILY_PROFILE_NORMAL, r"PIM$_{\mathrm{NAIVE}}$",  COLOR_NAIVE),
+        (FAMILY_PROFILE_FERMAT, r"PIM$_{\mathrm{FERMAT}}$", COLOR_FERMAT),
+        (FAMILY_PROFILE_RNS,    r"PIM$_{\mathrm{RNS}}$",    COLOR_RNS),
     ]
 
     records: list[Record | None] = []
@@ -438,13 +443,13 @@ def _draw_stacked_bars(ax: plt.Axes, x_positions: np.ndarray, records: list[Reco
 
 def plot_dpu_breakdown(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
     kernel_families = [
-        (FAMILY_DPU_SCALE_NORMAL, "Naive", COLOR_NAIVE, "o"),
-        (FAMILY_DPU_SCALE, "Fermat", COLOR_FERMAT, "D"),
-        (FAMILY_DPU_SCALE_RNS, "RNS", COLOR_RNS, "s"),
+        (FAMILY_DPU_SCALE_NORMAL, r"PIM$_{\mathrm{NAIVE}}$",  COLOR_NAIVE,  "o", LINESTYLE_NAIVE),
+        (FAMILY_DPU_SCALE,        r"PIM$_{\mathrm{FERMAT}}$", COLOR_FERMAT, "D", LINESTYLE_FERMAT),
+        (FAMILY_DPU_SCALE_RNS,    r"PIM$_{\mathrm{RNS}}$",    COLOR_RNS,    "s", LINESTYLE_RNS),
     ]
 
     all_dpus: set[int] = set()
-    for fam_name, _, _, _ in kernel_families:
+    for fam_name, _, _, _, _ in kernel_families:
         for r in families.get(fam_name, []):
             d = r.m("nr_dpus")
             if math.isfinite(d):
@@ -457,7 +462,7 @@ def plot_dpu_breakdown(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
     dpus = sorted(all_dpus)
     x = np.arange(len(dpus), dtype=float)
 
-    for fam_name, label, color, marker in kernel_families:
+    for fam_name, label, color, marker, linestyle in kernel_families:
         by_dpu = indexed(families.get(fam_name, []), "nr_dpus")
         kernel_ms = [by_dpu[float(d)].m("kernel_ms") if float(d) in by_dpu else math.nan
                      for d in dpus]
@@ -465,7 +470,7 @@ def plot_dpu_breakdown(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
             continue
         ax.plot(x, kernel_ms, color=color, marker=marker, markersize=MARKER_SIZE + 1,
                 markeredgecolor=MARKER_EDGE_COLOR, markeredgewidth=MARKER_EDGE_WIDTH,
-                linewidth=LINE_PLOT_LINEWIDTH, label=label)
+                linewidth=LINE_PLOT_LINEWIDTH, linestyle=linestyle, label=label)
 
     ax.set_xticks(x)
     ax.set_xticklabels([str(d) for d in dpus])
