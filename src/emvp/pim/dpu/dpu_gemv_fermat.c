@@ -15,12 +15,10 @@ BARRIER_INIT(global_barrier, NR_TASKLETS);
 #define PACKETS_PER_TILE 128u
 #endif
 
-/* sizeof(T) == 4 bytes == 1 << 2; use shifts instead of multiply/divide */
 #define T_BYTES_LOG2 2u
 
 #define FERMAT_P 65537u
 
-/* Compile-time log2 for power-of-2 NR_TASKLETS (avoids a 32-bit division) */
 #if NR_TASKLETS == 1
 #define NR_TASKLETS_LOG2 0u
 #elif NR_TASKLETS == 2
@@ -38,23 +36,6 @@ static inline uint32_t div_ceil_u32(uint32_t num, uint32_t den)
     return (num + den - 1u) / den;
 }
 
-/* 16×16 byte-lane partial-product accumulation.
- *
- * The header macros __builtin_mul_*_*_rrr declare outputs as "=r" (no
- * early-clobber), so when inlined into a hot loop the register allocator
- * can place the destination on the same register as one of the sources,
- * corrupting subsequent multiplies. We bypass those macros and emit the
- * asm directly with "=&r" so the destination is guaranteed distinct from
- * the inputs. With early-clobber, this is safe to inline.
- *
- * Product = p00 + (p01 + p10) * 2^8 + p11 * 2^16.
- * Because 2^16 == -1 (mod 65537), defer only:
- *   lo += p00 + low8(mid) * 2^8
- *   hi += p11 + high(mid)
- * instead of materializing a 32-bit product for every MAC. */
-
-/* Fermat reduction: x mod 65537 using 2^16 ≡ −1 (mod p).
- * x = hi·65536 + lo  →  lo − hi (mod p).  One correction suffices. */
 static inline uint32_t fermat_reduce(uint32_t x)
 {
     uint32_t lo = x & 0xFFFFu;
@@ -85,10 +66,6 @@ static inline uint32_t fermat_add(uint32_t a, uint32_t b)
     return r;
 }
 
-/* Inputs are reduced modulo 65537, so the only value with bit 16 set is
- * 65536 == -1 (mod p). This handles the rare high-bit multiply without
- * paying for another byte-lane multiply. The return value may be 65537,
- * which is congruent to zero and is reduced by the final fermat_reduce. */
 static inline uint32_t fermat_mul_highbit(uint32_t a, uint32_t b)
 {
     return (a >> 16) ? (FERMAT_P - b) : (FERMAT_P - a);
@@ -116,13 +93,7 @@ static inline uint32_t fermat_mul_highbit(uint32_t a, uint32_t b)
         }                                                             \
     } while (0)
 
-/* Unguarded variant: requires both operands to fit in 16 bits. The caller
- * must have already ruled out the bit-16 case via a chunk-level prescan.
- *
- * Trailing asm barrier forces sum_lo / sum_mid / sum_hi to be re-materialized
- * in registers before the next ACCUM. Without it, the compiler reorders the
- * 8-element unrolled body to defer all mid-lane (p01 + p10) folds to the end,
- * which exceeds the register file and spills 4 values to the stack. */
+
 #define ACCUM_FERMAT_PRODUCT_FAST(sum_lo, sum_mid, sum_hi, aval, bval) \
     do                                                                \
     {                                                                 \
@@ -139,11 +110,7 @@ static inline uint32_t fermat_mul_highbit(uint32_t a, uint32_t b)
         __asm__ volatile("" : "+r"(sum_lo), "+r"(sum_mid), "+r"(sum_hi)); \
     } while (0)
 
-/* OR-reduce 8 consecutive elements (32 bytes) using 64-bit WRAM loads.
- * The DPU `ld` instruction loads 8 bytes in one cycle into a register pair,
- * halving the load count vs. four scalar lw's. cache_A and cache_B come
- * from mem_alloc and are 8-byte aligned, so the punned uint64_t access is
- * legal. */
+
 #define PRESCAN_OR8(acc_lo, acc_hi, ptr)                              \
     do                                                                \
     {                                                                 \
@@ -245,7 +212,7 @@ int main(void)
     uint32_t block_B_base = mram_base_addr_B + cur_blk * vector_block_bytes;
     uint32_t block_C_base = mram_base_addr_C + cur_blk * output_block_bytes;
 
-    /* ================================================================
+    /* 
      * Fermat-specialized GEMV kernel (p = 65537)
      *
      * - Split accumulation: three 32-bit accumulators track byte-lane
@@ -258,7 +225,7 @@ int main(void)
      * before adding it into acc32[r]. Unsigned underflow is not a valid
      * representation modulo 65537 because 2^32 ≡ 1, so wrapping would
      * shift the residue by one for each underflow.
-     * ================================================================ */
+     */
     while (work_remaining > 0u)
     {
         uint32_t tile_packets = PACKETS_PER_TILE;

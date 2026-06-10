@@ -6,45 +6,6 @@
 #include <sstream>
 #include <stdexcept>
 
-GraphPartitionAssignments GraphPartitionAssignments::LoadFromFile(
-    const std::string& path, int expected_n_points) {
-  std::ifstream in(path);
-  if (!in) {
-    throw std::runtime_error("GraphPartitionAssignments: cannot open " + path);
-  }
-
-  GraphPartitionAssignments out;
-  int v;
-  while (in >> v) {
-    out.assignments_.push_back(v);
-  }
-
-  if (out.assignments_.empty()) {
-    throw std::runtime_error(
-        "GraphPartitionAssignments: file is empty: " + path);
-  }
-  if (expected_n_points > 0 &&
-      static_cast<int>(out.assignments_.size()) != expected_n_points) {
-    throw std::runtime_error(
-        "GraphPartitionAssignments: expected " +
-        std::to_string(expected_n_points) + " entries, got " +
-        std::to_string(out.assignments_.size()));
-  }
-
-  int min_id = out.assignments_[0];
-  int max_id = out.assignments_[0];
-  for (int a : out.assignments_) {
-    if (a < min_id) min_id = a;
-    if (a > max_id) max_id = a;
-  }
-  if (min_id < 0) {
-    throw std::runtime_error(
-        "GraphPartitionAssignments: negative cluster ID in " + path);
-  }
-  out.num_clusters_ = max_id + 1;
-  return out;
-}
-
 OverlappingClusters OverlappingClusters::LoadFromFile(
     const std::string& path, int expected_n_points) {
   std::ifstream in(path);

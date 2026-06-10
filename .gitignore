@@ -4,5 +4,13 @@
 .vscode/
 .claude/
 **/benchmarks/
+!benchmarks/
+benchmarks/*
+!benchmarks/data/
+benchmarks/data/*
+!benchmarks/data/*.csv
+!benchmarks/plots/
+benchmarks/plots/*
+!benchmarks/plots/.gitkeep
 
 __pycache__/

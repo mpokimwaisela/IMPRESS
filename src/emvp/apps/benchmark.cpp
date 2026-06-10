@@ -1,10 +1,8 @@
 // Per-routine benchmarks for the SLSN MVP pipeline.
 //
-// Benchmarks for the PIM evaluation figure:
-//   (a) Tasklet scaling:  BM_PimTaskletScale{Fermat,Normal,Rns}
-//   (b) Kernel efficiency: BM_PimAnswerDbPreset{,Normal,Rns} + BM_AnswerDbPreset
-//   (c) DPU scaling:      BM_PimAnswerDpusScale, BM_PimAnswerDpusScaleRns
-//   (d) DB size:          BM_AnswerDbPreset (CPU) + BM_PimAnswerDbPreset{,Rns}
+// Benchmarks for the PIM evaluation figures:
+//   pim_evaluation:     BM_PimTaskletScale* and BM_PimAnswerDpusScale*
+//   pim_prime_sweep:    BM_PimPrimeSweep*
 //
 // Build:
 //   cmake -S src -B build -DENABLE_PIM=ON && cmake --build build -j --target slsn_mvp_bench
@@ -248,13 +246,6 @@ static const std::string kDpuBinaryNormal =
     std::string(DPU_BINARY_DIR) + "/dpu_gemv.bin";
 static const std::string kDpuBinaryRns =
     std::string(DPU_BINARY_DIR) + "/dpu_gemv_rns.bin";
-
-static const std::string kDpuBinaryFermatPerf =
-    std::string(DPU_BINARY_DIR) + "/dpu_gemv_fermat_perf.bin";
-static const std::string kDpuBinaryNormalPerf =
-    std::string(DPU_BINARY_DIR) + "/dpu_gemv_perf.bin";
-static const std::string kDpuBinaryRnsPerf =
-    std::string(DPU_BINARY_DIR) + "/dpu_gemv_rns_perf.bin";
 
 constexpr std::array<int, 6> kDefaultTaskletCounts{{1, 2, 4, 8, 12, 16}};
 
@@ -507,84 +498,5 @@ static void BM_PimTaskletScaleRns(benchmark::State& state) {
   state.counters["tasklets"] = static_cast<double>(tasklets);
 }
 BENCHMARK(BM_PimTaskletScaleRns)->Apply(ApplyTaskletScaleArgs);
-
-// ---------------------------------------------------------------------------
-// BM_PimKernelProfile{Normal,Fermat,Rns} – read PROF_* counters from the
-// perf-instrumented DPU kernels. One point at EMVP_BENCH_PROFILE_DB_GIB
-// (default 2 GiB) using all DPUs. Emits cycles/MAC and MRAM byte counters
-// so the host doesn't have to guess them from wall-clock time.
-// ---------------------------------------------------------------------------
-void RunPimProfileBenchmark(benchmark::State& state,
-                            const emvp::SlsnDerivedParams& d,
-                            const char* dpu_binary,
-                            int tasklets) {
-  try {
-    auto encoded_matrix =
-        emvp::GeneratePrimeFieldMatrix(d.m, d.n, kPrime, kSeed);
-    auto query_vec = emvp::RandomPrimeFieldVector(d.n, kPrime);
-
-    emvp::PimContext pim(ParseUintEnv("EMVP_BENCH_SIZE_DPUS", 0), dpu_binary);
-    pim.LoadMatrix(encoded_matrix, d.s, kPrime);
-
-    uint64_t total_kernel_ns = 0;
-    int64_t iterations = 0;
-    for (auto _ : state) {
-      const auto& response = pim.AnswerView(query_vec.data());
-      benchmark::DoNotOptimize(response.data());
-      benchmark::DoNotOptimize(response.size());
-      total_kernel_ns += pim.LastAnswerTiming().kernel_ns;
-      ++iterations;
-    }
-
-    const auto counters = pim.ReadProfileCounters(tasklets);
-    state.counters["cycles_dpu"] = static_cast<double>(counters.cycles);
-    state.counters["mram_read_bytes"] =
-        static_cast<double>(counters.mram_read_bytes);
-    state.counters["mram_write_bytes"] =
-        static_cast<double>(counters.mram_write_bytes);
-    state.counters["mac_count"] = static_cast<double>(counters.mac_count);
-    if (iterations > 0) {
-      state.counters["kernel_ms"] =
-          static_cast<double>(total_kernel_ns) / (1e6 * iterations);
-    }
-    state.counters["nr_dpus"] = static_cast<double>(pim.NumDpus());
-    ReportSizeCounters(state, d);
-  } catch (const std::exception& e) {
-    state.SkipWithError(e.what());
-  }
-}
-
-void ApplyProfileDbArgs(benchmark::internal::Benchmark* benchmark_def) {
-  const uint32_t db_gib = ParseUintEnv("EMVP_BENCH_PROFILE_DB_GIB", 2);
-  const uint32_t l_cols = ParseUintEnv("EMVP_BENCH_DB_L", kDefaultDbL);
-  const auto preset = MakeDbSizePreset(db_gib, l_cols);
-  benchmark_def->ArgNames({"m_rows", "l_cols"});
-  benchmark_def->Args({static_cast<int64_t>(preset.m_rows),
-                       static_cast<int64_t>(preset.l_cols)});
-}
-
-// Tasklet counts must match NR_TASKLETS used to build each *_perf.bin
-// (see src/emvp/CMakeLists.txt). Fermat is built with 12 because of its
-// WRAM footprint; the others use 16.
-static void BM_PimKernelProfileNormal(benchmark::State& state) {
-  const auto d = GetBenchParamsForDims(static_cast<uint32_t>(state.range(0)),
-                                       static_cast<uint32_t>(state.range(1)));
-  RunPimProfileBenchmark(state, d, kDpuBinaryNormalPerf.c_str(), 16);
-}
-BENCHMARK(BM_PimKernelProfileNormal)->Apply(ApplyProfileDbArgs);
-
-static void BM_PimKernelProfileFermat(benchmark::State& state) {
-  const auto d = GetBenchParamsForDims(static_cast<uint32_t>(state.range(0)),
-                                       static_cast<uint32_t>(state.range(1)));
-  RunPimProfileBenchmark(state, d, kDpuBinaryFermatPerf.c_str(), 12);
-}
-BENCHMARK(BM_PimKernelProfileFermat)->Apply(ApplyProfileDbArgs);
-
-static void BM_PimKernelProfileRns(benchmark::State& state) {
-  const auto d = GetBenchParamsForDims(static_cast<uint32_t>(state.range(0)),
-                                       static_cast<uint32_t>(state.range(1)));
-  RunPimProfileBenchmark(state, d, kDpuBinaryRnsPerf.c_str(), 16);
-}
-BENCHMARK(BM_PimKernelProfileRns)->Apply(ApplyProfileDbArgs);
 
 #endif  // ENABLE_PIM

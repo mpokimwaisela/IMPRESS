@@ -55,8 +55,8 @@ inline VoteMode ParseVoteMode(const std::string& s) {
 }
 
 // HNSW-based shard router. Loads an HNSW index and a routing-point->shard
-// partition produced offline by gp-ann's BuildGPIndex binary. Matches
-// CentroidIndex::Search signature so verify.cpp can swap routers at runtime.
+// partition produced offline by gp-ann's BuildGPIndex binary. Exposes a
+// Search(query, n_probe) interface returning the probed shard ids.
 class HnswRouter {
  public:
   HnswRouter(const std::string& hnsw_index_path,

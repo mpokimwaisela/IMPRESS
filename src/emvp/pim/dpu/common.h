@@ -6,9 +6,9 @@
 typedef uint32_t T;
 
 typedef struct {
-    uint8_t modulus;      // Small RNS modulus (< 256)
-    uint8_t reserved0;    // Reserved for future use / padding
-    uint16_t barrett_mu;  // floor(2^16 / modulus) for 16-bit Barrett reduction
+    uint8_t modulus;      
+    uint8_t reserved0;    
+    uint16_t barrett_mu;  
 } rns_modulus_info_t;
 
 typedef struct {

@@ -45,15 +45,10 @@ The demo exits with code `0` only when decoded output matches direct cleartext M
 ## Test
 
 ```bash
-cd /home/ubuntu/mpoki/IMPRESS
-ctest --test-dir build --output-on-failure
+./build/emvp/emvp_test
 ```
 
-Manual correctness binary:
-
-```bash
-./build/emvp/slsn_mvp_correctness
-```
+When PIM is enabled, the test also compares the PIM answer path.
 
 ## Benchmarks and Plots
 

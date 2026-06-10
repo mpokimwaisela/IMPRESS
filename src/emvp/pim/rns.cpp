@@ -17,7 +17,6 @@ namespace {
 
 static constexpr uint32_t kFermatP = 65537u;
 
-// Helper: get RNS moduli mode from environment variable
 RnsModuliMode GetRnsModuliMode() {
   const char* raw = std::getenv("EMVP_PIM_RNS_MODULI_MODE");
   if (raw == nullptr || raw[0] == '\0' || 
@@ -205,7 +204,6 @@ void ReconstructRnsBlockAvx2(uint32_t* dst_blk,
 }
 #endif
 
-// RnsBasisBuilder implementation
 
 RnsBasisBuilder::RnsBasisBuilder(RnsModuliMode mode) : mode_(mode) {}
 

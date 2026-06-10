@@ -343,6 +343,7 @@ void MatVecProduct(
         return;
     }
 
+// Apparently using fflas is very slow 10x slower than our custom implementation.
 #ifdef HAVE_FFLAS
     if (MatVecFFlasSupports(p)) {
         MatVecFFlas(mat, vec, result, rows, cols, p);
@@ -350,9 +351,9 @@ void MatVecProduct(
     }
 #endif
 
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
+// #if defined(_OPENMP) threading on the outer loop.
+// #pragma omp parallel for schedule(static)
+// #endif
     for (uint32_t row = 0; row < rows; ++row) {
         const uint32_t* row_ptr =
             mat + static_cast<size_t>(row) * static_cast<size_t>(cols);

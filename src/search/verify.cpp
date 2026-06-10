@@ -2,8 +2,7 @@
 #include "matrix_builder.h"
 #include "quantize.h"
 
-#include "balanced_kmeans.h"
-#include "centroid_index.h"
+#include "artifacts.h"
 #include "graph_partitioner.h"
 #include "hnsw_router.h"
 #include "search_utils.h"
@@ -18,11 +17,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
-#include <functional>
 #include <iostream>
 #include <memory>
-#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,52 +29,6 @@ std::string GetArg(int argc, char** argv, const std::string& key, const std::str
   for (int i = 1; i + 1 < argc; ++i)
     if (argv[i] == key) return argv[i + 1];
   return def;
-}
-
-// c = ceil-pow2(sqrt(N / D)).
-// At n_probe=1 this balances upload (c*D) against ranking (N/c) and lands
-// just above the s=1 -> s=2 crossover for EMVP at MSMARCO scale.
-int CeilPow2SqrtNOverD(int n_samples, int dim) {
-  if (n_samples <= 1 || dim <= 0) return 1;
-  const double s = std::sqrt(static_cast<double>(n_samples) /
-                             static_cast<double>(dim));
-  int target = static_cast<int>(std::ceil(s));
-  if (target < 1) target = 1;
-  int p = 1;
-  while (p < target) p <<= 1;
-  return p;
-}
-
-// Find files whose name is exactly `<stem>.k=<int>` + `suffix` in the directory
-// of `gp_prefix`. Returns sorted (k, path) pairs. Used to make --n-clusters
-// optional for graph/ogp: when only one variant exists on disk, auto-pick.
-std::vector<std::pair<int, std::filesystem::path>> DiscoverGPK(
-    const std::string& gp_prefix, const std::string& suffix) {
-  namespace fs = std::filesystem;
-  fs::path p(gp_prefix);
-  fs::path dir = p.parent_path();
-  if (dir.empty()) dir = ".";
-  const std::string stem = p.filename().string();
-  const std::string head = stem + ".k=";
-  std::vector<std::pair<int, fs::path>> out;
-  if (!fs::exists(dir)) return out;
-  for (const auto& entry : fs::directory_iterator(dir)) {
-    const std::string name = entry.path().filename().string();
-    if (name.rfind(head, 0) != 0) continue;
-    if (name.size() < head.size() + suffix.size() + 1) continue;
-    if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
-      continue;
-    const std::string k_str =
-        name.substr(head.size(), name.size() - head.size() - suffix.size());
-    if (k_str.empty() ||
-        !std::all_of(k_str.begin(), k_str.end(),
-                     [](unsigned char c) { return std::isdigit(c); })) {
-      continue;
-    }
-    out.emplace_back(std::stoi(k_str), entry.path());
-  }
-  std::sort(out.begin(), out.end());
-  return out;
 }
 
 }  // namespace
@@ -99,7 +49,6 @@ int main(int argc, char** argv) {
   int max_corpus   = std::stoi(GetArg(argc, argv, "--max-corpus", "500"));
   int max_queries  = std::stoi(GetArg(argc, argv, "--max-queries", "5"));
   int64_t seed     = std::stoll(GetArg(argc, argv, "--seed", "42"));
-  std::string partitioner = GetArg(argc, argv, "--partitioner", "kmeans");
   std::string gp_prefix   = GetArg(argc, argv, "--gp-prefix", "");
   int voting_neighbors    = std::stoi(GetArg(argc, argv, "--voting-neighbors", "60"));
   int n_probe             = std::stoi(GetArg(argc, argv, "--n-probe", "4"));
@@ -122,7 +71,7 @@ int main(int argc, char** argv) {
     std::cerr << "Usage: IMPRESS_verify --corpus <path> --queries <path> "
               << "[--qrels <path>] [--n-clusters N] [--k N] "
               << "[--mrr-k N] [--max-corpus N] [--max-queries N] [--seed N] "
-              << "[--partitioner kmeans|graph|ogp] [--gp-prefix PATH] "
+              << "--gp-prefix PATH --overlap F "
               << "[--n-probe N] "
               << "[--voting-neighbors N] [--prime P] [--chunk-B N] "
               << "[--router-metric ip|l2] "
@@ -136,20 +85,13 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  if (partitioner != "kmeans" && partitioner != "graph" &&
-      partitioner != "ogp") {
-    std::cerr << "Unknown --partitioner: " << partitioner
-              << " (expected kmeans|graph|ogp)\n";
-    return 1;
-  }
-  if ((partitioner == "graph" || partitioner == "ogp") && gp_prefix.empty()) {
-    std::cerr << "--partitioner " << partitioner
-              << " requires --gp-prefix <output-prefix> "
+  if (gp_prefix.empty()) {
+    std::cerr << "--gp-prefix <output-prefix> is required "
               << "(same one passed to BuildGPIndex)\n";
     return 1;
   }
-  if (partitioner == "ogp" && overlap_str.empty()) {
-    std::cerr << "--partitioner ogp requires --overlap <F> (same F passed to "
+  if (overlap_str.empty()) {
+    std::cerr << "--overlap <F> is required (same F passed to "
               << "BuildGPIndex --overlap)\n";
     return 1;
   }
@@ -169,148 +111,41 @@ int main(int argc, char** argv) {
   if (use_qrels) qrels = LoadQrelsInt(qrels_path, n_queries);
   const int rank_k = std::max(k, use_qrels ? mrr_k : k);
 
-  if (n_clusters <= 0 && partitioner == "kmeans") {
-    n_clusters = CeilPow2SqrtNOverD(n_samples, dim);
-  }
-
-  // 2. Partitioning + router. Three paths:
-  //    kmeans -> BalancedKMeans + CentroidIndex (centroid brute-force).
-  //    graph  -> load GP assignments + HNSW router from gp-ann artifacts.
-  //    ogp    -> load OGP clusters (overlap >0, points may live in multiple
-  //              shards) + HNSW router. Skips boundary-duplicate padding since
-  //              OGP already duplicates boundary points natively.
+  // 2. Partitioning + router (OGP): resolve the on-disk artifact, load its
+  //    overlapping clusters (points may live in multiple shards), and build the
+  //    HNSW router. OGP duplicates boundary points natively, so there's no
+  //    boundary-duplicate padding step later.
   Timer timer;
-  std::vector<int> assignments;              // kmeans/graph paths only
-  std::vector<std::vector<int>> ogp_clusters;  // ogp path only
-  std::vector<float> centroids;  // [n_clusters * dim], used by boundary-dup fill
-  std::function<std::vector<int>(const std::vector<float>&)> route;
+  std::vector<std::vector<int>> ogp_clusters;
+  std::shared_ptr<HnswRouter> router;
   double train_ms = 0.0;
 
-  if (partitioner == "kmeans") {
-    BalancedKMeansOptions bk_opts;
-    bk_opts.seed = seed;
-    BalancedKMeansResult bk =
-        BalancedKMeans(corpus, n_samples, dim, n_clusters, bk_opts);
-    train_ms = timer.ElapsedMs();
-    assignments = std::move(bk.assignments);
-    centroids = bk.centroids;
-    auto quantizer = std::make_shared<CentroidIndex>(n_clusters, dim);
-    quantizer->SetCentroids(bk.centroids);
-    std::cout << "Balanced k-means: clusters=" << n_clusters
-              << " cap=" << bk.max_cluster_size
-              << " train=" << train_ms << " ms\n";
-    route = [quantizer, n_probe](const std::vector<float>& q) {
-      return quantizer->Search(q, n_probe);
-    };
-  } else if (partitioner == "graph") {
-    if (n_clusters <= 0) {
-      auto cands = DiscoverGPK(gp_prefix, ".GP.assignments");
-      if (cands.empty()) {
-        std::cerr << "No GP index found at " << gp_prefix
-                  << ".k=*.GP.assignments\n";
-        return 1;
-      }
-      if (cands.size() > 1) {
-        std::cerr << "Multiple GP indexes under " << gp_prefix
-                  << "; pass --n-clusters to disambiguate. Found:";
-        for (auto& c : cands) std::cerr << " k=" << c.first;
-        std::cerr << "\n";
-        return 1;
-      }
-      n_clusters = cands.front().first;
-    }
-    const std::string k_suffix = ".k=" + std::to_string(n_clusters) + ".GP";
-    const std::string assignments_file = gp_prefix + k_suffix + ".assignments";
-    const std::string hnsw_file = gp_prefix + k_suffix + ".routing.hnsw";
-    const std::string routing_partition_file =
-        hnsw_file + ".routing_index_partition";
-
-    auto gp = GraphPartitionAssignments::LoadFromFile(assignments_file,
-                                                      n_samples);
-    if (gp.num_clusters() != n_clusters) {
-      std::cerr << "GP assignments num_clusters=" << gp.num_clusters()
-                << " does not match k=" << n_clusters << " from filename\n";
+  {
+    IMPRESS::OgpArtifact artifact;
+    try {
+      artifact = IMPRESS::ResolveOgpArtifact(gp_prefix, /*clusters_path=*/"",
+                                             n_clusters, overlap_str,
+                                             /*actual_shards_filter=*/-1);
+    } catch (const std::exception& ex) {
+      std::cerr << ex.what() << "\n";
       return 1;
     }
-    assignments = gp.assignments();
+    const int requested_k = artifact.requested_k;
 
-    // Compute centroids from the partition (mean of each cluster's vectors).
-    // Used only by boundary-duplicate fill; the router itself uses HNSW.
-    centroids.assign(static_cast<size_t>(n_clusters) * dim, 0.0f);
-    std::vector<int> counts(n_clusters, 0);
-    for (int v = 0; v < n_samples; ++v) {
-      const int c = assignments[v];
-      if (c < 0 || c >= n_clusters) continue;
-      float* dst = centroids.data() + static_cast<size_t>(c) * dim;
-      const float* src = corpus.data() + static_cast<size_t>(v) * dim;
-      for (int d = 0; d < dim; ++d) dst[d] += src[d];
-      counts[c]++;
-    }
-    for (int c = 0; c < n_clusters; ++c) {
-      if (counts[c] == 0) continue;
-      const float inv = 1.0f / static_cast<float>(counts[c]);
-      float* dst = centroids.data() + static_cast<size_t>(c) * dim;
-      for (int d = 0; d < dim; ++d) dst[d] *= inv;
-    }
-
-    auto router = std::make_shared<HnswRouter>(hnsw_file,
-                                               routing_partition_file,
-                                               dim,
-                                               voting_neighbors,
-                                               /*ef_search=*/200,
-                                               router_metric,
-                                               vote_mode,
-                                               alpha,
-                                               beta);
-    train_ms = timer.ElapsedMs();
-    std::cout << "GP partition + HNSW router: shards=" << n_clusters
-              << " load=" << train_ms << " ms\n";
-    route = [router, n_probe](const std::vector<float>& q) {
-      return router->Search(q, n_probe);
-    };
-  } else {
-    // ogp: overlapping clusters. The filename uses the *requested* k; OGP
-    // silently rescales shard count to fit (1+overlap)*N assignments at the
-    // same max_cluster_size, so the actual shard count is read from the file.
-    const std::string ogp_suffix = ".OGP.o=" + overlap_str + ".clusters";
-    if (n_clusters <= 0) {
-      auto cands = DiscoverGPK(gp_prefix, ogp_suffix);
-      if (cands.empty()) {
-        std::cerr << "No OGP index found at " << gp_prefix
-                  << ".k=*" << ogp_suffix << "\n";
-        return 1;
-      }
-      if (cands.size() > 1) {
-        std::cerr << "Multiple OGP indexes under " << gp_prefix
-                  << " for overlap=" << overlap_str
-                  << "; pass --n-clusters to disambiguate. Found:";
-        for (auto& c : cands) std::cerr << " k=" << c.first;
-        std::cerr << "\n";
-        return 1;
-      }
-      n_clusters = cands.front().first;
-    }
-    const std::string k_suffix = ".k=" + std::to_string(n_clusters) +
-                                 ".OGP.o=" + overlap_str;
-    const std::string clusters_file = gp_prefix + k_suffix + ".clusters";
-    const std::string hnsw_file = gp_prefix + k_suffix + ".routing.hnsw";
-    const std::string routing_partition_file =
-        hnsw_file + ".routing_index_partition";
-
-    auto oc = OverlappingClusters::LoadFromFile(clusters_file, n_samples);
-    const int requested_k = n_clusters;
+    auto oc = OverlappingClusters::LoadFromFile(artifact.clusters_path,
+                                                n_samples);
     n_clusters = oc.num_clusters();  // actual shards, used downstream
     ogp_clusters = oc.clusters();
 
-    auto router = std::make_shared<HnswRouter>(hnsw_file,
-                                               routing_partition_file,
-                                               dim,
-                                               voting_neighbors,
-                                               /*ef_search=*/200,
-                                               router_metric,
-                                               vote_mode,
-                                               alpha,
-                                               beta);
+    router = std::make_shared<HnswRouter>(artifact.hnsw_path(),
+                                          artifact.routing_partition_path(),
+                                          dim,
+                                          voting_neighbors,
+                                          /*ef_search=*/200,
+                                          router_metric,
+                                          vote_mode,
+                                          alpha,
+                                          beta);
     train_ms = timer.ElapsedMs();
     const double duplication =
         static_cast<double>(oc.total_assignments()) / n_samples;
@@ -318,74 +153,44 @@ int main(int argc, char** argv) {
               << " (requested " << requested_k << ")"
               << " duplication=" << duplication
               << " load=" << train_ms << " ms\n";
-    route = [router, n_probe](const std::vector<float>& q) {
-      return router->Search(q, n_probe);
-    };
   }
 
   std::cout << "Corpus: " << n_samples << " x " << dim
             << "  Queries: " << n_queries << " x " << q_dim;
   if (use_qrels) std::cout << "  qrels=" << qrels.size();
-  std::cout << "  partitioner=" << partitioner
+  std::cout << "  partitioner=ogp"
             << "  n_probe=" << n_probe << "  k=" << k << "\n";
-  if (partitioner == "graph" || partitioner == "ogp") {
-    std::cout << "Router: vote=" << vote_str;
-    if (vote_mode == VoteMode::kWeighted ||
-        vote_mode == VoteMode::kWeightedNormalized ||
-        vote_mode == VoteMode::kCombined)
-      std::cout << "  alpha=" << alpha;
-    if (vote_mode == VoteMode::kCombined) std::cout << "  beta=" << beta;
-    std::cout << "\n";
-  }
+  std::cout << "Router: vote=" << vote_str;
+  if (vote_mode == VoteMode::kWeighted ||
+      vote_mode == VoteMode::kWeightedNormalized ||
+      vote_mode == VoteMode::kCombined)
+    std::cout << "  alpha=" << alpha;
+  if (vote_mode == VoteMode::kCombined) std::cout << "  beta=" << beta;
+  std::cout << "\n";
 
   // 4. Build IMPRESS matrix
   timer.Reset();
   IMPRESS::QuantParams qp{prime, IMPRESS::ComputeSafeScale(prime, dim)};
 
-  IMPRESS::MatrixData matrix;
-  if (partitioner == "ogp") {
-    matrix = IMPRESS::BuildMatrixFromClusters(
-        corpus.data(), n_samples, dim, ogp_clusters, qp);
-  } else {
-    matrix = IMPRESS::BuildMatrix(
-        corpus.data(), n_samples, dim, n_clusters, assignments, qp);
-  }
+  IMPRESS::MatrixData matrix = IMPRESS::BuildMatrixFromClusters(
+      corpus.data(), n_samples, dim, ogp_clusters, qp);
   const double build_ms = timer.ElapsedMs();
 
-  size_t pad_before = 0;
-  uint32_t min_sz = matrix.cluster_sizes.empty() ? 0 : matrix.M_max;
-  uint32_t max_sz = 0;
-  for (uint32_t c = 0; c < matrix.K; ++c) {
-    pad_before += (matrix.M_max - matrix.cluster_sizes[c]);
-    min_sz = std::min(min_sz, matrix.cluster_sizes[c]);
-    max_sz = std::max(max_sz, matrix.cluster_sizes[c]);
-  }
-  const double pad_pct = 100.0 * pad_before /
-      (static_cast<double>(matrix.M_max) * matrix.K);
+  const IMPRESS::ClusterStats stats =
+      IMPRESS::ComputeClusterStats(matrix.cluster_sizes, matrix.M_max);
+  const double pad_pct = stats.total_slots == 0
+      ? 0.0
+      : 100.0 * static_cast<double>(stats.padded_slots) /
+            static_cast<double>(stats.total_slots);
   std::cout << "Matrix: " << matrix.M_max << " x (" << matrix.K << " * "
             << matrix.D << " = " << matrix.K * matrix.D << ")"
-            << "  cluster_sz=[" << min_sz << "," << max_sz << "]"
+            << "  cluster_sz=[" << stats.min_size << "," << stats.max_size << "]"
             << "  pad=" << pad_pct << "%"
             << "  build=" << build_ms << " ms"
             << "  quant: p=" << qp.p << " S=" << qp.scale << "\n";
 
-  // OGP already duplicates boundary points natively. For kmeans/graph we fill
-  // pad rows with nearest-boundary duplicates; print only when something is
-  // filled.
-  if (partitioner != "ogp") {
-    timer.Reset();
-    IMPRESS::FillPaddingWithBoundaryDuplicates(
-        corpus.data(), n_samples, dim, centroids, assignments, matrix, qp);
-    size_t pad_after = 0;
-    for (uint32_t c = 0; c < matrix.K; ++c) {
-      pad_after += (matrix.M_max - matrix.effective_sizes[c]);
-    }
-    if (pad_before > pad_after) {
-      std::cout << "Boundary-duplicate fill: "
-                << (pad_before - pad_after) << "/" << pad_before
-                << " pad rows in " << timer.ElapsedMs() << " ms\n";
-    }
-  }
+  // OGP already duplicates boundary points natively, so no boundary-duplicate
+  // padding fill is needed here.
 
   // 5. EMVP setup. Chunked encryption keeps p small (no big NTT prime
   // required). Each chunk holds B clusters; server runs one combined mat-vec.
@@ -470,7 +275,7 @@ int main(int argc, char** argv) {
 
     // Probe clusters
     Timer locate_timer;
-    auto probe_clusters = route(q);
+    auto probe_clusters = router->Search(q, n_probe);
     double locate_ms = locate_timer.ElapsedMs();
     total_locate_ms += locate_ms;
 

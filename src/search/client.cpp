@@ -4,8 +4,6 @@
 #include "protocol.h"
 #include "quantize.h"
 
-#include "balanced_kmeans.h"
-#include "centroid_index.h"
 #include "graph_partitioner.h"
 #include "hnsw_router.h"
 #include "net_utils.h"
@@ -20,14 +18,9 @@
 #include "timing_utils.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <memory>
-#include <numeric>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -40,24 +33,21 @@
 namespace {
 
 using IMPRESS::BuildMetaFromState;
-using IMPRESS::BuildPlaintextMatrix;
 using IMPRESS::BuildState;
 using IMPRESS::ClusterStats;
 using IMPRESS::ComputeClusterStats;
 using IMPRESS::MatrixPathForState;
 using IMPRESS::LoadBuildState;
-using IMPRESS::LoadDecodeReplayDump;
 using IMPRESS::LoadMatrixPayload;
-using IMPRESS::MakeSlsnParams;
+using IMPRESS::OgpArtifact;
 using IMPRESS::PercentileMs;
+using IMPRESS::ResolveOgpArtifact;
 using IMPRESS::PrintSizeExpansion;
 using IMPRESS::RecvResult;
 using IMPRESS::SaveBuildState;
-using IMPRESS::SaveDecodeReplayDump;
 using IMPRESS::SaveMatrixPayload;
 using IMPRESS::SendSearch;
 using IMPRESS::SendUpload;
-using IMPRESS::SlsnParamsFromState;
 using IMPRESS::StageTotals;
 
 void ConfigureOpenMpThreads(int threads) {
@@ -87,201 +77,6 @@ void PrintClientStageTotals(const char* label, const StageTotals& totals) {
             << " ranking=" << totals.rank_ms << "\n";
 }
 
-struct OgpArtifact {
-  std::string base_path;
-  std::string clusters_path;
-  int requested_k = -1;
-  std::string overlap;
-  int actual_shards = -1;
-  int num_points = -1;
-};
-
-std::pair<int, int> ReadOgpClustersHeader(const std::string& path) {
-  std::ifstream in(path);
-  if (!in) {
-    throw std::runtime_error("Cannot open OGP clusters file: " + path);
-  }
-  int actual_shards = 0;
-  int num_points = 0;
-  if (!(in >> actual_shards >> num_points) ||
-      actual_shards <= 0 || num_points <= 0) {
-    throw std::runtime_error("Bad OGP clusters header: " + path);
-  }
-  return {actual_shards, num_points};
-}
-
-bool OverlapMatches(const std::string& artifact_overlap,
-                    const std::string& requested_overlap) {
-  if (requested_overlap.empty()) {
-    return true;
-  }
-  try {
-    return std::abs(std::stod(artifact_overlap) -
-                    std::stod(requested_overlap)) < 1e-12;
-  } catch (const std::exception&) {
-    return artifact_overlap == requested_overlap;
-  }
-}
-
-std::optional<OgpArtifact> ParseOgpClustersFilename(
-    const std::filesystem::path& path,
-    const std::string& gp_prefix,
-    int requested_k_filter,
-    const std::string& overlap_filter,
-    int actual_shards_filter) {
-  const std::filesystem::path prefix_path(gp_prefix);
-  const std::string prefix_name = prefix_path.filename().string();
-  const std::string filename = path.filename().string();
-  const std::string head = prefix_name + ".k=";
-  const std::string mid = ".OGP.o=";
-  const std::string tail = ".clusters";
-
-  if (filename.rfind(head, 0) != 0 ||
-      filename.size() <= head.size() + mid.size() + tail.size() ||
-      filename.compare(filename.size() - tail.size(), tail.size(), tail) != 0) {
-    return std::nullopt;
-  }
-
-  const size_t mid_pos = filename.find(mid, head.size());
-  if (mid_pos == std::string::npos) {
-    return std::nullopt;
-  }
-  const std::string k_str =
-      filename.substr(head.size(), mid_pos - head.size());
-  const std::string overlap =
-      filename.substr(mid_pos + mid.size(),
-                      filename.size() - tail.size() -
-                          (mid_pos + mid.size()));
-
-  int requested_k = -1;
-  try {
-    requested_k = std::stoi(k_str);
-  } catch (const std::exception&) {
-    return std::nullopt;
-  }
-  if (requested_k_filter > 0 && requested_k != requested_k_filter) {
-    return std::nullopt;
-  }
-  if (!OverlapMatches(overlap, overlap_filter)) {
-    return std::nullopt;
-  }
-
-  auto [actual_shards, num_points] = ReadOgpClustersHeader(path.string());
-  if (actual_shards_filter > 0 && actual_shards != actual_shards_filter) {
-    return std::nullopt;
-  }
-
-  OgpArtifact artifact;
-  artifact.clusters_path = path.string();
-  artifact.base_path =
-      (path.parent_path() /
-       filename.substr(0, filename.size() - tail.size())).string();
-  artifact.requested_k = requested_k;
-  artifact.overlap = overlap;
-  artifact.actual_shards = actual_shards;
-  artifact.num_points = num_points;
-  return artifact;
-}
-
-OgpArtifact ResolveOgpArtifact(const std::string& gp_prefix,
-                               const std::string& clusters_path,
-                               int requested_k_filter,
-                               const std::string& overlap_filter,
-                               int actual_shards_filter) {
-  if (!clusters_path.empty()) {
-    auto [actual_shards, num_points] = ReadOgpClustersHeader(clusters_path);
-    if (actual_shards_filter > 0 && actual_shards != actual_shards_filter) {
-      throw std::runtime_error(
-          "--ogp-clusters actual shard count does not match the state");
-    }
-    OgpArtifact artifact;
-    artifact.clusters_path = clusters_path;
-    const std::string tail = ".clusters";
-    artifact.base_path = clusters_path;
-    if (artifact.base_path.size() >= tail.size() &&
-        artifact.base_path.compare(artifact.base_path.size() - tail.size(),
-                                   tail.size(), tail) == 0) {
-      artifact.base_path.resize(artifact.base_path.size() - tail.size());
-    }
-    artifact.actual_shards = actual_shards;
-    artifact.num_points = num_points;
-    const std::string filename =
-        std::filesystem::path(clusters_path).filename().string();
-    const std::string k_marker = ".k=";
-    const std::string overlap_marker = ".OGP.o=";
-    const size_t k_pos = filename.find(k_marker);
-    const size_t overlap_pos = filename.find(overlap_marker);
-    if (k_pos != std::string::npos &&
-        overlap_pos != std::string::npos &&
-        overlap_pos > k_pos + k_marker.size()) {
-      try {
-        artifact.requested_k = std::stoi(
-            filename.substr(k_pos + k_marker.size(),
-                            overlap_pos - (k_pos + k_marker.size())));
-        artifact.overlap = filename.substr(
-            overlap_pos + overlap_marker.size(),
-            filename.size() - std::string(".clusters").size() -
-                (overlap_pos + overlap_marker.size()));
-      } catch (const std::exception&) {
-        artifact.requested_k = -1;
-        artifact.overlap.clear();
-      }
-    }
-    return artifact;
-  }
-
-  if (gp_prefix.empty()) {
-    throw std::runtime_error(
-        "OGP requires --gp-prefix or --ogp-clusters");
-  }
-
-  const std::filesystem::path prefix_path(gp_prefix);
-  const std::filesystem::path dir =
-      prefix_path.has_parent_path() ? prefix_path.parent_path()
-                                    : std::filesystem::path(".");
-  std::vector<OgpArtifact> matches;
-  for (const auto& entry : std::filesystem::directory_iterator(dir)) {
-    if (!entry.is_regular_file()) {
-      continue;
-    }
-    auto parsed = ParseOgpClustersFilename(entry.path(), gp_prefix,
-                                           requested_k_filter,
-                                           overlap_filter,
-                                           actual_shards_filter);
-    if (parsed.has_value()) {
-      matches.push_back(std::move(*parsed));
-    }
-  }
-
-  std::sort(matches.begin(), matches.end(),
-            [](const OgpArtifact& a, const OgpArtifact& b) {
-              if (a.actual_shards != b.actual_shards) {
-                return a.actual_shards < b.actual_shards;
-              }
-              return a.clusters_path < b.clusters_path;
-            });
-
-  if (matches.empty()) {
-    throw std::runtime_error("No matching OGP clusters file found for prefix: " +
-                             gp_prefix);
-  }
-  if (matches.size() > 1) {
-    std::string msg =
-        "Ambiguous OGP clusters for prefix " + gp_prefix +
-        "; pass --ogp-clusters, or use --n-clusters/--overlap as filters. "
-        "Matches:";
-    for (const auto& m : matches) {
-      msg += "\n  " + m.clusters_path +
-             " (requested_k=" + std::to_string(m.requested_k) +
-             ", overlap=" + m.overlap +
-             ", actual_shards=" + std::to_string(m.actual_shards) +
-             ", N=" + std::to_string(m.num_points) + ")";
-    }
-    throw std::runtime_error(msg);
-  }
-  return matches.front();
-}
-
 }  // namespace
 
 // ---- Main ------------------------------------------------------------------
@@ -294,11 +89,8 @@ int main(int argc, char** argv) {
   std::string corpus_path;
   std::string queries_path;
   std::string qrels_path;
-  std::string centroids_out;
-  std::string centroids_path;
   std::string state_path = "impress_state.bin";
   std::string payload_path;
-  std::string partitioner = "kmeans";
   std::string gp_prefix;
   std::string ogp_clusters_path;
   std::string overlap_str;
@@ -312,16 +104,10 @@ int main(int argc, char** argv) {
   HnswMetric router_metric = HnswMetric::kInnerProduct;  // ip; pass l2 for deep1b
   int chunk_B = 0;
   uint32_t prime = 65537;
-  int decode_replay_iterations = 100;
-  int dump_query_index = 0;
-  int dump_probe_index = 0;
   int threads = 0;
   int64_t seed = 42;
-  float max_imbalance = 0.05f;
   bool measure_recall = false;
   bool upload_after_build = true;
-  std::string decode_replay_dump_path;
-  std::string decode_replay_input_path;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -331,12 +117,9 @@ int main(int argc, char** argv) {
     else if (arg == "--corpus" && i + 1 < argc)           corpus_path = argv[++i];
     else if (arg == "--queries" && i + 1 < argc)          queries_path = argv[++i];
     else if (arg == "--qrels" && i + 1 < argc)            qrels_path = argv[++i];
-    else if (arg == "--centroids-out" && i + 1 < argc)    centroids_out = argv[++i];
-    else if (arg == "--centroids" && i + 1 < argc)        centroids_path = argv[++i];
     else if (arg == "--state" && i + 1 < argc)            state_path = argv[++i];
     else if ((arg == "--payload" || arg == "--payload-path") && i + 1 < argc)
                                                           payload_path = argv[++i];
-    else if (arg == "--partitioner" && i + 1 < argc)      partitioner = argv[++i];
     else if (arg == "--gp-prefix" && i + 1 < argc)        gp_prefix = argv[++i];
     else if (arg == "--ogp-clusters" && i + 1 < argc)     ogp_clusters_path = argv[++i];
     else if (arg == "--overlap" && i + 1 < argc)          overlap_str = argv[++i];
@@ -348,29 +131,14 @@ int main(int argc, char** argv) {
     else if (arg == "--router-metric" && i + 1 < argc)    router_metric = ParseHnswMetric(argv[++i]);
     else if (arg == "--chunk-B" && i + 1 < argc)          chunk_B = std::stoi(argv[++i]);
     else if (arg == "--prime" && i + 1 < argc)            prime = static_cast<uint32_t>(std::stoul(argv[++i]));
-    else if (arg == "--decode-replay-iterations" && i + 1 < argc)
-                                                          decode_replay_iterations = std::stoi(argv[++i]);
-    else if (arg == "--dump-query-index" && i + 1 < argc) dump_query_index = std::stoi(argv[++i]);
-    else if (arg == "--dump-probe-index" && i + 1 < argc) dump_probe_index = std::stoi(argv[++i]);
     else if (arg == "--threads" && i + 1 < argc)          threads = std::stoi(argv[++i]);
-    else if (arg == "--max-imbalance" && i + 1 < argc)    max_imbalance = std::stof(argv[++i]);
     else if (arg == "--seed" && i + 1 < argc)             seed = std::stoll(argv[++i]);
-    else if (arg == "--decode-replay-dump" && i + 1 < argc)
-                                                          decode_replay_dump_path = argv[++i];
-    else if (arg == "--decode-replay-input" && i + 1 < argc)
-                                                          decode_replay_input_path = argv[++i];
     else if (arg == "--measure-recall")                    measure_recall = true;
     else if (arg == "--no-upload" || arg == "--build-only") upload_after_build = false;
   }
 
   try {
     ConfigureOpenMpThreads(threads);
-    if (!ogp_clusters_path.empty() && partitioner == "kmeans") {
-      partitioner = "ogp";
-    }
-    if (partitioner != "kmeans" && partitioner != "ogp") {
-      throw std::runtime_error("--partitioner must be kmeans or ogp");
-    }
     if (prime < 3u || chunk_B < 0) {
       throw std::runtime_error("--prime must be >= 3 and --chunk-B must be >= 0");
     }
@@ -379,44 +147,34 @@ int main(int argc, char** argv) {
       if (corpus_path.empty())
         throw std::runtime_error("--mode build requires --corpus");
 
-      if (centroids_out.empty()) {
-        auto pos = corpus_path.find_last_of('/');
-        std::string dir = (pos != std::string::npos)
-                              ? corpus_path.substr(0, pos + 1) : "";
-        centroids_out = dir + "impress_centroids.f32";
+      OgpArtifact ogp_artifact =
+          ResolveOgpArtifact(gp_prefix, ogp_clusters_path,
+                             n_clusters, overlap_str, -1);
+      if (max_corpus > 0 && max_corpus != ogp_artifact.num_points) {
+        throw std::runtime_error(
+            "--max-corpus does not match the OGP clusters header; build a "
+            "matching partition for that corpus size");
       }
-
-      std::optional<OgpArtifact> ogp_artifact;
-      int effective_max_corpus = max_corpus;
-      if (partitioner == "ogp") {
-        ogp_artifact = ResolveOgpArtifact(gp_prefix, ogp_clusters_path,
-                                          n_clusters, overlap_str, -1);
-        if (max_corpus > 0 && max_corpus != ogp_artifact->num_points) {
-          throw std::runtime_error(
-              "--max-corpus does not match the OGP clusters header; build a "
-              "matching partition for that corpus size");
-        }
-        effective_max_corpus = ogp_artifact->num_points;
-        std::cout << "Resolved OGP artifact: " << ogp_artifact->clusters_path
-                  << " requested_k=" << ogp_artifact->requested_k
-                  << " overlap=" << ogp_artifact->overlap
-                  << " actual_shards=" << ogp_artifact->actual_shards
-                  << " N=" << ogp_artifact->num_points << "\n";
-      }
+      const int effective_max_corpus = ogp_artifact.num_points;
+      std::cout << "Resolved OGP artifact: " << ogp_artifact.clusters_path
+                << " requested_k=" << ogp_artifact.requested_k
+                << " overlap=" << ogp_artifact.overlap
+                << " actual_shards=" << ogp_artifact.actual_shards
+                << " N=" << ogp_artifact.num_points << "\n";
 
       // 1. Load corpus
       int n_samples = 0, dim = 0;
       auto corpus = LoadF32Matrix(corpus_path, &n_samples, &dim,
                                   effective_max_corpus);
 
-      if (partitioner == "ogp") {
+      {
         OverlappingClusters oc =
-            OverlappingClusters::LoadFromFile(ogp_artifact->clusters_path,
+            OverlappingClusters::LoadFromFile(ogp_artifact.clusters_path,
                                               n_samples);
         n_clusters = oc.num_clusters();
 
         std::cout << "Loaded OGP clusters: requested_k="
-                  << ogp_artifact->requested_k
+                  << ogp_artifact.requested_k
                   << " actual_shards=" << n_clusters
                   << " total_assignments=" << oc.total_assignments()
                   << " duplication="
@@ -533,116 +291,6 @@ int main(int argc, char** argv) {
         close(fd);
         std::cout << "Upload to server: " << timer.ElapsedMs() << " ms\n";
         std::cout << "Build complete.\n";
-
-      } else {
-      if (n_clusters <= 0) {
-        n_clusters = SqrtPow2Clusters(n_samples);
-        std::cout << "Auto clusters: sqrt(" << n_samples
-                  << ") floored to previous power of 2 -> " << n_clusters
-                  << "\n";
-      }
-
-      std::cout << "Corpus: " << n_samples << " x " << dim
-                << "  Clusters: " << n_clusters << "\n";
-
-      // 2. Balanced k-means (penalty-based BKM+ + greedy rebalance)
-      Timer timer;
-      BalancedKMeansOptions bk_opts;
-      bk_opts.eps = max_imbalance;
-      bk_opts.seed = seed;
-      bk_opts.verbose = true;
-      BalancedKMeansResult bk =
-          BalancedKMeans(corpus, n_samples, dim, n_clusters, bk_opts);
-      std::vector<int> assignments = std::move(bk.assignments);
-      std::cout << "Balanced k-means: " << timer.ElapsedMs() << " ms (cap="
-                << bk.max_cluster_size << ")\n";
-
-      CentroidIndex centroid_index(n_clusters, dim);
-      centroid_index.SetCentroids(bk.centroids);
-
-      WriteF32Matrix(centroids_out, centroid_index.centroids(), n_clusters, dim);
-      std::cout << "Saved centroids to " << centroids_out << "\n";
-
-      // 4. Build IMPRESS matrix (input vectors are assumed pre-normalized)
-      timer.Reset();
-      IMPRESS::QuantParams qp = IMPRESS::DefaultQuantParams(dim);
-      std::cout << "Quantization: p=" << qp.p << " S=" << qp.scale << "\n";
-
-      auto matrix = IMPRESS::BuildMatrix(
-          corpus.data(), n_samples, dim, n_clusters, assignments, qp);
-      std::cout << "IMPRESS matrix: " << matrix.M_max << " x ("
-                << matrix.K << " * " << matrix.D << ")\n";
-      const ClusterStats cluster_stats =
-          ComputeClusterStats(matrix.cluster_sizes, matrix.M_max);
-      std::cout << "Cluster stats: min=" << cluster_stats.min_size
-                << " mean=" << cluster_stats.mean_size
-                << " median=" << cluster_stats.median_size
-                << " p95=" << cluster_stats.p95_size
-                << " p99=" << cluster_stats.p99_size
-                << " max=" << cluster_stats.max_size << "\n";
-      std::cout << "Padding waste: used=" << cluster_stats.total_vectors
-                << " slots=" << cluster_stats.total_slots
-                << " padded=" << cluster_stats.padded_slots
-                << " overhead=" << cluster_stats.padding_overhead << "x\n";
-      std::cout << "BuildMatrix: " << timer.ElapsedMs() << " ms\n";
-
-      // 5. Derive EMVP parameters
-      const uint32_t K = matrix.K;
-      const uint32_t D = matrix.D;
-      const uint32_t M_max = matrix.M_max;
-      const uint32_t KD = K * D;
-      auto derived = emvp::GetSlsnParams(128.0, 1.25, KD, M_max);
-      std::cout << "EMVP params: l=" << derived.l << " k=" << derived.k
-                << " n=" << derived.n << " s=" << derived.s
-                << " b=" << derived.b << " m=" << derived.m << "\n";
-
-      // 6. Build the plaintext matrix. This reuses the IMPRESS buffer directly
-      // when derived.l == K*D.
-      emvp::Matrix plaintext_matrix =
-          BuildPlaintextMatrix(std::move(matrix), derived.l);
-
-      // 7. EMVP: KeyGen + matrix payload generation
-      timer.Reset();
-      emvp::SlsnParams params = MakeSlsnParams(qp.p, derived);
-      emvp::RingSlsnMVP mvp(params);
-      emvp::SecretKey sk = mvp.KeyGen(seed);
-      auto tdm_mask = mvp.GenerateTDM(sk);
-      auto payload = mvp.Encode(sk, plaintext_matrix, tdm_mask);
-      std::cout << "EMVP payload generation: " << timer.ElapsedMs() << " ms\n";
-
-      PrintSizeExpansion(std::cout, n_samples, dim, KD, M_max, payload);
-
-      // 8. Save build state
-      BuildState bs;
-      bs.seed = seed;
-      bs.p = qp.p;  bs.m = derived.m;  bs.n = derived.n;
-      bs.l = derived.l;  bs.k_crypto = derived.k;
-      bs.s = derived.s;  bs.b = derived.b;
-      bs.K = K;  bs.D = D;  bs.M_max = M_max;
-      bs.cluster_sizes = std::move(matrix.cluster_sizes);
-      bs.id_map_flat = std::move(matrix.id_map_flat);
-      bs.centroids = centroid_index.centroids();
-      SaveBuildState(state_path, bs);
-      std::cout << "Saved build state to " << state_path << "\n";
-      const std::string payload_path = MatrixPathForState(state_path);
-      SaveMatrixPayload(payload_path, payload);
-      std::cout << "Saved payload matrix to " << payload_path << "\n";
-
-      if (!upload_after_build) {
-        std::cout << "Build complete; upload skipped by --no-upload.\n";
-        return 0;
-      }
-
-      // 9. Upload to server
-      timer.Reset();
-      int fd = IMPRESS::ConnectTcp(host, port);
-      if (fd < 0) throw std::runtime_error("Failed to connect to server");
-
-      IMPRESS::Meta meta = BuildMetaFromState(bs);
-      SendUpload(fd, meta, payload);
-      close(fd);
-      std::cout << "Upload to server: " << timer.ElapsedMs() << " ms\n";
-      std::cout << "Build complete.\n";
       }
 
     } else if (mode == "upload") {
@@ -667,68 +315,6 @@ int main(int argc, char** argv) {
       std::cout << "Upload to server: " << timer.ElapsedMs() << " ms\n";
       std::cout << "Upload complete.\n";
 
-    } else if (mode == "decode-replay") {
-      if (state_path.empty()) {
-        throw std::runtime_error("--mode decode-replay requires --state");
-      }
-      if (decode_replay_input_path.empty()) {
-        throw std::runtime_error(
-            "--mode decode-replay requires --decode-replay-input");
-      }
-      if (decode_replay_iterations <= 0) {
-        throw std::runtime_error("--decode-replay-iterations must be > 0");
-      }
-
-      auto bs = LoadBuildState(state_path);
-      if (bs.protocol == BuildState::Protocol::kChunked) {
-        throw std::runtime_error(
-            "decode-replay currently supports only unchunked states");
-      }
-      emvp::SlsnParams params = SlsnParamsFromState(bs);
-      emvp::RingSlsnMVP mvp(params);
-      emvp::SecretKey sk = mvp.KeyGen(bs.seed);
-      auto dump = LoadDecodeReplayDump(decode_replay_input_path);
-
-      if (dump.response.size() < static_cast<size_t>(bs.s) * bs.m) {
-        throw std::runtime_error("Decode replay dump response is too short");
-      }
-      if (dump.aux.coeff.size() < bs.s || dump.aux.masks.size() < bs.m) {
-        throw std::runtime_error("Decode replay dump aux dimensions are invalid");
-      }
-
-      // Warm once before timing.
-      volatile uint64_t checksum_sink = 0;
-      {
-        auto warm = mvp.Decode(sk, dump.response, dump.aux);
-        if (!warm.empty()) {
-          checksum_sink += warm.front();
-          checksum_sink += warm.back();
-        }
-      }
-
-      std::vector<double> samples_ms;
-      samples_ms.reserve(static_cast<size_t>(decode_replay_iterations));
-      for (int it = 0; it < decode_replay_iterations; ++it) {
-        Timer timer;
-        auto decoded = mvp.Decode(sk, dump.response, dump.aux);
-        const double elapsed_ms = timer.ElapsedMs();
-        samples_ms.push_back(elapsed_ms);
-        if (!decoded.empty()) {
-          checksum_sink += decoded[static_cast<size_t>(it) % decoded.size()];
-        }
-      }
-
-      const double avg_ms =
-          std::accumulate(samples_ms.begin(), samples_ms.end(), 0.0) /
-          static_cast<double>(samples_ms.size());
-      std::cout << "Decode replay: query=" << dump.query_index
-                << " probe=" << dump.probe_index
-                << " iterations=" << decode_replay_iterations << "\n";
-      std::cout << "Decode replay stats(ms): avg=" << avg_ms
-                << " median=" << PercentileMs(samples_ms, 50.0)
-                << " p95=" << PercentileMs(samples_ms, 95.0) << "\n";
-      std::cout << "Decode replay checksum: " << checksum_sink << "\n";
-
     } else if (mode == "search") {
       if (state_path.empty())
         throw std::runtime_error("--mode search requires --state");
@@ -746,13 +332,18 @@ int main(int argc, char** argv) {
                 << "\n";
 
       // 2. Reconstruct the client-side cryptographic helper + SecretKey.
-      std::unique_ptr<emvp::RingSlsnMVP> mvp;
+      //    Only chunked (OGP) states are supported.
+      if (!chunked_state) {
+        throw std::runtime_error(
+            "Only chunked (OGP) states are supported; rebuild the index with "
+            "OGP");
+      }
+      if (bs.chunk_B == 0) {
+        throw std::runtime_error("Chunked state is missing chunk_B");
+      }
       std::unique_ptr<IMPRESS::ChunkedRingMVP> cmvp;
       emvp::SecretKey sk;
-      if (chunked_state) {
-        if (bs.chunk_B == 0) {
-          throw std::runtime_error("Chunked state is missing chunk_B");
-        }
+      {
         IMPRESS::ChunkedRingConfig cfg;
         cfg.p = bs.p;
         cfg.B = bs.chunk_B;
@@ -770,10 +361,6 @@ int main(int argc, char** argv) {
               "Chunked state does not match reconstructed ChunkedRingMVP");
         }
         sk = cmvp->KeyGen(bs.seed);
-      } else {
-        emvp::SlsnParams params = SlsnParamsFromState(bs);
-        mvp = std::make_unique<emvp::RingSlsnMVP>(params);
-        sk = mvp->KeyGen(bs.seed);
       }
 
       IMPRESS::QuantParams qp{
@@ -787,10 +374,9 @@ int main(int argc, char** argv) {
       if (max_queries > 0 && max_queries < n_queries_total)
         n_queries_total = max_queries;
 
-      // 4. Setup router.
-      std::unique_ptr<CentroidIndex> centroid_index;
+      // 4. Setup OGP router.
       std::unique_ptr<HnswRouter> ogp_router;
-      if (chunked_state) {
+      {
         OgpArtifact ogp_artifact =
             ResolveOgpArtifact(gp_prefix, ogp_clusters_path, n_clusters,
                                overlap_str, static_cast<int>(bs.K));
@@ -798,10 +384,9 @@ int main(int argc, char** argv) {
                   << ogp_artifact.clusters_path
                   << " actual_shards=" << ogp_artifact.actual_shards
                   << " N=" << ogp_artifact.num_points << "\n";
-        const std::string& base = ogp_artifact.base_path;
         ogp_router = std::make_unique<HnswRouter>(
-            base + ".routing.hnsw",
-            base + ".routing.hnsw.routing_index_partition",
+            ogp_artifact.hnsw_path(),
+            ogp_artifact.routing_partition_path(),
             static_cast<int>(bs.D),
             voting_neighbors,
             /*ef_search=*/200,
@@ -809,10 +394,6 @@ int main(int argc, char** argv) {
         if (static_cast<uint32_t>(ogp_router->num_clusters()) != bs.K) {
           throw std::runtime_error("OGP router shard count does not match state");
         }
-      } else {
-        centroid_index = std::make_unique<CentroidIndex>(
-            static_cast<int>(bs.K), static_cast<int>(bs.D));
-        centroid_index->SetCentroids(bs.centroids);
       }
 
       // 5. Optional: load truth for recall measurement
@@ -847,7 +428,6 @@ int main(int argc, char** argv) {
       double avg_total_ms = 0.0;
       std::vector<StageTotals> query_stage_totals;
       query_stage_totals.reserve(n_queries_total);
-      bool decode_replay_dump_saved = false;
 
       for (int qi = 0; qi < n_queries_total; ++qi) {
         Timer query_timer;
@@ -860,9 +440,7 @@ int main(int argc, char** argv) {
 
         // (b) Find probe clusters
         stage_timer.Reset();
-        std::vector<int> probe_clusters = chunked_state
-            ? ogp_router->Search(q, n_probe)
-            : centroid_index->Search(q, n_probe);
+        std::vector<int> probe_clusters = ogp_router->Search(q, n_probe);
         int actual_probes = static_cast<int>(probe_clusters.size());
         const double coarse_ms = stage_timer.ElapsedMs();
 
@@ -872,35 +450,18 @@ int main(int argc, char** argv) {
         const double quantize_ms = stage_timer.ElapsedMs();
 
         // (d) Build queries for each probed cluster
-        std::vector<std::vector<uint32_t>> extended_queries;
-        extended_queries.reserve(actual_probes);
         std::vector<emvp::SlsnQuery> search_queries;
         std::vector<emvp::SlsnAux>   aux_list;
         search_queries.reserve(actual_probes);
         aux_list.reserve(actual_probes);
-        double extend_ms = 0.0;
+        const double extend_ms = 0.0;  // OGP/chunked path does no query extend
         double query_build_ms = 0.0;
 
         stage_timer.Reset();
-        if (chunked_state) {
-          for (int c : probe_clusters) {
-            auto [query, aux] = cmvp->CombinedQuery(q_fp, c, q_dim, sk);
-            search_queries.push_back(std::move(query));
-            aux_list.push_back(std::move(aux));
-          }
-        } else {
-          for (int c : probe_clusters) {
-            stage_timer.Reset();
-            extended_queries.push_back(
-                IMPRESS::BuildExtendedQuery(q_fp, c, q_dim, bs.l));
-            extend_ms += stage_timer.ElapsedMs();
-          }
-          stage_timer.Reset();
-          for (auto& ext : extended_queries) {
-            auto [query, aux] = mvp->Query(sk, ext);
-            search_queries.push_back(std::move(query));
-            aux_list.push_back(std::move(aux));
-          }
+        for (int c : probe_clusters) {
+          auto [query, aux] = cmvp->CombinedQuery(q_fp, c, q_dim, sk);
+          search_queries.push_back(std::move(query));
+          aux_list.push_back(std::move(aux));
         }
         query_build_ms += stage_timer.ElapsedMs();
 
@@ -913,23 +474,6 @@ int main(int argc, char** argv) {
         stage_timer.Reset();
         auto result = RecvResult(fd, resp_size);
         const double recv_ms = stage_timer.ElapsedMs();
-
-        if (!decode_replay_dump_path.empty() && !decode_replay_dump_saved &&
-            qi == dump_query_index) {
-          if (dump_probe_index < 0 || dump_probe_index >= actual_probes) {
-            throw std::runtime_error("Requested dump probe index is out of range");
-          }
-          SaveDecodeReplayDump(
-              decode_replay_dump_path,
-              static_cast<uint32_t>(qi),
-              static_cast<uint32_t>(dump_probe_index),
-              result.ResponseData(dump_probe_index),
-              result.resp_size,
-              aux_list[static_cast<size_t>(dump_probe_index)]);
-          decode_replay_dump_saved = true;
-          std::cout << "Wrote decode replay dump: "
-                    << decode_replay_dump_path << "\n";
-        }
 
         // (g) Decode and extract scores — one Decode per probe
         stage_timer.Reset();
@@ -944,9 +488,8 @@ int main(int argc, char** argv) {
           std::vector<uint32_t> response_pi(resp_ptr,
                                             resp_ptr + result.resp_size);
           const int c = probe_clusters[pi];
-          std::vector<uint32_t> decoded = chunked_state
-              ? cmvp->Decode(response_pi, c, aux_list[pi], sk)
-              : mvp->Decode(sk, response_pi, aux_list[pi]);
+          std::vector<uint32_t> decoded =
+              cmvp->Decode(response_pi, c, aux_list[pi], sk);
 
           const uint32_t sz = bs.cluster_sizes[c];
           for (uint32_t row = 0; row < sz; ++row) {
@@ -1009,11 +552,6 @@ int main(int argc, char** argv) {
       }
 
       close(fd);
-
-      if (!decode_replay_dump_path.empty() && !decode_replay_dump_saved) {
-        throw std::runtime_error(
-            "Failed to save decode replay dump for the requested query/probe");
-      }
 
       if (n_queries_total > 0) {
         const double denom = static_cast<double>(n_queries_total);

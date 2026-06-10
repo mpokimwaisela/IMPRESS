@@ -47,25 +47,6 @@ std::vector<float> LoadF32Matrix(const std::string &path, int *out_rows, int *ou
   return data;
 }
 
-void WriteF32Matrix(const std::string &path,
-                    const std::vector<float> &data,
-                    int rows,
-                    int dim) {
-  std::ofstream out(path, std::ios::binary);
-  if (!out) {
-    throw std::runtime_error("Failed to open output: " + path);
-  }
-
-  int32_t rows32 = rows;
-  int32_t dim32 = dim;
-  out.write(reinterpret_cast<const char *>(&rows32), sizeof(rows32));
-  out.write(reinterpret_cast<const char *>(&dim32), sizeof(dim32));
-  out.write(reinterpret_cast<const char *>(data.data()),
-            static_cast<std::streamsize>(data.size() * sizeof(float)));
-  if (!out) {
-    throw std::runtime_error("Failed to write matrix: " + path);
-  }
-}
 
 std::vector<std::vector<int>> LoadQrelsInt(const std::string &path, int n_queries) {
   if (HasSuffix(path, ".ibin")) {

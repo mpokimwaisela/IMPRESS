@@ -149,10 +149,18 @@ bool HandleUpload(int fd, const ServerOptions& options, ServerState* state) {
   if (options.backend == AnswerBackend::kPim) {
     try {
       const auto preload_start = std::chrono::high_resolution_clock::now();
-      const char* binary_path =
-          options.pim_binary.empty() ? nullptr : options.pim_binary.c_str();
-      next_state.pim =
-          std::make_unique<emvp::PimContext>(options.pim_dpus, binary_path);
+      // Reuse the already-allocated DPU set across datasets; only the loaded
+      // matrix changes between uploads. Allocating a second PimContext while
+      // the previous one still owns the DPUs fails with a DPU allocation
+      // error, so move the existing context forward and just reload.
+      if (state->pim) {
+        next_state.pim = std::move(state->pim);
+      } else {
+        const char* binary_path =
+            options.pim_binary.empty() ? nullptr : options.pim_binary.c_str();
+        next_state.pim =
+            std::make_unique<emvp::PimContext>(options.pim_dpus, binary_path);
+      }
       next_state.pim->LoadMatrix(next_state.matrix_payload,
                                  next_state.meta.s,
                                  next_state.meta.p);
@@ -363,6 +371,7 @@ int main(int argc, char** argv) {
       std::cerr << "accept() failed\n";
       continue;
     }
+    IMPRESS::SetTcpNoDelay(client_fd);
     std::cout << "Client connected.\n";
 
     bool ok = true;

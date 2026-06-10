@@ -27,7 +27,6 @@ extern "C" {
 
 namespace emvp {
 
-// Type alias for compatibility with DPU-side struct
 using rns_modulus_info_t = RnsModulusInfo;
 
 static uint32_t ceil_div(uint32_t num, uint32_t den) {
@@ -107,52 +106,23 @@ static uint32_t round_up_multiple(uint32_t v, uint32_t mul) {
 
 static constexpr uint32_t kRnsPack8Rows = 8u;
 static constexpr uint32_t kRnsSeqreadAlignElems = 8u;
-static constexpr uint32_t kFermatPack8Rows = 8u;
 enum class KernelMode {
   kStandard = 0,
   kRnsPack8Seqread = 1,
-  kFermatPack8 = 2,
-  kFermatRowBlock = 3,
 };
 
 static bool IsRnsKernelBinary(const char *binary_path) {
   if (binary_path == nullptr) return false;
-  // A broad substring match covers the default binary plus the tasklet-sweep
-  // (_tN) and perf variants.
+
   return std::string(binary_path).find("dpu_gemv_rns") != std::string::npos;
-}
-
-static bool IsFermatPack8KernelBinary(const char *binary_path) {
-  if (binary_path == nullptr) return false;
-  return std::string(binary_path).find("dpu_gemv_fermat_pack8") !=
-         std::string::npos;
-}
-
-static bool IsFermatRowBlockKernelBinary(const char *binary_path) {
-  if (binary_path == nullptr) return false;
-  return std::string(binary_path).find("dpu_gemv_fermat_rowblock") !=
-         std::string::npos;
 }
 
 static bool IsRnsKernelMode(KernelMode mode) {
   return mode == KernelMode::kRnsPack8Seqread;
 }
 
-static bool UsesPlainU32Packing(KernelMode mode) {
-  return mode == KernelMode::kStandard || mode == KernelMode::kFermatPack8 ||
-         mode == KernelMode::kFermatRowBlock;
-}
-
 static bool UsesPack8RnsLayout(KernelMode mode) {
   return mode == KernelMode::kRnsPack8Seqread;
-}
-
-static bool UsesFermatPack8Layout(KernelMode mode) {
-  return mode == KernelMode::kFermatPack8;
-}
-
-static bool UsesFermatRowBlockLayout(KernelMode mode) {
-  return mode == KernelMode::kFermatRowBlock;
 }
 
 static uint32_t ColumnAlignElemsForMode(KernelMode mode) {
@@ -163,14 +133,8 @@ static uint32_t ColumnAlignElemsForMode(KernelMode mode) {
 }
 
 static uint32_t RowAlignElemsForMode(KernelMode mode) {
-  if (UsesFermatPack8Layout(mode)) {
-    return kFermatPack8Rows;
-  }
   if (UsesPack8RnsLayout(mode)) {
     return kRnsPack8Rows;
-  }
-  if (IsRnsKernelMode(mode)) {
-    return 8u;
   }
   return 8u / sizeof(uint32_t);
 }
@@ -178,12 +142,6 @@ static uint32_t RowAlignElemsForMode(KernelMode mode) {
 static KernelMode DetectKernelMode(const char *binary_path) {
   if (IsRnsKernelBinary(binary_path)) {
     return KernelMode::kRnsPack8Seqread;
-  }
-  if (IsFermatPack8KernelBinary(binary_path)) {
-    return KernelMode::kFermatPack8;
-  }
-  if (IsFermatRowBlockKernelBinary(binary_path)) {
-    return KernelMode::kFermatRowBlock;
   }
   return KernelMode::kStandard;
 }
@@ -483,86 +441,6 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
                              DPU_MRAM_HEAP_POINTER_NAME, 0,
                              impl_->bytes_A_per_dpu, DPU_XFER_DEFAULT));
-  } else if (UsesFermatRowBlockLayout(impl_->kernel_mode)) {
-    std::vector<uint32_t> packed_A(
-        static_cast<size_t>(impl_->nr_dpus) * elems_A, pad_value);
-
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-    for (uint32_t d = 0; d < impl_->nr_dpus; d++) {
-      const uint32_t global_row_start = d * rows_per_dpu;
-      const uint32_t local_rows =
-          (global_row_start < m) ? std::min(rows_per_dpu, m - global_row_start)
-                                 : 0u;
-      uint32_t *A_d = packed_A.data() + static_cast<size_t>(d) * elems_A;
-
-      for (uint32_t lr = 0; lr < local_rows; lr++) {
-        const uint32_t gr = global_row_start + lr;
-        uint32_t *dst_row =
-            A_d + static_cast<size_t>(lr) * s * n_size_pad;
-        for (uint32_t blk = 0; blk < s; blk++) {
-          const uint32_t *src = encoded_matrix.data.data() +
-                                static_cast<size_t>(blk) * m * b +
-                                static_cast<size_t>(gr) * b;
-          uint32_t *dst = dst_row + static_cast<size_t>(blk) * n_size_pad;
-          CopyU32Vectorized(dst, src, b);
-        }
-      }
-    }
-
-    i = 0;
-    DPU_FOREACH(impl_->dpu_set, dpu, i) {
-      DPU_ASSERT(dpu_prepare_xfer(dpu, packed_A.data() +
-                                           static_cast<size_t>(i) * elems_A));
-    }
-    DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
-                             DPU_MRAM_HEAP_POINTER_NAME, 0,
-                             impl_->bytes_A_per_dpu, DPU_XFER_DEFAULT));
-  } else if (UsesFermatPack8Layout(impl_->kernel_mode)) {
-    std::vector<uint32_t> packed_A(
-        static_cast<size_t>(impl_->nr_dpus) * elems_A, pad_value);
-
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-    for (uint32_t d = 0; d < impl_->nr_dpus; d++) {
-      const uint32_t global_row_start = d * rows_per_dpu;
-      const uint32_t local_rows =
-          (global_row_start < m) ? std::min(rows_per_dpu, m - global_row_start)
-                                 : 0u;
-      uint32_t *A_d = packed_A.data() + static_cast<size_t>(d) * elems_A;
-
-      for (uint32_t blk = 0; blk < s; blk++) {
-        uint32_t *dst_blk =
-            A_d + static_cast<size_t>(blk) * max_rows * n_size_pad;
-        const uint32_t *src_blk =
-            encoded_matrix.data.data() + static_cast<size_t>(blk) * m * b +
-            static_cast<size_t>(global_row_start) * b;
-
-        for (uint32_t lr = 0; lr < local_rows; lr++) {
-          const uint32_t *src = src_blk + static_cast<size_t>(lr) * b;
-          const uint32_t row_group = lr / kFermatPack8Rows;
-          const uint32_t lane = lr - row_group * kFermatPack8Rows;
-          uint32_t *dst_group =
-              dst_blk + static_cast<size_t>(row_group) * n_size_pad *
-                            kFermatPack8Rows;
-          for (uint32_t j = 0; j < b; ++j) {
-            dst_group[static_cast<size_t>(j) * kFermatPack8Rows + lane] =
-                src[j];
-          }
-        }
-      }
-    }
-
-    i = 0;
-    DPU_FOREACH(impl_->dpu_set, dpu, i) {
-      DPU_ASSERT(dpu_prepare_xfer(dpu, packed_A.data() +
-                                           static_cast<size_t>(i) * elems_A));
-    }
-    DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
-                             DPU_MRAM_HEAP_POINTER_NAME, 0,
-                             impl_->bytes_A_per_dpu, DPU_XFER_DEFAULT));
   } else {
     std::vector<uint32_t> packed_A(
         static_cast<size_t>(impl_->nr_dpus) * elems_A, pad_value);
@@ -680,7 +558,7 @@ void PimContext::RunAnswerImpl(const uint32_t *query_vec,
       }
     } else {
       uint32_t *packed_B = impl_->packed_B.data();
-      if (UsesPlainU32Packing(impl_->kernel_mode) && n_size_pad == b) {
+      if (n_size_pad == b) {
         CopyU32Vectorized(packed_B, query_vec, static_cast<size_t>(n_size_pad) * s);
         goto packed_query_ready;
       }
@@ -716,21 +594,6 @@ packed_query_ready:
     Profiler::ScopedTimer timer(impl_->profiler, kKernelStage);
     DPU_ASSERT(dpu_launch(impl_->dpu_set, DPU_SYNCHRONOUS));
   }
-
-#ifdef DPU_PROFILE_LOG
-  // Dump DPU logs (only useful with dpu_gemv_profile binary).
-  // Build with: cmake -DENABLE_PIM=ON -DDPU_PROFILE_LOG=ON ..
-  {
-    uint32_t log_i = 0;
-    struct dpu_set_t log_dpu;
-    DPU_FOREACH(impl_->dpu_set, log_dpu, log_i) {
-      if (log_i == 0) { // Print only DPU 0 to avoid flood; change to see all
-        fprintf(stderr, "===== DPU %u profiling log =====\n", log_i);
-        DPU_ASSERT(dpu_log_read(log_dpu, stderr));
-      }
-    }
-  }
-#endif
 
   // Read results from MRAM (after A + B) into reused buffer.
   uint32_t i = 0;
@@ -959,49 +822,6 @@ std::vector<uint32_t> PimContext::RnsModuli() const {
 uint32_t PimContext::NumDpus() const { return impl_->nr_dpus; }
 bool PimContext::IsLoaded() const { return impl_->matrix_loaded; }
 
-PimProfileCounters PimContext::ReadProfileCounters(uint32_t nr_tasklets) const {
-  PimProfileCounters out;
-  if (nr_tasklets == 0 || impl_->nr_dpus == 0) {
-    return out;
-  }
-
-  const size_t bytes = static_cast<size_t>(nr_tasklets) * sizeof(uint64_t);
-  std::vector<uint64_t> cycles(nr_tasklets);
-  std::vector<uint64_t> mram_r(nr_tasklets);
-  std::vector<uint64_t> mram_w(nr_tasklets);
-  std::vector<uint64_t> macs(nr_tasklets);
-
-  uint64_t sum_cycles = 0, sum_r = 0, sum_w = 0, sum_m = 0;
-
-  uint32_t di = 0;
-  struct dpu_set_t dpu;
-  DPU_FOREACH(impl_->dpu_set, dpu, di) {
-    DPU_ASSERT(dpu_copy_from(dpu, "PROF_cycles", 0, cycles.data(), bytes));
-    DPU_ASSERT(dpu_copy_from(dpu, "PROF_mram_read_bytes", 0, mram_r.data(), bytes));
-    DPU_ASSERT(dpu_copy_from(dpu, "PROF_mram_write_bytes", 0, mram_w.data(), bytes));
-    DPU_ASSERT(dpu_copy_from(dpu, "PROF_mac_count", 0, macs.data(), bytes));
-
-    uint64_t cmax = 0, racc = 0, wacc = 0, macc = 0;
-    for (uint32_t t = 0; t < nr_tasklets; ++t) {
-      if (cycles[t] > cmax) cmax = cycles[t];
-      racc += mram_r[t];
-      wacc += mram_w[t];
-      macc += macs[t];
-    }
-    sum_cycles += cmax;
-    sum_r += racc;
-    sum_w += wacc;
-    sum_m += macc;
-  }
-
-  const uint64_t n = static_cast<uint64_t>(impl_->nr_dpus);
-  out.cycles = sum_cycles / n;
-  out.mram_read_bytes = sum_r / n;
-  out.mram_write_bytes = sum_w / n;
-  out.mac_count = sum_m / n;
-  return out;
-}
-
 } // namespace emvp
 
 #else // !ENABLE_PIM
@@ -1042,7 +862,6 @@ bool PimContext::PackedResultMatches(const std::vector<uint32_t> &,
 
 PimAnswerTiming PimContext::LastAnswerTiming() const { return {}; }
 std::vector<uint32_t> PimContext::RnsModuli() const { return {}; }
-PimProfileCounters PimContext::ReadProfileCounters(uint32_t) const { return {}; }
 
 uint32_t PimContext::NumDpus() const { return 0; }
 bool PimContext::IsLoaded() const { return false; }

@@ -8,41 +8,6 @@
 
 namespace IMPRESS {
 
-emvp::SlsnParams MakeSlsnParams(uint32_t p,
-                                const emvp::SlsnDerivedParams& derived) {
-  emvp::SlsnParams params(p);
-  params.s = derived.s;
-  params.b = derived.b;
-  params.k = derived.k;
-  params.l = derived.l;
-  params.n = derived.n;
-  params.m = derived.m;
-  return params;
-}
-
-emvp::Matrix BuildPlaintextMatrix(MatrixData&& matrix,
-                                  uint32_t derived_l) {
-  const uint32_t kd = matrix.K * matrix.D;
-  if (derived_l < kd) {
-    throw std::invalid_argument("derived_l must be at least K*D");
-  }
-
-  if (derived_l == kd) {
-    return emvp::Matrix(matrix.M_max, derived_l,
-                        std::move(matrix.matrix_data));
-  }
-
-  emvp::Matrix plaintext(matrix.M_max, derived_l);
-  for (uint32_t row = 0; row < matrix.M_max; ++row) {
-    const size_t src = static_cast<size_t>(row) * kd;
-    const size_t dst = static_cast<size_t>(row) * derived_l;
-    std::memcpy(plaintext.data.data() + dst,
-                matrix.matrix_data.data() + src,
-                static_cast<size_t>(kd) * sizeof(uint32_t));
-  }
-  return plaintext;
-}
-
 void PrintSizeExpansion(std::ostream& out,
                         int n_samples,
                         int dim,

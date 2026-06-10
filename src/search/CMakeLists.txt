@@ -1,6 +1,4 @@
 set(SEARCH_CORE_SRCS
-  core/balanced_kmeans.cpp
-  core/centroid_index.cpp
   core/graph_partitioner.cpp
   core/hnsw_router.cpp
 )
@@ -27,7 +25,6 @@ target_include_directories(search_utils PUBLIC
 add_library(search_core STATIC ${SEARCH_CORE_SRCS})
 target_include_directories(search_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/core
-  ${CMAKE_CURRENT_SOURCE_DIR}/external
   PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/utils
 )

@@ -1,6 +1,13 @@
+import csv
+from pathlib import Path
+
 import matplotlib.pyplot as plt
-import numpy as np
 from matplotlib.ticker import AutoMinorLocator, MultipleLocator
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = SCRIPT_DIR.parent
+DATA_FILE = ROOT_DIR / "benchmarks" / "data" / "mrr_vs_latency.csv"
+PLOTS_DIR = ROOT_DIR / "benchmarks" / "plots"
 
 # Use EB Garamond if available, fall back to a clean serif otherwise.
 plt.rcParams["font.family"] = "serif"
@@ -29,54 +36,26 @@ plt.rcParams.update({
     "ps.fonttype":       42,
 })
 
-# ---------------------------------------------------------------------------
-# DUMMY DATA — replace with real numbers later.
-# scatter techniques: single (latency_seconds, mrr_at10) point
-# line techniques:    single mrr_at10 value (drawn as a horizontal reference)
-# ---------------------------------------------------------------------------
-RESULTS = {
+def load_results(csv_path):
+    results = {}
 
-    "DEEP1B-10M": {
-        "scatter": {
-            "IMPRESS":    (0.203683,  0.9991), # Good
-            "Compass":    (0.672, 0.9963), # Both Good, but comm cost: 384552764 bytes 
-            "HE-cluster": (216, 0.9998), # measured locally (single-query) + 6.3 transmission of ciphertexts of 786601508 bytes 
-            "Plaintext":  (0.0012, 0.9976),
-        },
-        "lines": {
-            "Bruteforce": 1,
-        },
-    },
+    with csv_path.open(newline="") as data_file:
+        reader = csv.DictReader(data_file)
+        for row in reader:
+            dataset = row["dataset"]
+            kind = row["kind"]
+            technique = row["technique"]
+            mrr = float(row["mrr_at10"])
 
-    "TripClick": {
-        "scatter": {
-            "IMPRESS":    (0.238514,   0.298582), # Good number
-            "Compass":    (1.498,   0.3048), # Both Good, but without comm cost: 992894588 bytes 
-            "HE-cluster": (507.0, 0.1317), # extrapolated from DEEP1B (compute scales as 2935*768/10000*96 = 2.35x; +15s comm @1Gbps)
-            "Plaintext":  (0.0033, 0.3048),
-        },
-        "lines": { # Good numbers here from compass, as i use their embeddings
-            "BM25":       0.276,
-            "TF-IDF":     0.231,
-            "Bruteforce": 0.3161,  
-        },
-    },
-    "MS MARCO": {
-        "scatter": {
-            "IMPRESS":    (0.552142,   0.245737), # Good
-            "Compass":    (1.798,   0.3288), # Good, but without comm cost: 1069854524 bytes
-            "HE-cluster": (863.0, 0.1913), # extrapolated from DEEP1B (compute 4x at npc=10000,dim=384; +25s comm @1Gbps)
-            "Plaintext":  (0.0026, 0.3313),
-        },
-        "lines": { # Good numbers here
-            "BM25":       0.187,
-            "TF-IDF":     0.112,
-            "Bruteforce": 0.3377, 
-        },
-    },
-}
+            data = results.setdefault(dataset, {"scatter": {}, "lines": {}})
+            if kind == "scatter":
+                data["scatter"][technique] = (float(row["latency_seconds"]), mrr)
+            elif kind == "line":
+                data["lines"][technique] = mrr
+            else:
+                raise ValueError(f"Unknown row kind {kind!r} in {csv_path}")
 
-DATASETS = ["DEEP1B-10M", "TripClick", "MS MARCO"]
+    return results
 
 # Per-dataset y-axis: ymin/ymax bound the view; step controls major tick spacing.
 # ymax is set slightly above the highest value to leave headroom under the spine
@@ -101,6 +80,9 @@ LINE_STYLE = {
     "TF-IDF":     {"color": "#f4a261", "linestyle": "-.", "label": "TF-IDF"},
     "Bruteforce": {"color": "#666666", "linestyle": ":",  "label": "Bruteforce"},
 }
+
+RESULTS = load_results(DATA_FILE)
+DATASETS = list(RESULTS)
 
 # -------- figure --------
 fig, axes = plt.subplots(1, 3, figsize=(12, 4))
@@ -160,8 +142,9 @@ fig.legend(
 plt.tight_layout()
 fig.subplots_adjust(top=0.82, wspace=0.32)
 
-out_pdf = "mrr_vs_latency.pdf"
-out_png = "mrr_vs_latency.png"
+PLOTS_DIR.mkdir(parents=True, exist_ok=True)
+out_pdf = PLOTS_DIR / "mrr_vs_latency.pdf"
+out_png = PLOTS_DIR / "mrr_vs_latency.png"
 plt.savefig(out_pdf, bbox_inches="tight")
 plt.savefig(out_png, dpi=360, bbox_inches="tight")
 print("Saved:", out_pdf)

@@ -21,19 +21,6 @@ int32_t ComputeSafeScale(uint32_t p, int dim) {
   return s;
 }
 
-QuantParams DefaultQuantParams(int dim) {
-  constexpr uint32_t kP = 65537; 
-  return {kP, ComputeSafeScale(kP, dim)};
-}
-
-void L2Normalize(float* vec, int dim) {
-  float norm_sq = 0.0f;
-  for (int i = 0; i < dim; ++i) norm_sq += vec[i] * vec[i];
-  if (norm_sq < 1e-24f) return;
-  float inv = 1.0f / std::sqrt(norm_sq);
-  for (int i = 0; i < dim; ++i) vec[i] *= inv;
-}
-
 uint32_t QuantizeScalar(float value, const QuantParams& qp) {
   const int32_t scaled = static_cast<int32_t>(std::round(value * qp.scale));
   return (scaled >= 0)
@@ -46,22 +33,6 @@ std::vector<uint32_t> QuantizeVec(const float* vec, int dim,
   std::vector<uint32_t> out(static_cast<size_t>(dim));
   for (int i = 0; i < dim; ++i) {
     out[i] = QuantizeScalar(vec[i], qp);
-  }
-  return out;
-}
-
-std::vector<uint32_t> QuantizeBatch(const float* data, int n_vectors, int dim,
-                                    const QuantParams& qp) {
-  std::vector<uint32_t> out(static_cast<size_t>(n_vectors) * dim);
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-  for (int i = 0; i < n_vectors; ++i) {
-    const float* v = data + static_cast<size_t>(i) * dim;
-    uint32_t* o = out.data() + static_cast<size_t>(i) * dim;
-    for (int j = 0; j < dim; ++j) {
-      o[j] = QuantizeScalar(v[j], qp);
-    }
   }
   return out;
 }

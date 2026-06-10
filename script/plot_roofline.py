@@ -1,7 +1,15 @@
+import csv
+from pathlib import Path
+
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.ticker import AutoMinorLocator, FuncFormatter
 from matplotlib.patches import Patch
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = SCRIPT_DIR.parent
+DATA_FILE = ROOT_DIR / "benchmarks" / "data" / "roofline.csv"
+PLOTS_DIR = ROOT_DIR / "benchmarks" / "plots"
 
 # Use EB Garamond if available, fall back to a clean serif otherwise.
 plt.rcParams["font.family"] = "serif"
@@ -34,27 +42,61 @@ plt.rcParams.update({
     "hatch.linewidth":   1.0,
 })
 
-sizes_gib = np.array([1, 5, 10], dtype=float)
+def load_roofline_data(csv_path):
+    rows = []
+    with csv_path.open(newline="") as data_file:
+        reader = csv.DictReader(data_file)
+        for row in reader:
+            rows.append({
+                "size_gib": float(row["size_gib"]),
+                "query_encrypt_ms": float(row["query_encrypt_ms"]),
+                "emvp_ms": float(row["emvp_ms"]),
+                "decrypt_ms": float(row["decrypt_ms"]),
+                "m": float(row["m"]),
+                "l": float(row["l"]),
+                "s": float(row["s"]),
+                "b_dram_gbs": float(row["b_dram_gbs"]),
+                "p_peak_gops": float(row["p_peak_gops"]),
+            })
 
-query_encrypt_ms = np.array([7.462, 49.570, 51.834], dtype=float)
-emvp_ms          = np.array([44.809, 197.856, 330.446], dtype=float)
-decrypt_ms       = np.array([6.209, 5.597, 5.293], dtype=float)
+    rows.sort(key=lambda row: row["size_gib"])
+    b_dram_values = {row["b_dram_gbs"] for row in rows}
+    p_peak_values = {row["p_peak_gops"] for row in rows}
+    if len(b_dram_values) != 1 or len(p_peak_values) != 1:
+        raise ValueError(f"Expected one roofline constant set in {csv_path}")
 
-m = 97_657
-l_vals = np.array([2_749, 13_744, 27_488], dtype=float)
-s = 56
+    return {
+        "sizes_gib": np.array([row["size_gib"] for row in rows], dtype=float),
+        "query_encrypt_ms": np.array([row["query_encrypt_ms"] for row in rows], dtype=float),
+        "emvp_ms": np.array([row["emvp_ms"] for row in rows], dtype=float),
+        "decrypt_ms": np.array([row["decrypt_ms"] for row in rows], dtype=float),
+        "m_vals": np.array([row["m"] for row in rows], dtype=float),
+        "l_vals": np.array([row["l"] for row in rows], dtype=float),
+        "s_vals": np.array([row["s"] for row in rows], dtype=float),
+        "b_dram_gbs": rows[0]["b_dram_gbs"],
+        "p_peak_gops": rows[0]["p_peak_gops"],
+    }
 
-B_DRAM = 49.1       # GB/s, STREAM Triad
-P_PEAK = 498.31     # GOPS, u32*u32 -> u64 accumulation peak
+
+data = load_roofline_data(DATA_FILE)
+sizes_gib = data["sizes_gib"]
+query_encrypt_ms = data["query_encrypt_ms"]
+emvp_ms = data["emvp_ms"]
+decrypt_ms = data["decrypt_ms"]
+m_vals = data["m_vals"]
+l_vals = data["l_vals"]
+s_vals = data["s_vals"]
+B_DRAM = data["b_dram_gbs"]
+P_PEAK = data["p_peak_gops"]
 I_RIDGE = P_PEAK / B_DRAM
 
 
-ops = 2.0 * m * l_vals
+ops = 2.0 * m_vals * l_vals
 
 bytes_moved = (
-    4.0 * m * l_vals +   # matrix read
-    4.0 * l_vals +       # vector read
-    4.0 * m * s          # result write
+    4.0 * m_vals * l_vals +  # matrix read
+    4.0 * l_vals +           # vector read
+    4.0 * m_vals * s_vals    # result write
 )
 
 intensity = ops / bytes_moved
@@ -67,7 +109,6 @@ fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7, 3.2))
 prep_color    = "#f4a261"
 compute_color = "#2e86ab"
 decode_color  = "#8ac926"
-roof_color    = "#d1495b"
 
 # ============================================================
 # Subplot 1: stacked execution phases
@@ -199,7 +240,10 @@ ax2.text(
     ha="center", va="bottom", fontsize=9, color="black",
 )
 
-fig.savefig("combined_execution_roofline.png", dpi=360, bbox_inches="tight")
-fig.savefig("combined_execution_roofline.pdf", bbox_inches="tight")
-print("Saved: combined_execution_roofline.pdf")
-print("Saved: combined_execution_roofline.png")
+PLOTS_DIR.mkdir(parents=True, exist_ok=True)
+out_png = PLOTS_DIR / "combined_execution_roofline.png"
+out_pdf = PLOTS_DIR / "combined_execution_roofline.pdf"
+fig.savefig(out_png, dpi=360, bbox_inches="tight")
+fig.savefig(out_pdf, bbox_inches="tight")
+print("Saved:", out_pdf)
+print("Saved:", out_png)

@@ -80,7 +80,6 @@ macro(add_dpu_kernel target_name source_file)
             -o ${CMAKE_BINARY_DIR}/${target_name}.bin
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/pim/dpu/${source_file}
       ${CMAKE_CURRENT_SOURCE_DIR}/pim/dpu/common.h
-      ${CMAKE_CURRENT_SOURCE_DIR}/pim/dpu/dpu_perf_common.h
   )
   add_custom_target(${target_name} ALL DEPENDS ${CMAKE_BINARY_DIR}/${target_name}.bin)
 endmacro()
@@ -115,28 +114,15 @@ if (DPU_FOUND)
   # Default kernels.
   add_dpu_kernel(dpu_gemv                dpu_gemv.c                -DNR_TASKLETS=16 -DBL=10)
   add_dpu_kernel(dpu_gemv_fermat         dpu_gemv_fermat.c         -DNR_TASKLETS=12 -DBL=10)
-  add_dpu_kernel(dpu_gemv_fermat_rowblock dpu_gemv_fermat_rowblock.c -DNR_TASKLETS=12 -DBL=10)
-  add_dpu_kernel(dpu_gemv_fermat_pack8   dpu_gemv_fermat_pack8.c   -DNR_TASKLETS=12 -DBL=10)
   add_dpu_kernel(dpu_gemv_rns            dpu_gemv_rns.c            -DNR_TASKLETS=16)
 
   # Tasklet-sweep variants for benchmarking (naive, fermat, rns)
   foreach(_nt 1 2 4 8 12)
     add_dpu_kernel(dpu_gemv_t${_nt}          dpu_gemv.c          -DNR_TASKLETS=${_nt} -DBL=10)
     add_dpu_kernel(dpu_gemv_fermat_t${_nt}   dpu_gemv_fermat.c   -DNR_TASKLETS=${_nt} -DBL=10)
-    add_dpu_kernel(dpu_gemv_fermat_rowblock_t${_nt} dpu_gemv_fermat_rowblock.c -DNR_TASKLETS=${_nt} -DBL=10)
-    add_dpu_kernel(dpu_gemv_fermat_pack8_t${_nt} dpu_gemv_fermat_pack8.c -DNR_TASKLETS=${_nt} -DBL=10)
     add_dpu_kernel(dpu_gemv_rns_t${_nt}      dpu_gemv_rns.c      -DNR_TASKLETS=${_nt})
   endforeach()
 
-  if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/pim/dpu/dpu_gemv_profile.c)
-    add_dpu_kernel(dpu_gemv_profile      dpu_gemv_profile.c        -DNR_TASKLETS=16 -DBL=10)
-  endif()
-
-  # Perf-instrumented kernels (efficiency characterization; do NOT use for
-  # wall-clock comparisons — the MAC/MRAM counters add overhead).
-  add_dpu_kernel(dpu_gemv_perf        dpu_gemv_perf.c        -DNR_TASKLETS=16 -DBL=10)
-  add_dpu_kernel(dpu_gemv_fermat_perf dpu_gemv_fermat_perf.c -DNR_TASKLETS=12 -DBL=10)
-  add_dpu_kernel(dpu_gemv_rns_perf    dpu_gemv_rns_perf.c    -DNR_TASKLETS=16)
 else()
   message(STATUS "UPMEM DPU SDK not found — PIM acceleration disabled")
   target_sources(emvp_core PRIVATE pim/pim_accelerator.cpp)
@@ -177,51 +163,26 @@ endif()
 
 
 # Tests
-add_executable(slsn_mvp_correctness apps/correctness_test.cpp)
-target_link_libraries(slsn_mvp_correctness PRIVATE emvp_core)
-
-add_executable(pim_kernel_test apps/pim_kernel_test.cpp)
-target_link_libraries(pim_kernel_test PRIVATE emvp_core)
+add_executable(emvp_test apps/test.cpp)
+target_link_libraries(emvp_test PRIVATE emvp_core)
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(slsn_mvp_correctness PRIVATE -O3 -march=native)
-  target_compile_options(pim_kernel_test       PRIVATE -O3 -march=native)
+  target_compile_options(emvp_test PRIVATE -O3 -march=native)
 endif()
-
-option(DPU_PROFILE_LOG "Use profiling DPU kernel and dump DPU logs" OFF)
-if (DPU_PROFILE_LOG)
-  target_compile_definitions(emvp_core PUBLIC DPU_PROFILE_LOG)
-  target_compile_definitions(pim_kernel_test PRIVATE DPU_PROFILE_LOG)
-endif()
-
 
 # DPU binary dependencies
 if (DPU_FOUND AND TARGET dpu_gemv)
   set(_common_dpu_targets
       dpu_gemv
-      dpu_gemv_fermat
-      dpu_gemv_fermat_rowblock
-      dpu_gemv_fermat_pack8)
-  if (TARGET dpu_gemv_profile)
-    list(APPEND _common_dpu_targets dpu_gemv_profile)
-  endif()
+      dpu_gemv_fermat)
   add_dependencies(slsn_mvp_demo ${_common_dpu_targets})
-  add_dependencies(slsn_mvp_correctness ${_common_dpu_targets})
-  set(_pim_kernel_test_targets ${_common_dpu_targets} dpu_gemv_rns)
-  add_dependencies(pim_kernel_test ${_pim_kernel_test_targets})
+  add_dependencies(emvp_test dpu_gemv)
 
-  # Bench depends on default kernels + all tasklet-sweep variants + perf kernels
-  set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_fermat_rowblock
-      dpu_gemv_fermat_pack8 dpu_gemv_rns
-      dpu_gemv_perf dpu_gemv_fermat_perf dpu_gemv_rns_perf)
+  # Bench depends on default kernels + all tasklet-sweep variants.
+  set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_rns)
   foreach(_nt 1 2 4 8 12)
     list(APPEND _bench_dpu_targets dpu_gemv_t${_nt} dpu_gemv_fermat_t${_nt}
-         dpu_gemv_fermat_rowblock_t${_nt} dpu_gemv_fermat_pack8_t${_nt}
          dpu_gemv_rns_t${_nt})
   endforeach()
   add_dependencies(slsn_mvp_bench ${_bench_dpu_targets})
 endif()
-
-enable_testing()
-add_test(NAME slsn_mvp_correctness COMMAND slsn_mvp_correctness)
-add_test(NAME pim_kernel_test COMMAND pim_kernel_test)

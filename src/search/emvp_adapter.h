@@ -15,12 +15,6 @@
 
 namespace IMPRESS {
 
-emvp::SlsnParams MakeSlsnParams(uint32_t p,
-                                const emvp::SlsnDerivedParams& derived);
-
-emvp::Matrix BuildPlaintextMatrix(MatrixData&& matrix,
-                                  uint32_t derived_l);
-
 void PrintSizeExpansion(std::ostream& out,
                         int n_samples,
                         int dim,

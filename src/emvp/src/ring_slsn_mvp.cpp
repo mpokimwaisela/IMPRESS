@@ -177,24 +177,18 @@ std::pair<SlsnQuery, SlsnAux> RingSlsnMVP::QueryWithRandomness(
 
   std::vector<uint32_t> query_vector(p.n, 0);
 
-  // queryVec[L:N] = nullspace_coeff[:K]
   std::copy(nullspace_coeff.begin(), nullspace_coeff.end(),
             query_vector.begin() + p.l);
 
-  // queryVec[:L] = NTT(nullspace_coeff padded)[:L]
   std::vector<uint32_t> lsn_encoded = encoder_.EncodeLSN(nullspace_coeff.data());
   std::copy(lsn_encoded.begin(), lsn_encoded.end(), query_vector.begin());
 
-  // Add the plaintext query vec into the first L positions.
   p.field.AddVectors(query_vector, 0, query_vector, 0, vec, 0, p.l);
 
-  // TDM mask evaluation. slice_num=0 reproduces the legacy single-payload
-  // path; nonzero slices match per-chunk masks generated via
-  // sk.tdm.GenerateFlattenedTrapDooredMatrixPerSlice(slice).
+
   std::vector<uint32_t> masks =
       sk.tdm.EvaluationCircuitPerSlice(query_vector, slice_num);
 
-  // Per-block invertible scaling.
   ApplyBlockCoefficients(p, coeff, &query_vector);
 
   SlsnQuery query{std::move(query_vector)};

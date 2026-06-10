@@ -3,12 +3,12 @@
 
 Grouped bars: one group per #docs, one bar per variant. Missing measurements
 (e.g. PIMrns @ 50M) are drawn as a small "x" marker on the baseline.
-Output: emvp_comp.pdf / .png.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import math
 from pathlib import Path
 
@@ -19,6 +19,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Patch
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DATA_FILE = REPO_ROOT / "benchmarks" / "data" / "emvp_comp.csv"
+DEFAULT_OUTPUT_DIR = REPO_ROOT / "benchmarks" / "plots"
 
 # Shared kernel colors — sequential blue/purple ramp.
 COLOR_FERMAT = "#045a8d"    # also used by CPU_OPT (solid)
@@ -35,15 +38,6 @@ VARIANTS = [
     ("PIMnaive",   r"PIM$_{\mathrm{NAIVE}}$",  COLOR_NAIVE,     None),
     ("CPUfflas",   r"CPU$_{\mathrm{FFLAS}}$",  COLOR_CPU_FFLAS, None),
 ]
-
-# #docs label -> {variant: time_ms}. math.nan marks missing data.
-DOC_LABELS = ["1M", "10M", "20M", "50M"]
-DATA: dict[str, dict[str, float]] = {
-    "1M":  {"CPUopt": 20.5569,  "CPUfflas": 245.3835,  "PIMnaive": 103.30415, "PIMfermat": 20.44377,  "PIMrns": 29.95912},
-    "10M": {"CPUopt": 170.0238, "CPUfflas": 2218.714,  "PIMnaive": 983.9564,  "PIMfermat": 113.5368,  "PIMrns": 158.9559},
-    "20M": {"CPUopt": 342.0659, "CPUfflas": 4395.441,  "PIMnaive": 1962.428,  "PIMfermat": 210.3808,  "PIMrns": 313.7447},
-    "50M": {"CPUopt": 839.8288, "CPUfflas": 11208.17,  "PIMnaive": 4798.537,  "PIMfermat": 487.6093,  "PIMrns": math.nan},
-}
 
 BAR_EDGE_LINEWIDTH = 1
 BAR_EDGE_COLOR = "black"
@@ -79,8 +73,33 @@ def configure_matplotlib() -> None:
     })
 
 
-def plot_emvp_comp(ax: plt.Axes) -> None:
-    n_groups = len(DOC_LABELS)
+def load_data(csv_path: Path) -> tuple[list[str], dict[str, dict[str, float]]]:
+    variant_keys = {key for key, _, _, _ in VARIANTS}
+    docs: dict[int, str] = {}
+    data: dict[str, dict[str, float]] = {}
+
+    with csv_path.open(newline="") as data_file:
+        reader = csv.DictReader(data_file)
+        for row in reader:
+            doc_label = row["doc_label"]
+            n_docs = int(row["n_docs"])
+            variant = row["variant"]
+            if variant not in variant_keys:
+                raise ValueError(f"Unknown variant {variant!r} in {csv_path}")
+
+            time_text = row["time_ms"].strip()
+            time_ms = float(time_text) if time_text else math.nan
+
+            docs[n_docs] = doc_label
+            data.setdefault(doc_label, {})[variant] = time_ms
+
+    doc_labels = [label for _, label in sorted(docs.items())]
+    return doc_labels, data
+
+
+def plot_emvp_comp(ax: plt.Axes, doc_labels: list[str],
+                   data: dict[str, dict[str, float]]) -> None:
+    n_groups = len(doc_labels)
     n_variants = len(VARIANTS)
     slot_width = 0.27  # center-to-center spacing within a group
     bar_gap = 0.03     # gap between adjacent bars
@@ -91,7 +110,7 @@ def plot_emvp_comp(ax: plt.Axes) -> None:
     y_floor = 10.0  # log-scale baseline; bars/labels start here
     missing: list[tuple[float, str]] = []
     for vi, (key, label, color, hatch) in enumerate(VARIANTS):
-        heights = [DATA[doc].get(key, math.nan) for doc in DOC_LABELS]
+        heights = [data[doc].get(key, math.nan) for doc in doc_labels]
         offset = (vi - (n_variants - 1) / 2.0) * slot_width
         finite = [h - y_floor if math.isfinite(h) else math.nan for h in heights]
         if hatch is not None:
@@ -109,7 +128,7 @@ def plot_emvp_comp(ax: plt.Axes) -> None:
                 missing.append((x[i] + offset, color))
 
     ax.set_xticks(x)
-    ax.set_xticklabels(DOC_LABELS)
+    ax.set_xticklabels(doc_labels)
     ax.set_xlabel("#docs")
     ax.set_ylabel("Time (ms)")
     ax.set_yscale("log")
@@ -139,21 +158,22 @@ def plot_emvp_comp(ax: plt.Axes) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    repo_root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="EMVP variant comparison figure")
+    parser.add_argument("--data-file", type=Path, default=DEFAULT_DATA_FILE)
     parser.add_argument("--output-dir", type=Path,
-                        default=repo_root / "benchmarks" / "pim" / "plots")
+                        default=DEFAULT_OUTPUT_DIR)
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
     configure_matplotlib()
+    doc_labels, data = load_data(args.data_file)
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     fig, ax = plt.subplots(1, 1, figsize=(6, 2.5))
-    plot_emvp_comp(ax)
+    plot_emvp_comp(ax, doc_labels, data)
 
     plt.tight_layout()
     for ext in ("pdf", "png"):

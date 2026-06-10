@@ -9,10 +9,19 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 namespace IMPRESS {
+
+// Disable Nagle's algorithm. The protocol interleaves tiny control words
+// (MsgType, n_probe) with large buffers; with Nagle on, a small write stalls
+// behind the peer's delayed ACK (~40 ms on Linux), inflating per-search latency.
+inline void SetTcpNoDelay(int fd) {
+  int on = 1;
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+}
 
 inline bool SendAll(int fd, const void *buf, size_t len) {
   const char *p = static_cast<const char *>(buf);
@@ -109,6 +118,7 @@ inline int ConnectTcp(const std::string &host, int port) {
     return -1;
   }
 
+  SetTcpNoDelay(fd);
   return fd;
 }
 
