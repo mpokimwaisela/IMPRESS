@@ -12,5 +12,9 @@ benchmarks/data/*
 !benchmarks/plots/
 benchmarks/plots/*
 !benchmarks/plots/.gitkeep
+!benchmarks/plots/approximations/
+!benchmarks/plots/approximations/*.pdf
+!benchmarks/plots/approximations/*.png
+!benchmarks/plots/approximations/*.csv
 
 __pycache__/

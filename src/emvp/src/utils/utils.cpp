@@ -49,6 +49,21 @@ std::tuple<uint32_t, uint32_t, uint32_t, uint32_t> Prms(double sec, double f, ui
     throw std::invalid_argument("Prms expects sec>0, f>1, ll>0");
   }
 
+  // Temporary IMPRESS fixed-block 128-bit tuples for evaluation chunk sizes.
+  // Return order is (l, k, s, b), with n = l + k = s * b.
+  if (std::abs(sec - 128.0) < 1e-9 &&
+      std::abs(f - 1.25) < 1e-9) {
+    if (ll == 6144u) {
+      return {6144u, 1536u, 120u, 64u};
+    }
+    if (ll == 24576u) {
+      return {24576u, 6144u, 80u, 384u};
+    }
+    if (ll == 49152u) {
+      return {49152u, 13312u, 61u, 1024u};
+    }
+  }
+
   int b = static_cast<int>(std::floor(f)) + 1;
   int k = FindK(sec, b);
   int l2 = static_cast<int>(std::floor(static_cast<double>(k) / (f - 1.0)));

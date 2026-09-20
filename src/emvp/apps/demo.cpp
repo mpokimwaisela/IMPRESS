@@ -1,11 +1,11 @@
 #include <cstdlib>
-#include <chrono>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <string>
 #include <vector>
 
+#include "profiler.h"
 #include "ring_slsn_mvp.h"
 #include "slsn_mvp.h"
 #include "utils.h"
@@ -42,14 +42,6 @@ bool ExpectEqual(const std::vector<uint32_t>& got,
     }
   }
   return true;
-}
-
-uint64_t NowNs() {
-  const auto now = std::chrono::high_resolution_clock::now();
-  return static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          now.time_since_epoch())
-          .count());
 }
 
 double Ms(uint64_t ns) { return static_cast<double>(ns) / 1e6; }
@@ -114,18 +106,18 @@ int main() {
   emvp::Matrix Encrypted;
 
   {
-    const uint64_t start_ns = NowNs();
+    emvp::Timer offline_timer;
     sk = slsn.KeyGen(seed);
     tdm = slsn.GenerateTDM(sk);
     Encrypted = slsn.Encode(sk, matrix, tdm);
-    offline_ns = NowNs() - start_ns;
+    offline_ns = offline_timer.ElapsedNs();
   }
 
 #ifdef ENABLE_PIM
   {
-    const uint64_t start_ns = NowNs();
+    emvp::Timer setup_timer;
     pim_ctx.LoadMatrix(Encrypted, s, p);
-    pim_setup_ns = NowNs() - start_ns;
+    pim_setup_ns = setup_timer.ElapsedNs();
   }
 #endif
 
@@ -135,30 +127,30 @@ int main() {
     std::vector<uint32_t> response;
     std::vector<uint32_t> decoded;
     {
-      const uint64_t online_start_ns = NowNs();
+      emvp::Timer online_timer;
 
       const std::vector<uint32_t> query = emvp::RandomPrimeFieldVector(l, p);
       {
-        const uint64_t encrypt_start_ns = NowNs();
+        emvp::Timer encrypt_timer;
         auto query_pair = slsn.Query(sk, query);
         client_query = std::move(query_pair.first);
         aux = std::move(query_pair.second);
-        encrypt_ns += NowNs() - encrypt_start_ns;
+        encrypt_ns += encrypt_timer.ElapsedNs();
       }
 
       {
-        const uint64_t answer_start_ns = NowNs();
+        emvp::Timer answer_timer;
         response = slsn.Answer(Encrypted, client_query);
-        cpu_answer_ns += NowNs() - answer_start_ns;
+        cpu_answer_ns += answer_timer.ElapsedNs();
       }
 
 #ifdef ENABLE_PIM
       {
         const std::vector<uint32_t>* pim_response = nullptr;
         {
-          const uint64_t pim_answer_start_ns = NowNs();
+          emvp::Timer pim_answer_timer;
           pim_response = &pim_ctx.AnswerView(client_query.vec.data());
-          pim_answer_ns += NowNs() - pim_answer_start_ns;
+          pim_answer_ns += pim_answer_timer.ElapsedNs();
         }
 
         if (!ExpectEqual(*pim_response, response, "PIM Answer")) {
@@ -171,11 +163,11 @@ int main() {
 #endif
 
       {
-        const uint64_t decrypt_start_ns = NowNs();
+        emvp::Timer decrypt_timer;
         decoded = slsn.Decode(sk, response, aux);
-        decrypt_ns += NowNs() - decrypt_start_ns;
+        decrypt_ns += decrypt_timer.ElapsedNs();
       }
-      online_ns += NowNs() - online_start_ns;
+      online_ns += online_timer.ElapsedNs();
 
       if (!decoded.empty()) {
         sink ^= decoded[0];

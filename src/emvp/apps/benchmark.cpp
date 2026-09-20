@@ -18,9 +18,14 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
+#include <chrono>
 #include <exception>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <benchmark/benchmark.h>
@@ -29,6 +34,10 @@
 #include "slsn_mvp.h"
 #include "utils.h"
 #include "mvp/mvp.h"
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 #ifdef ENABLE_PIM
 #include "pim_accelerator.h"
@@ -46,6 +55,8 @@ constexpr int64_t  kSeed            = 1;
 constexpr uint32_t kDefaultDbL      = 1u << 14;
 constexpr std::array<uint32_t, 6> kDefaultDbGiBs{{1, 5, 10, 15, 20, 25}};
 constexpr std::array<int, 5> kDefaultDpuCounts{{32, 64, 128, 256, 509}};
+constexpr std::array<int, 7> kDefaultConcurrentQueries{{1, 2, 4, 8, 16, 32, 64}};
+constexpr size_t kConcurrentQueryPoolSize = 64;
 
 struct DbSizePreset {
   uint32_t db_gib = 0;
@@ -118,6 +129,11 @@ std::vector<int64_t> DefaultDbGiBs() {
 std::vector<int64_t> DefaultDpuCounts() {
   return std::vector<int64_t>(kDefaultDpuCounts.begin(),
                               kDefaultDpuCounts.end());
+}
+
+std::vector<int64_t> DefaultConcurrentQueries() {
+  return std::vector<int64_t>(kDefaultConcurrentQueries.begin(),
+                              kDefaultConcurrentQueries.end());
 }
 
 DbSizePreset MakeDbSizePreset(uint32_t db_gib, uint32_t l_cols) {
@@ -208,6 +224,65 @@ void ApplyDpuScaleArgs(benchmark::internal::Benchmark* benchmark_def) {
   }
 }
 
+// Register one fixed database with several numbers of simultaneous Answer
+// calls. Google Benchmark owns the outer worker threads; each worker configures
+// its own OpenMP team for the parallel regions inside SlsnMVP::Answer.
+void ApplyConcurrentAnswerArgs(
+    benchmark::internal::Benchmark* benchmark_def) {
+  const auto preset = GetScalingDbPreset();
+  const int64_t threads_per_query = static_cast<int64_t>(
+      ParseUintEnv("EMVP_BENCH_THREADS_PER_QUERY", 1));
+  benchmark_def->ArgNames({"m_rows", "l_cols", "threads_per_query"});
+  benchmark_def->Args({static_cast<int64_t>(preset.m_rows),
+                       static_cast<int64_t>(preset.l_cols),
+                       std::max<int64_t>(1, threads_per_query)});
+  for (const int64_t concurrency : ParsePositiveCsvEnv(
+           "EMVP_BENCH_CONCURRENCY", DefaultConcurrentQueries())) {
+    if (concurrency > static_cast<int64_t>(kConcurrentQueryPoolSize)) {
+      continue;
+    }
+    benchmark_def->Threads(static_cast<int>(concurrency));
+  }
+}
+
+struct SharedCpuAnswerInput {
+  explicit SharedCpuAnswerInput(const emvp::SlsnDerivedParams& derived)
+      : d(derived),
+        slsn(MakeSlsnParams(d)),
+        encoded_matrix(
+            emvp::GeneratePrimeFieldMatrix(d.m, d.n, kPrime, kSeed)) {
+    client_queries.reserve(kConcurrentQueryPoolSize);
+    for (size_t i = 0; i < kConcurrentQueryPoolSize; ++i) {
+      client_queries.push_back(
+          emvp::SlsnQuery{emvp::RandomPrimeFieldVector(d.n, kPrime)});
+    }
+  }
+
+  emvp::SlsnDerivedParams d;
+  emvp::SlsnMVP slsn;
+  emvp::Matrix encoded_matrix;
+  std::vector<emvp::SlsnQuery> client_queries;
+};
+
+// Retain one input per size for the process lifetime. In particular, do not
+// allocate a copy of the encoded database for every concurrent query.
+std::shared_ptr<const SharedCpuAnswerInput> GetSharedCpuAnswerInput(
+    uint32_t m_rows, uint32_t l_cols) {
+  using Key = std::pair<uint32_t, uint32_t>;
+  static std::mutex mutex;
+  static std::map<Key, std::shared_ptr<const SharedCpuAnswerInput>> inputs;
+
+  std::lock_guard<std::mutex> lock(mutex);
+  const Key key{m_rows, l_cols};
+  auto it = inputs.find(key);
+  if (it == inputs.end()) {
+    auto input = std::make_shared<const SharedCpuAnswerInput>(
+        GetBenchParamsForDims(m_rows, l_cols));
+    it = inputs.emplace(key, std::move(input)).first;
+  }
+  return it->second;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -230,6 +305,66 @@ static void BM_AnswerDbPreset(benchmark::State& state) {
   ReportSizeCounters(state, d);
 }
 BENCHMARK(BM_AnswerDbPreset)->Apply(ApplyDbSizePresetArgs);
+
+// ---------------------------------------------------------------------------
+// BM_ConcurrentAnswer – concurrent in-process CPU Answer calls.
+//
+// The encoded matrix and query are shared and read-only. Each benchmark worker
+// issues one Answer at a time, so the Google Benchmark thread count is exactly
+// the number of outstanding EMVP queries. Answer itself continues to use its
+// normal OpenMP parallel region with threads_per_query workers.
+// ---------------------------------------------------------------------------
+static void BM_ConcurrentAnswer(benchmark::State& state) {
+  const uint32_t m_rows = static_cast<uint32_t>(state.range(0));
+  const uint32_t l_cols = static_cast<uint32_t>(state.range(1));
+  const int threads_per_query = static_cast<int>(state.range(2));
+
+#ifdef _OPENMP
+  omp_set_dynamic(0);
+  omp_set_num_threads(threads_per_query);
+#else
+  if (threads_per_query > 1) {
+    state.SkipWithError(
+        "threads_per_query > 1 requires a build with OpenMP enabled");
+    return;
+  }
+#endif
+
+  const auto input = GetSharedCpuAnswerInput(m_rows, l_cols);
+  const auto& client_query = input->client_queries.at(
+      static_cast<size_t>(state.thread_index()));
+
+  // Initialize the calling thread's OpenMP team before measurement.
+  {
+    auto response = input->slsn.Answer(input->encoded_matrix, client_query);
+    benchmark::DoNotOptimize(response.data());
+  }
+
+  double total_query_seconds = 0.0;
+  for (auto _ : state) {
+    const auto start = std::chrono::steady_clock::now();
+    auto response = input->slsn.Answer(input->encoded_matrix, client_query);
+    total_query_seconds +=
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
+            .count();
+    benchmark::DoNotOptimize(response.data());
+  }
+
+  const double mean_query_ms = state.iterations() > 0
+      ? total_query_seconds * 1000.0 /
+            static_cast<double>(state.iterations())
+      : 0.0;
+  state.counters["concurrency"] = benchmark::Counter(
+      static_cast<double>(state.threads()), benchmark::Counter::kAvgThreads);
+  state.counters["threads_per_query"] = benchmark::Counter(
+      static_cast<double>(threads_per_query), benchmark::Counter::kAvgThreads);
+  state.counters["mean_query_ms"] = benchmark::Counter(
+      mean_query_ms, benchmark::Counter::kAvgThreads);
+  state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_ConcurrentAnswer)
+    ->Apply(ApplyConcurrentAnswerArgs)
+    ->UseRealTime();
 
 // ---------------------------------------------------------------------------
 // PIM benchmarks – only compiled when ENABLE_PIM=ON.

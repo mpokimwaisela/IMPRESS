@@ -13,8 +13,8 @@ SERVER_BIND_IP="0.0.0.0"
 # Known remote servers: cervino=172.28.30.129  muveran=172.28.100.133
 HOST="127.0.0.1"
 
-SERVER_THREADS="16"
-CLIENT_THREADS="16"
+SERVER_THREADS="32"
+CLIENT_THREADS="32"
 
 PIM_DPUS="0"
 PIM_BINARY="$ROOT_DIR/build/dpu_gemv_fermat.bin"
@@ -22,6 +22,7 @@ CONNECT_RETRIES="60"
 CONNECT_RETRY_SLEEP="2"
 
 TOPK="10"
+N_PROBE="1"
 DEFAULT_DEEP1B_QUERIES="1000"
 
 # Datasets used when --datasets is not supplied (i.e. "test all").
@@ -35,8 +36,8 @@ DEFAULT_DATASETS=(
   "tripclick"
 )
 
-CLIENT_CSV_HEADER="backend,dataset,n_docs,dim,clusters,num_queries,total_avg_ms,total_p95_ms,query_prep_avg_ms,send_avg_ms,recv_avg_ms,decode_avg_ms,ranking_avg_ms,mrr_at10,recall_at10"
-SERVER_CSV_HEADER="backend,dataset,samples,avg_recv_ms,avg_answer_ms,avg_send_ms,avg_total_ms"
+CLIENT_CSV_HEADER="backend,dataset,n_docs,dim,clusters,n_probe,num_queries,total_avg_ms,total_p95_ms,query_prep_avg_ms,send_avg_ms,recv_avg_ms,decode_avg_ms,ranking_avg_ms,mrr_at10,recall_at10"
+SERVER_CSV_HEADER="backend,dataset,n_probe,samples,avg_recv_ms,avg_answer_ms,avg_send_ms,avg_total_ms"
 
 # Set by the argument parser.
 BACKEND=""
@@ -58,7 +59,7 @@ usage() {
   cat <<EOF
 Usage:
   ./script/run_search_bench.sh server <cpu|pim> [--host IP] [--datasets "a b c"] [--queries N] [--out FILE]
-  ./script/run_search_bench.sh client <cpu|pim|both> [--host IP] [--datasets "a b c"] [--queries N] [--out FILE]
+  ./script/run_search_bench.sh client <cpu|pim|both> [--host IP] [--datasets "a b c"] [--queries N] [--n-probe N] [--out FILE]
 
 Options:
   --host IP            Server host the client connects to (alias: --ip).
@@ -69,6 +70,8 @@ Options:
   --queries N          Number of queries to evaluate per dataset.
                        Overrides defaults. If omitted, deep1b-* runs first
                        ${DEFAULT_DEEP1B_QUERIES} queries; other datasets run all.
+  --n-probe N          Number of routed shards evaluated per query on the client.
+                       Default: ${N_PROBE}. Client mode only.
   --out FILE           Where to write the final summary CSV.
                        Default (multi-dataset): ${DATA_DIR}/search_<role>.csv
                        Single dataset + no --out: printed to stdout, not saved.
@@ -235,19 +238,22 @@ aggregate_server() {
     function flush() {
       if (cnt > 0) {
         ds = (seg >= 1 && seg <= n_names) ? names[seg] : ("dataset" seg)
-        printf "%s,%s,%d,%.7g,%.7g,%.7g,%.7g\n",
-          backend, ds, cnt, recv/cnt, ans/cnt, snd/cnt, tot/cnt
+        printf "%s,%s,%d,%d,%.7g,%.7g,%.7g,%.7g\n",
+          backend, ds, probe, cnt, recv/cnt, ans/cnt, snd/cnt, tot/cnt
       }
     }
     function val(key,   i, kv) {
       for (i = 1; i <= NF; ++i) { split($i, kv, "="); if (kv[1] == key) return kv[2] + 0 }
       return 0
     }
-    BEGIN { n_names = split(names_str, names, " "); seg = 0; cnt = 0 }
+    BEGIN { n_names = split(names_str, names, " "); seg = 0; cnt = 0; probe = 0 }
     /Payload matrix received successfully/ {
-      flush(); seg++; recv = 0; ans = 0; snd = 0; tot = 0; cnt = 0; next
+      flush(); seg++; recv = 0; ans = 0; snd = 0; tot = 0; cnt = 0; probe = 0; next
     }
     /^Search timing:/ {
+      current_probe = val("n_probe")
+      if (cnt == 0) probe = current_probe
+      else if (probe != current_probe) probe = -1
       recv += val("recv"); ans += val("answer")
       snd  += val("send"); tot += val("total"); ++cnt; next
     }
@@ -357,6 +363,7 @@ run_client_backend() {
       --qrels "$qrels"
       --measure-recall
       --ogp-clusters "$clusters"
+      --n-probe "$N_PROBE"
       --k "$TOPK"
     )
     local query_cap
@@ -366,9 +373,9 @@ run_client_backend() {
     fi
 
     if (( query_cap > 0 )); then
-      echo "[search] dataset=${dataset} max_queries=${query_cap}" >&2
+      echo "[search] dataset=${dataset} n_probe=${N_PROBE} max_queries=${query_cap}" >&2
     else
-      echo "[search] dataset=${dataset} max_queries=all" >&2
+      echo "[search] dataset=${dataset} n_probe=${N_PROBE} max_queries=all" >&2
     fi
     "$CLIENT_BIN" "${search_args[@]}" >"$search_log" 2>&1
 
@@ -398,13 +405,13 @@ run_client_backend() {
     require_nonempty "$recall" "recall_at10" "$search_log"
     require_nonempty "$dim" "dim" "$search_log"
 
-    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
-      "$backend" "$dataset" "$n_docs" "$dim" "$actual_shards" "$samples" \
+    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+      "$backend" "$dataset" "$n_docs" "$dim" "$actual_shards" "$N_PROBE" "$samples" \
       "$total_avg" "$total_p95" "$query_prep_avg" \
       "$send_avg" "$recv_avg" "$decode_avg" "$ranking_avg" "$mrr" "$recall" \
       >> "$body"
 
-    echo "[done] dataset=${dataset} total_avg_ms=${total_avg} total_p95_ms=${total_p95} mrr_at10=${mrr}" >&2
+    echo "[done] dataset=${dataset} n_probe=${N_PROBE} total_avg_ms=${total_avg} total_p95_ms=${total_p95} mrr_at10=${mrr}" >&2
   done
 }
 
@@ -451,6 +458,10 @@ while [[ $# -gt 0 ]]; do
       shift; [[ $# -gt 0 ]] || { echo "--queries needs a value" >&2; exit 1; }
       QUERIES="$1"; USER_QUERIES_SET="1"; shift ;;
     --queries=*) QUERIES="${1#*=}"; USER_QUERIES_SET="1"; shift ;;
+    --n-probe)
+      shift; [[ $# -gt 0 ]] || { echo "--n-probe needs a value" >&2; exit 1; }
+      N_PROBE="$1"; shift ;;
+    --n-probe=*) N_PROBE="${1#*=}"; shift ;;
     --out)
       shift; [[ $# -gt 0 ]] || { echo "--out needs a value" >&2; exit 1; }
       OUT_PATH="$1"; shift ;;
@@ -462,6 +473,16 @@ done
 
 if [[ ! "$QUERIES" =~ ^[0-9]+$ ]]; then
   echo "--queries must be a non-negative integer, got: ${QUERIES}" >&2
+  exit 1
+fi
+
+if [[ ! "$N_PROBE" =~ ^[1-9][0-9]*$ ]]; then
+  echo "--n-probe must be a positive integer, got: ${N_PROBE}" >&2
+  exit 1
+fi
+
+if [[ "$mode" == "server" && "$N_PROBE" != "1" ]]; then
+  echo "--n-probe is a client option; the server reads it from each request" >&2
   exit 1
 fi
 

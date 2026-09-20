@@ -681,12 +681,9 @@ packed_query_ready:
 
 std::vector<uint32_t>
 PimContext::AnswerPacked(const uint32_t *query_vec) const {
-  const auto total_start = std::chrono::high_resolution_clock::now();
+  Timer total_timer;
   RunAnswerImpl(query_vec, true);
-  impl_->last_answer_timing.total_ns = static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::high_resolution_clock::now() - total_start)
-          .count());
+  impl_->last_answer_timing.total_ns = total_timer.ElapsedNs();
   impl_->last_answer_timing.pack_query_ns =
       impl_->profiler.Get(kPackQueryStage);
   impl_->last_answer_timing.h2d_query_ns = impl_->profiler.Get(kH2DQueryStage);
@@ -703,7 +700,7 @@ PimContext::AnswerPacked(const uint32_t *query_vec) const {
 }
 
 const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *query_vec) const {
-  const auto total_start = std::chrono::high_resolution_clock::now();
+  Timer total_timer;
   const uint32_t s = impl_->s_blocks;
   const uint32_t m = impl_->m_rows;
   const size_t elems_C = impl_->elems_C_per_dpu;
@@ -736,10 +733,7 @@ const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *query_vec) c
       }
     }
   }
-  impl_->last_answer_timing.total_ns = static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::high_resolution_clock::now() - total_start)
-          .count());
+  impl_->last_answer_timing.total_ns = total_timer.ElapsedNs();
   impl_->last_answer_timing.pack_query_ns =
       impl_->profiler.Get(kPackQueryStage);
   impl_->last_answer_timing.h2d_query_ns = impl_->profiler.Get(kH2DQueryStage);

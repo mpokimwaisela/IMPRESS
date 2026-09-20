@@ -6,7 +6,8 @@
 #include "mvp/matrix.h"
 
 #include "net_utils.h"
-#include <chrono>
+#include "timing_utils.h"
+
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -36,11 +37,6 @@ struct ServerOptions {
   std::string pim_binary;
   int exit_after_searches = 0;
 };
-
-double ElapsedMs(const std::chrono::high_resolution_clock::time_point& start) {
-  using namespace std::chrono;
-  return duration<double, std::milli>(high_resolution_clock::now() - start).count();
-}
 
 const char* AnswerBackendName(AnswerBackend backend) {
   switch (backend) {
@@ -148,7 +144,7 @@ bool HandleUpload(int fd, const ServerOptions& options, ServerState* state) {
   double preload_ms = 0.0;
   if (options.backend == AnswerBackend::kPim) {
     try {
-      const auto preload_start = std::chrono::high_resolution_clock::now();
+      Timer preload_timer;
       // Reuse the already-allocated DPU set across datasets; only the loaded
       // matrix changes between uploads. Allocating a second PimContext while
       // the previous one still owns the DPUs fails with a DPU allocation
@@ -164,7 +160,7 @@ bool HandleUpload(int fd, const ServerOptions& options, ServerState* state) {
       next_state.pim->LoadMatrix(next_state.matrix_payload,
                                  next_state.meta.s,
                                  next_state.meta.p);
-      preload_ms = ElapsedMs(preload_start);
+      preload_ms = preload_timer.ElapsedMs();
     } catch (const std::exception& ex) {
       std::cerr << "PIM preload failed: " << ex.what() << "\n";
       return false;
@@ -193,7 +189,7 @@ bool HandleSearch(int fd, ServerState* state) {
     return false;
   }
 
-  const auto total_start = std::chrono::high_resolution_clock::now();
+  Timer total_timer;
 
   int32_t n_probe = 0;
   if (!IMPRESS::RecvI32(fd, &n_probe)) return false;
@@ -215,20 +211,20 @@ bool HandleSearch(int fd, ServerState* state) {
   state->query_buffer.resize(total_query_len);
   state->response_buffer.resize(total_resp_len);
 
-  const auto recv_start = std::chrono::high_resolution_clock::now();
+  Timer phase_timer;
   if (total_query_len > 0 &&
       !IMPRESS::RecvU32Buffer(fd, state->query_buffer.data(), total_query_len)) {
     std::cerr << "Failed to receive queries\n";
     return false;
   }
-  recv_ms = ElapsedMs(recv_start);
+  recv_ms = phase_timer.ElapsedMs();
 
   if (state->backend == AnswerBackend::kPim) {
     if (!state->pim || !state->pim->IsLoaded()) {
       std::cerr << "PIM backend selected but matrix is not loaded\n";
       return false;
     }
-    const auto answer_start = std::chrono::high_resolution_clock::now();
+    phase_timer.Reset();
     try {
       for (int p = 0; p < n_probe; ++p) {
         const uint32_t* qp_data =
@@ -242,9 +238,9 @@ bool HandleSearch(int fd, ServerState* state) {
       std::cerr << "PIM Answer failed: " << ex.what() << "\n";
       return false;
     }
-    answer_ms = ElapsedMs(answer_start);
+    answer_ms = phase_timer.ElapsedMs();
   } else {
-    const auto answer_start = std::chrono::high_resolution_clock::now();
+    phase_timer.Reset();
     try {
       for (int p = 0; p < n_probe; ++p) {
         const uint32_t* qp_data =
@@ -261,10 +257,10 @@ bool HandleSearch(int fd, ServerState* state) {
       std::cerr << "CPU Answer failed: " << ex.what() << "\n";
       return false;
     }
-    answer_ms = ElapsedMs(answer_start);
+    answer_ms = phase_timer.ElapsedMs();
   }
 
-  const auto send_start = std::chrono::high_resolution_clock::now();
+  phase_timer.Reset();
   if (!IMPRESS::SendU32(fd, static_cast<uint32_t>(IMPRESS::MsgType::Result)))
     return false;
   if (!IMPRESS::SendI32(fd, n_probe))
@@ -273,14 +269,15 @@ bool HandleSearch(int fd, ServerState* state) {
       !IMPRESS::SendU32Buffer(fd, state->response_buffer.data(), total_resp_len)) {
     return false;
   }
-  send_ms = ElapsedMs(send_start);
+  send_ms = phase_timer.ElapsedMs();
 
   std::cout << "Search timing:"
             << " backend=" << AnswerBackendName(state->backend)
+            << " n_probe=" << n_probe
             << " recv=" << recv_ms << " ms"
             << " answer=" << answer_ms << " ms"
             << " send=" << send_ms << " ms"
-            << " total=" << ElapsedMs(total_start) << " ms\n";
+            << " total=" << total_timer.ElapsedMs() << " ms\n";
 
   return true;
 }

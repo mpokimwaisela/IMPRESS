@@ -87,16 +87,24 @@ std::vector<int> HnswRouter::OrderShards(const std::vector<float>& query,
   auto pq = hnsw_->searchKnn(query.data(),
                              static_cast<size_t>(num_voting_neighbors_));
 
-  std::vector<float> min_dist(num_shards_, std::numeric_limits<float>::max());
-  std::vector<int> frequency(num_shards_, 0);
   std::vector<std::pair<float, int>> neighbors;
   neighbors.reserve(static_cast<size_t>(num_voting_neighbors_));
-  int voted_count = 0;
   while (!pq.empty()) {
     auto [dist, point_id] = pq.top();
     pq.pop();
-    const int s = routing_partition_[point_id];
-    neighbors.emplace_back(dist, s);
+    neighbors.emplace_back(dist, routing_partition_[point_id]);
+  }
+  return OrderShardsFromNeighbors(neighbors, num_voted);
+}
+
+std::vector<int> HnswRouter::OrderShardsFromNeighbors(
+    const std::vector<std::pair<float, int>>& neighbors,
+    int* num_voted) const {
+
+  std::vector<float> min_dist(num_shards_, std::numeric_limits<float>::max());
+  std::vector<int> frequency(num_shards_, 0);
+  int voted_count = 0;
+  for (const auto& [dist, s] : neighbors) {
     if (frequency[s] == 0) ++voted_count;
     if (dist < min_dist[s]) min_dist[s] = dist;
     frequency[s] += 1;
@@ -153,6 +161,65 @@ std::vector<int> HnswRouter::OrderShards(const std::vector<float>& query,
       return a < b;
     });
   }
+  return order;
+}
+
+void HnswRouter::EnsureExactRoutingPoints() const {
+  std::call_once(exact_points_once_, [&]() {
+    const size_t point_count = routing_partition_.size();
+    exact_routing_points_.resize(point_count * static_cast<size_t>(dimension_));
+    for (size_t point_id = 0; point_id < point_count; ++point_id) {
+      const auto point = hnsw_->getDataByLabel<float>(point_id);
+      if (point.size() != static_cast<size_t>(dimension_)) {
+        throw std::runtime_error(
+            "HnswRouter: routing-point dimension mismatch in index");
+      }
+      std::copy(point.begin(), point.end(),
+                exact_routing_points_.begin() + point_id * dimension_);
+    }
+  });
+}
+
+std::vector<int> HnswRouter::ExactSearch(const std::vector<float>& query,
+                                         int n_probe) const {
+  if (static_cast<int>(query.size()) != dimension_) {
+    throw std::invalid_argument("HnswRouter::ExactSearch: query dim mismatch");
+  }
+  if (n_probe <= 0) return {};
+  if (n_probe > num_shards_) n_probe = num_shards_;
+
+  EnsureExactRoutingPoints();
+  const auto distance = space_->get_dist_func();
+  const void* distance_param = space_->get_dist_func_param();
+  std::vector<std::pair<float, int>> nearest;
+  nearest.reserve(routing_partition_.size());
+  for (size_t point_id = 0; point_id < routing_partition_.size(); ++point_id) {
+    const float* point = exact_routing_points_.data() + point_id * dimension_;
+    nearest.emplace_back(
+        distance(query.data(), point, distance_param),
+        static_cast<int>(point_id));
+  }
+
+  const size_t keep = std::min(static_cast<size_t>(num_voting_neighbors_),
+                               nearest.size());
+  auto by_distance = [](const auto& a, const auto& b) {
+    if (a.first != b.first) return a.first < b.first;
+    return a.second < b.second;
+  };
+  if (keep < nearest.size()) {
+    std::nth_element(nearest.begin(), nearest.begin() + keep, nearest.end(),
+                     by_distance);
+    nearest.resize(keep);
+  }
+  std::sort(nearest.begin(), nearest.end(), by_distance);
+
+  std::vector<std::pair<float, int>> neighbors;
+  neighbors.reserve(nearest.size());
+  for (const auto& [dist, point_id] : nearest) {
+    neighbors.emplace_back(dist, routing_partition_[point_id]);
+  }
+  std::vector<int> order = OrderShardsFromNeighbors(neighbors, nullptr);
+  order.resize(static_cast<size_t>(n_probe));
   return order;
 }
 

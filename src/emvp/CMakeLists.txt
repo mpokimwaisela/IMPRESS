@@ -161,10 +161,31 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(slsn_mvp_bench PRIVATE -O3 -march=native)
 endif()
 
+# Standalone PIM concurrency experiment. It is deliberately excluded from the
+# default build so it does not affect the production search or benchmark paths.
+add_executable(pim_concurrency_bench EXCLUDE_FROM_ALL
+  apps/pim_concurrency_benchmark.cpp)
+target_link_libraries(pim_concurrency_bench PRIVATE emvp_core)
+target_compile_definitions(pim_concurrency_bench PRIVATE
+  DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
+)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(pim_concurrency_bench PRIVATE -O3 -march=native)
+endif()
+
 
 # Tests
 add_executable(emvp_test apps/test.cpp)
 target_link_libraries(emvp_test PRIVATE emvp_core)
+
+add_executable(rns_equivalence apps/rns_equivalence.cpp)
+target_link_libraries(rns_equivalence PRIVATE emvp_core)
+target_compile_definitions(rns_equivalence PRIVATE
+  DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
+)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(rns_equivalence PRIVATE -O3 -march=native)
+endif()
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(emvp_test PRIVATE -O3 -march=native)
@@ -177,6 +198,8 @@ if (DPU_FOUND AND TARGET dpu_gemv)
       dpu_gemv_fermat)
   add_dependencies(slsn_mvp_demo ${_common_dpu_targets})
   add_dependencies(emvp_test dpu_gemv)
+  add_dependencies(pim_concurrency_bench dpu_gemv_fermat)
+  add_dependencies(rns_equivalence dpu_gemv_fermat dpu_gemv_rns)
 
   # Bench depends on default kernels + all tasklet-sweep variants.
   set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_rns)

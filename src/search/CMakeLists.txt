@@ -51,6 +51,9 @@ target_link_libraries(verify PRIVATE search_support)
 add_executable(eval_ogp eval_ogp.cpp)
 target_link_libraries(eval_ogp PRIVATE search_support)
 
+add_executable(eval_approximations eval_approximations.cpp)
+target_link_libraries(eval_approximations PRIVATE search_support)
+
 add_executable(chunked_correctness_test chunked_correctness_test.cpp)
 target_link_libraries(chunked_correctness_test PRIVATE search_support)
 
@@ -74,6 +77,7 @@ foreach(target
     server
     verify
     eval_ogp
+    eval_approximations
     chunked_correctness_test)
   configure_search_target(${target})
 endforeach()

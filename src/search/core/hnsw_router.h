@@ -1,7 +1,9 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace hnswlib {
@@ -77,6 +79,12 @@ class HnswRouter {
   // `num_voting_neighbors` retrieved routing points.
   std::vector<int> Search(const std::vector<float>& query, int n_probe) const;
 
+  // Diagnostic baseline: exhaustively score every routing point, then apply
+  // the same voting rule as Search(). This isolates HNSW approximation from
+  // partitioning/probing error and is intended for offline evaluation only.
+  std::vector<int> ExactSearch(const std::vector<float>& query,
+                               int n_probe) const;
+
   // Diagnostic: full ordering (best first) of every shard that received at
   // least one vote from the retrieved routing points. Shards with no retrieved
   // routing point are omitted. Used to locate where a target shard ranks in the
@@ -92,6 +100,10 @@ class HnswRouter {
   // shards that received >=1 vote. Shared by Search and RankedShards.
   std::vector<int> OrderShards(const std::vector<float>& query,
                                int* num_voted) const;
+  std::vector<int> OrderShardsFromNeighbors(
+      const std::vector<std::pair<float, int>>& neighbors,
+      int* num_voted) const;
+  void EnsureExactRoutingPoints() const;
 
   int dimension_;
   int num_voting_neighbors_;
@@ -103,4 +115,6 @@ class HnswRouter {
   std::vector<int> routing_point_count_;  // shard_id -> total routing points
   std::unique_ptr<hnswlib::SpaceInterface<float>> space_;
   std::unique_ptr<hnswlib::HierarchicalNSW<float>> hnsw_;
+  mutable std::once_flag exact_points_once_;
+  mutable std::vector<float> exact_routing_points_;
 };

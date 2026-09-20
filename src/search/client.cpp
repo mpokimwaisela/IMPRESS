@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
   std::string overlap_str;
 
   int n_clusters = -1;
-  constexpr int n_probe = 1;
+  int n_probe = 1;
   int k = 10;
   int max_queries = -1;
   int max_corpus = -1;
@@ -128,6 +128,7 @@ int main(int argc, char** argv) {
     else if (arg == "--max-queries" && i + 1 < argc)      max_queries = std::stoi(argv[++i]);
     else if (arg == "--max-corpus" && i + 1 < argc)       max_corpus = std::stoi(argv[++i]);
     else if (arg == "--voting-neighbors" && i + 1 < argc) voting_neighbors = std::stoi(argv[++i]);
+    else if (arg == "--n-probe" && i + 1 < argc)          n_probe = std::stoi(argv[++i]);
     else if (arg == "--router-metric" && i + 1 < argc)    router_metric = ParseHnswMetric(argv[++i]);
     else if (arg == "--chunk-B" && i + 1 < argc)          chunk_B = std::stoi(argv[++i]);
     else if (arg == "--prime" && i + 1 < argc)            prime = static_cast<uint32_t>(std::stoul(argv[++i]));
@@ -323,11 +324,17 @@ int main(int argc, char** argv) {
 
       // 1. Load build state
       auto bs = LoadBuildState(state_path);
+      if (n_probe <= 0 || static_cast<uint32_t>(n_probe) > bs.K) {
+        throw std::runtime_error(
+            "--n-probe must be between 1 and the number of shards (" +
+            std::to_string(bs.K) + ")");
+      }
       const bool chunked_state =
           bs.protocol == BuildState::Protocol::kChunked;
       std::cout << "Loaded state: K=" << bs.K << " D=" << bs.D
                 << " M_max=" << bs.M_max << " l=" << bs.l
                 << " n=" << bs.n << " s=" << bs.s
+                << " n_probe=" << n_probe
                 << " protocol=" << (chunked_state ? "chunked" : "unchunked")
                 << "\n";
 
@@ -474,6 +481,10 @@ int main(int argc, char** argv) {
         stage_timer.Reset();
         auto result = RecvResult(fd, resp_size);
         const double recv_ms = stage_timer.ElapsedMs();
+        if (result.n_probe != actual_probes) {
+          throw std::runtime_error(
+              "Server returned a different number of probe responses");
+        }
 
         // (g) Decode and extract scores — one Decode per probe
         stage_timer.Reset();

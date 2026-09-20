@@ -53,7 +53,7 @@ CONFIGS=(
   "deep1b-20M deep 977 20000000 1024"
   "deep1b-50M deep 1954 50000000 2048"
   "ms_marco msmarco 488 8841823 512"
-  "tripclick tripclick 122 1523871 128"
+  "tripclick tripclick 61 1523871 64"
 )
 
 for cfg in "${CONFIGS[@]}"; do

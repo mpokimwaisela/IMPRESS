@@ -8,7 +8,7 @@ from matplotlib.patches import Patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT_DIR = SCRIPT_DIR.parent
-DATA_FILE = ROOT_DIR / "benchmarks" / "data" / "roofline.csv"
+DATA_FILE = ROOT_DIR / "benchmarks" / "old_data" / "roofline.csv"
 PLOTS_DIR = ROOT_DIR / "benchmarks" / "plots"
 
 # Use EB Garamond if available, fall back to a clean serif otherwise.
@@ -188,14 +188,20 @@ ax2.plot(
     linestyle="--", linewidth=2.4, color="black", zorder=1,
 )
 
-# Operational intensity is an algorithmic property of the mat-vec kernel, so it
-# is essentially constant (~0.5 ops/byte) across DB sizes. Plot a single
-# representative point (largest matrix) rather than a redundant vertical stack.
-I_pt, P_pt = intensity[-1], perf_gops[-1]
+# Plot one point for each database size.
 ax2.scatter(
-    [I_pt], [P_pt], s=80, marker="o", color=compute_color,
+    intensity, perf_gops, s=80, marker="o", color=compute_color,
     edgecolor="black", linewidth=1, zorder=5, label="EMVP",
 )
+label_offsets = {1: (6, -3), 5: (6, 0), 10: (6, 3)}
+for size_gib, intensity_value, performance_value in zip(sizes_gib, intensity, perf_gops):
+    ax2.annotate(
+        f"{size_gib:g} GiB",
+        (intensity_value, performance_value),
+        xytext=label_offsets.get(int(size_gib), (5, 0)),
+        textcoords="offset points",
+        fontsize=6, color="black",
+    )
 
 ax2.set_xlabel("Operational intensity (ops/byte)")
 ax2.set_ylabel("Performance (GOPS)")

@@ -84,3 +84,48 @@ Notes:
 
 - `EMVP_BENCH_SIZE_DPUS=0` means "use all available DPUs".
 - Large DB points can be skipped on PIM if the encoded matrix does not fit in MRAM for the requested DPU count.
+
+### Concurrent in-process CPU `Answer`
+
+This benchmark excludes networking, query construction, and decoding. It
+shares one encoded matrix and runs simultaneous `SlsnMVP::Answer` calls, with a
+distinct query vector and an independent OpenMP team for each call:
+
+```bash
+EMVP_BENCH_THREADS_PER_QUERY=1 \
+./script/run_emvp_concurrency_bench.sh
+```
+
+The default concurrency sweep is `1,2,4,8,16,32,64`. To evaluate every integer
+from 1 through 64:
+
+```bash
+EMVP_BENCH_CONCURRENCY="$(seq -s, 1 64)" \
+EMVP_BENCH_THREADS_PER_QUERY=1 \
+./script/run_emvp_concurrency_bench.sh
+```
+
+The result is written to `benchmarks/emvp/concurrency.json`. The
+`items_per_second` field is aggregate throughput; `mean_query_ms` is the mean
+latency of an individual concurrent `Answer` call.
+
+### Standalone PIM serialization and pipeline experiment
+
+The PIM concurrency harness is a separate, opt-in executable. It does not
+change the search server, protocol, `PimContext`, or existing benchmark
+families:
+
+```bash
+./script/run_pim_concurrency_bench.sh
+```
+
+It compares two modes over concurrency `1,2,4,8,16,32,64`:
+
+- `serialized`: concurrent callers queue behind one complete `PimContext::Answer`.
+- `pipeline`: one device worker runs `AnswerPacked` while a separate host worker
+  unpacks the preceding result.
+
+Both modes use one host OpenMP thread and one shared DPU set. Matrix loading,
+warmup, thread creation, and packed-layout validation are outside the measured
+region. Raw measurements are written to
+`benchmarks/pim_concurrency/results.csv`.
