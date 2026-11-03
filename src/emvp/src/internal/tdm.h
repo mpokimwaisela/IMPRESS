@@ -8,7 +8,6 @@ namespace emvp {
 
 class TDM {
  public:
-  static constexpr bool kUseFastCodeForCirculant = true;
   static constexpr uint32_t kExpansionFactor = 2;
   static constexpr int64_t kSliceSeedShift = 13758;
 
@@ -19,12 +18,9 @@ class TDM {
       int64_t seed_c, int64_t seed_pr,
       int64_t seed_r);
 
-  std::vector<uint32_t> GenerateFlattenedTrapDooredMatrix();
-  std::vector<uint32_t> GenerateFlattenedTrapDooredMatrixPerSlice(int64_t slice_num);
   void AddFlattenedTrapDooredMatrixPerSliceToBlockRowMajor(
       int64_t slice_num, uint32_t s, uint32_t b, uint32_t* block_row_major);
 
-  std::vector<uint32_t> EvaluationCircuit(const std::vector<uint32_t>& v);
   std::vector<uint32_t> EvaluationCircuitPerSlice(const std::vector<uint32_t>& v, int64_t slice_num);
 
  private:
@@ -47,16 +43,9 @@ class TDM {
   void UpdateInternalUseParams();
   uint32_t DetermineBlockSize(uint32_t m, uint32_t n) const;
 
-  std::vector<std::vector<uint32_t>> GenerateTrapDooredMatrix(
-      int64_t seed_l, int64_t seed_pl, int64_t seed_c,
-      int64_t seed_pr, int64_t seed_r);
-
   std::vector<std::vector<uint32_t>> GenerateBasicTrapDooredMatrix(
       int64_t seed_l, int64_t seed_pl, int64_t seed_c,
       int64_t seed_pr, int64_t seed_r);
-
-  std::vector<uint32_t> EvaluationCircuitBasic(const std::vector<uint32_t>& v,
-                                               int64_t add_on_seed);
 };
 
 }  // namespace emvp

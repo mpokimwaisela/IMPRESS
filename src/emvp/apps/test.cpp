@@ -9,7 +9,7 @@
 #endif
 
 #include "mvp/mvp.h"
-#include "slsn_mvp.h"
+#include "ring_slsn_mvp.h"
 #include "utils.h"
 
 struct TestCase {
@@ -66,12 +66,13 @@ bool RunCase(const TestCase& tc) {
   params.s = tc.s;
   params.b = n / tc.s;
 
-  emvp::SlsnMVP slsn(params);
+  emvp::RingSlsnMVP slsn(params);
   const emvp::Matrix matrix =
       emvp::GeneratePrimeFieldMatrix(tc.m, tc.l, tc.p, tc.seed);
   emvp::SecretKey sk = slsn.KeyGen(tc.seed);
-  const std::vector<uint32_t> tdm = slsn.GenerateTDM(sk);
-  const emvp::Matrix encoded = slsn.Encode(sk, matrix, tdm);
+  emvp::Matrix encoded(tc.m, n);
+  slsn.EncodeWithTdmSliceInto(sk, matrix, /*slice_num=*/0,
+                              encoded.data.data());
 
 #ifdef ENABLE_PIM
   auto pim = std::make_unique<emvp::PimContext>(0u, nullptr);

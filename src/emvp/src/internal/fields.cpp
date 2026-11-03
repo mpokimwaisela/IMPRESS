@@ -1,6 +1,5 @@
 #include "fields.h"
 #include "mod_simd.h"
-#include <iostream>
 #include <stdint.h>
 
 inline void NoSimdAddVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, uint64_t length, uint32_t p) {
@@ -18,18 +17,6 @@ inline void NoSimdMulVector(uint32_t* r, const uint32_t* a, uint32_t b, uint64_t
 inline void NoSimdMulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, uint64_t length, uint32_t p) {
     for (uint64_t i = 0; i < length; ++i) {
         r[i] = uint32_t((uint64_t(a[i]) * uint64_t(b[i])) % uint64_t(p));
-    }
-}
-
-inline void NoSimdSubVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, uint64_t length, uint32_t p) {
-    for (uint64_t i = 0; i < length; ++i) {
-        r[i] = uint32_t((uint64_t(a[i]) + uint64_t(p) - uint64_t(b[i])) % uint64_t(p));
-    }
-}
-
-inline void NoSimdNegVector(uint32_t* r, uint64_t length, uint32_t p) {
-    for (uint64_t i = 0; i < length; ++i) {
-        r[i] = uint32_t((uint64_t(p) - uint64_t(r[i])) % uint64_t(p));
     }
 }
 
@@ -130,45 +117,6 @@ inline void SSE2MulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
     }
 }
 
-inline void SSE2SubVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, uint64_t length, uint32_t p) {
-    uint64_t i = 0;
-
-    // Subtract 4 elements at a time
-    __m128i vp = _mm_set1_epi32(p);
-    for (; i + 4 <= length; i += 4) {
-        __m128i va = _mm_loadu_si128((__m128i*)(a + i));
-        __m128i vb = _mm_loadu_si128((__m128i*)(b + i));
-        __m128i vt = _mm_add_epi32(va, vp);
-        __m128i vr = _mm_sub_epi32(vt, vb);
-        _mm_storeu_si128((__m128i*)(r + i), vr);
-    }
-
-    // Handle remaining scalars
-    for (; i < length; ++i) {
-        r[i] = a[i] + p - b[i];
-    }
-
-    vector_mod_op(r, r, p, length);
-}
-
-inline void SSE2NegVector(uint32_t* r, uint64_t length, uint32_t p) {
-    uint64_t i = 0;
-
-    // Subtract 8 elements at a time
-    __m128i vp = _mm_set1_epi32(p);
-    for (; i + 8 <= length; i += 8) {
-        __m128i vr = _mm_loadu_si128((__m128i*)(r + i));
-        __m128i vt = _mm_sub_epi32(vp, vr);
-        _mm_storeu_si128((__m128i*)(r + i), vt);
-    }
-
-    // Handle remaining scalars
-    for (; i < length; ++i) {
-        r[i] = p - r[i];
-    }
-
-    vector_mod_op(r, r, p, length);
-}
 #endif
 
 #ifdef __AVX2__
@@ -299,45 +247,6 @@ inline void AVX2MulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
     }
 }
 
-inline void AVX2SubVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, uint64_t length, uint32_t p) {
-    uint64_t i = 0;
-
-    // Subtract 8 elements at a time
-    __m256i vp = _mm256_set1_epi32(p);
-    for (; i + 8 <= length; i += 8) {
-        __m256i va = _mm256_loadu_si256((__m256i*)(a + i));
-        __m256i vb = _mm256_loadu_si256((__m256i*)(b + i));
-        __m256i vt = _mm256_add_epi32(va, vp);
-        __m256i vr = _mm256_sub_epi32(vt, vb);
-        _mm256_storeu_si256((__m256i*)(r + i), vr);
-    }
-
-    // Handle remaining scalars
-    for (; i < length; ++i) {
-        r[i] = a[i] + p - b[i];
-    }
-
-    vector_mod_op(r, r, p, length);
-}
-
-inline void AVX2NegVector(uint32_t* r, uint64_t length, uint32_t p) {
-    uint64_t i = 0;
-
-    // Subtract 8 elements at a time
-    __m256i vp = _mm256_set1_epi32(p);
-    for (; i + 8 <= length; i += 8) {
-        __m256i vr = _mm256_loadu_si256((__m256i*)(r + i));
-        __m256i vt = _mm256_sub_epi32(vp, vr);
-        _mm256_storeu_si256((__m256i*)(r + i), vt);
-    }
-
-    // Handle remaining scalars
-    for (; i < length; ++i) {
-        r[i] = p - r[i];
-    }
-
-    vector_mod_op(r, r, p, length);
-}
 #endif
 
 extern "C" {
@@ -384,34 +293,6 @@ void FieldMulVectors(
     SSE2MulVectors(r + ro, a + ao, b + bo, length, p);
 #else
     NoSimdMulVectors(r + ro, a + ao, b + bo, length, p);
-#endif
-}
-
-void FieldSubVectors(
-    uint32_t* r, uint64_t ro,
-    const uint32_t* a, uint64_t ao,
-    const uint32_t* b, uint64_t bo,
-    uint64_t length, uint32_t p
-) {
-#if defined(__AVX2__)
-    AVX2SubVectors(r + ro, a + ao, b + bo, length, p);
-#elif defined(__SSE2__)
-    SSE2SubVectors(r + ro, a + ao, b + bo, length, p);
-#else
-    NoSimdSubVectors(r + ro, a + ao, b + bo, length, p);
-#endif
-}
-
-void FieldNegVector(
-    uint32_t* r, uint64_t ro,
-    uint64_t length, uint32_t p
-) {
-#if defined(__AVX2__)
-    AVX2NegVector(r + ro, length, p);
-#elif defined(__SSE2__)
-    SSE2NegVector(r + ro, length, p);
-#else
-    NoSimdNegVector(r + ro, length, p);
 #endif
 }
 

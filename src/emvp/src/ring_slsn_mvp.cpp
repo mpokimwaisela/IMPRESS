@@ -8,31 +8,6 @@
 
 namespace emvp {
 
-namespace {
-
-void ApplyBlockCoefficients(const SlsnParams& params,
-                            const std::vector<uint32_t>& coeff,
-                            std::vector<uint32_t>* query_vector) {
-  for (uint32_t i = 0; i < params.s; ++i) {
-    params.field.MulVector(*query_vector,
-                           static_cast<size_t>(i) * params.b,
-                           *query_vector,
-                           static_cast<size_t>(i) * params.b,
-                           coeff[i],
-                           params.b);
-  }
-}
-
-void ValidateAuxSizes(const SlsnParams& params,
-                      const SlsnAux& aux,
-                      const char* context) {
-  if (aux.coeff.size() < params.s || aux.masks.size() < params.m) {
-    throw std::invalid_argument(context);
-  }
-}
-
-}  // namespace
-
 RingSlsnMVP::RingSlsnMVP(SlsnParams params)
     : slsn_(params),
       encoder_(params.k, params.l, params.field) {}
@@ -40,9 +15,6 @@ RingSlsnMVP::RingSlsnMVP(SlsnParams params)
 SecretKey RingSlsnMVP::KeyGen(int64_t seed) const {
   const SlsnParams& p = slsn_.Params();
   SecretKey sk;
-  sk.linear_code_key = seed;
-  // NOTE: no pre-loaded dual matrix — encoding is handled by `encoder_`.
-
   sk.tdm = TDM(
       p.m,
       p.n,
@@ -52,62 +24,7 @@ SecretKey RingSlsnMVP::KeyGen(int64_t seed) const {
       seed + (1LL << 11),
       seed + (1LL << 12),
       seed + (1LL << 13));
-
   return sk;
-}
-
-std::vector<uint32_t> RingSlsnMVP::GenerateTDM(SecretKey& sk) const {
-  return sk.tdm.GenerateFlattenedTrapDooredMatrix();
-}
-
-void RingSlsnMVP::EncodeInto(const SecretKey& /*sk*/, const Matrix& input,
-                             const std::vector<uint32_t>& mask,
-                             uint32_t* block_row_major_out) const {
-  const SlsnParams& p = slsn_.Params();
-  if (input.rows != p.m || input.cols != p.l) {
-    throw std::invalid_argument(
-        "RingSlsnMVP::Encode input dimensions do not match SlsnParams");
-  }
-  if (mask.size() != static_cast<size_t>(p.m) * p.n) {
-    throw std::invalid_argument("RingSlsnMVP::Encode mask length must be m*n");
-  }
-  if (block_row_major_out == nullptr) {
-    throw std::invalid_argument("RingSlsnMVP::EncodeInto output is null");
-  }
-
-  // Build the coded portion (M x K row-major) via NTT-based EncodeDual.
-  std::vector<uint32_t> coded(static_cast<size_t>(input.rows) * p.k);
-
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-  for (uint32_t row = 0; row < input.rows; ++row) {
-    std::vector<uint32_t> enc = encoder_.EncodeDual(
-        input.data.data() + static_cast<size_t>(row) * p.l);
-    std::memcpy(coded.data() + static_cast<size_t>(row) * p.k,
-                enc.data(),
-                static_cast<size_t>(p.k) * sizeof(uint32_t));
-  }
-
-  MaterializeBlockRowMajorWithMask(
-      input.data.data(),
-      coded.data(),
-      mask.data(),
-      input.rows,
-      p.l,
-      p.k,
-      p.s,
-      p.p,
-      block_row_major_out);
-}
-
-Matrix RingSlsnMVP::Encode(const SecretKey& sk, const Matrix& input,
-                           const std::vector<uint32_t>& mask) const {
-  const SlsnParams& p = slsn_.Params();
-  Matrix blockwise_encoded(p.m, p.n);
-  EncodeInto(sk, input, mask, blockwise_encoded.data.data());
-
-  return blockwise_encoded;
 }
 
 void RingSlsnMVP::EncodeWithTdmSliceInto(
@@ -185,11 +102,15 @@ std::pair<SlsnQuery, SlsnAux> RingSlsnMVP::QueryWithRandomness(
 
   p.field.AddVectors(query_vector, 0, query_vector, 0, vec, 0, p.l);
 
-
   std::vector<uint32_t> masks =
       sk.tdm.EvaluationCircuitPerSlice(query_vector, slice_num);
 
-  ApplyBlockCoefficients(p, coeff, &query_vector);
+  // Scale each block by its secret coefficient; Decode divides it back out.
+  for (uint32_t i = 0; i < p.s; ++i) {
+    const size_t offset = static_cast<size_t>(i) * p.b;
+    p.field.MulVector(query_vector, offset, query_vector, offset, coeff[i],
+                      p.b);
+  }
 
   SlsnQuery query{std::move(query_vector)};
   SlsnAux aux{coeff, std::move(masks)};
@@ -204,11 +125,7 @@ std::vector<uint32_t> RingSlsnMVP::Answer(
 std::vector<uint32_t> RingSlsnMVP::Decode(const SecretKey& sk,
                                           const std::vector<uint32_t>& response,
                                           const SlsnAux& aux) const {
-  const SlsnParams& p = slsn_.Params();
-  ValidateAuxSizes(p, aux, "RingSlsnMVP::Decode auxiliary vectors have invalid sizes");
   return slsn_.Decode(sk, response, aux);
 }
-
-const SlsnParams& RingSlsnMVP::Params() const { return slsn_.Params(); }
 
 }  // namespace emvp

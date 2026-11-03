@@ -43,7 +43,7 @@ void PrintSizeExpansion(std::ostream& out,
 //
 // Per-chunk fresh TDM mask is critical for security: reusing one mask across
 // multiple Encodes leaks `code(plaintext_a) - code(plaintext_b)`. Each chunk
-// uses `sk.tdm.GenerateFlattenedTrapDooredMatrixPerSlice(b)`.
+// is encoded with `RingSlsnMVP::EncodeWithTdmSliceInto(sk, ..., b, ...)`.
 struct ChunkedRingConfig {
   uint32_t p = 0;                 // small prime, e.g. 65537
   uint32_t B = 0;                 // clusters per chunk

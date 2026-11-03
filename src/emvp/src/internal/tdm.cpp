@@ -1,8 +1,6 @@
 #include "tdm.h"
 
 #include <algorithm>
-#include <cassert>
-#include <numeric>
 #include <stdexcept>
 #include <vector>
 
@@ -131,19 +129,6 @@ std::vector<std::vector<uint32_t>> CirculantMatrixMul(
   return result;
 }
 
-std::vector<uint32_t> CirculantVectorMul(uint32_t block_size,
-                                         uint32_t q,
-                                         uint32_t root,
-                                         int64_t seed,
-                                         const std::vector<uint32_t>& v) {
-  std::vector<uint32_t> result(block_size, 0);
-  std::vector<uint32_t> poly_qc = SampleReverseFilledPoly(block_size, q, seed);
-
-  ntt_convolution(poly_qc.data(), v.data(), result.data(),
-                  block_size, root, q);
-  return result;
-}
-
 std::vector<uint32_t> CirculantVectorMulRaw(uint32_t block_size,
                                             uint32_t q,
                                             uint32_t root,
@@ -253,36 +238,6 @@ TDM::TDM(uint32_t m, uint32_t n, uint32_t q,
   UpdateInternalUseParams();
 }
 
-std::vector<std::vector<uint32_t>> TDM::GenerateTrapDooredMatrix(
-    int64_t seed_l, int64_t seed_pl, int64_t seed_c,
-    int64_t seed_pr, int64_t seed_r) {
-  UpdateInternalUseParams();
-
-  std::vector<std::vector<uint32_t>> full_tdm(m_, std::vector<uint32_t>(n_, 0));
-
-  const uint32_t num_row_blocks = m_ / block_;
-  const uint32_t num_col_blocks = n_ / block_;
-
-  for (uint32_t i = 0; i < num_row_blocks; ++i) {
-    for (uint32_t j = 0; j < num_col_blocks; ++j) {
-      const int64_t seed = static_cast<int64_t>(i * num_row_blocks + j);
-      const std::vector<std::vector<uint32_t>> block_tdm =
-          GenerateBasicTrapDooredMatrix(seed_l + seed,
-                                        seed_pl + seed,
-                                        seed_c + seed,
-                                        seed_pr + seed,
-                                        seed_r + seed);
-
-      for (uint32_t k = 0; k < block_; ++k) {
-        std::copy(block_tdm[k].begin(), block_tdm[k].end(),
-                  full_tdm[i * block_ + k].begin() + j * block_);
-      }
-    }
-  }
-
-  return full_tdm;
-}
-
 std::vector<std::vector<uint32_t>> TDM::GenerateBasicTrapDooredMatrix(
     int64_t seed_l, int64_t seed_pl, int64_t seed_c,
     int64_t seed_pr, int64_t seed_r) {
@@ -312,34 +267,6 @@ std::vector<std::vector<uint32_t>> TDM::GenerateBasicTrapDooredMatrix(
   }
 
   return l;
-}
-
-std::vector<uint32_t> TDM::GenerateFlattenedTrapDooredMatrix() {
-  std::vector<uint32_t> result(static_cast<size_t>(M) * N, 0);
-  const std::vector<std::vector<uint32_t>> r = GenerateTrapDooredMatrix(SeedL, SeedPL, SeedC, SeedPR, SeedR);
-
-  for (uint32_t i = 0; i < M; ++i) {
-    std::copy(r[i].begin(), r[i].begin() + N,
-              result.begin() + static_cast<size_t>(i) * N);
-  }
-
-  return result;
-}
-
-std::vector<uint32_t> TDM::GenerateFlattenedTrapDooredMatrixPerSlice(int64_t slice_num) {
-  std::vector<uint32_t> result(static_cast<size_t>(M) * N, 0);
-  const int64_t shift = slice_num * kSliceSeedShift;
-  const std::vector<std::vector<uint32_t>> r =
-      GenerateTrapDooredMatrix(SeedL + shift, SeedPL + shift,
-                               SeedC + shift, SeedPR + shift,
-                               SeedR + shift);
-
-  for (uint32_t i = 0; i < M; ++i) {
-    std::copy(r[i].begin(), r[i].begin() + N,
-              result.begin() + static_cast<size_t>(i) * N);
-  }
-
-  return result;
 }
 
 void TDM::AddFlattenedTrapDooredMatrixPerSliceToBlockRowMajor(
@@ -402,10 +329,6 @@ void TDM::AddFlattenedTrapDooredMatrixPerSliceToBlockRowMajor(
       }
     }
   }
-}
-
-std::vector<uint32_t> TDM::EvaluationCircuit(const std::vector<uint32_t>& v) {
-  return EvaluationCircuitPerSlice(v, 0);
 }
 
 std::vector<uint32_t> TDM::EvaluationCircuitPerSlice(const std::vector<uint32_t>& v,
@@ -474,21 +397,6 @@ std::vector<uint32_t> TDM::EvaluationCircuitPerSlice(const std::vector<uint32_t>
 
   masks.resize(M);
   return masks;
-}
-
-std::vector<uint32_t> TDM::EvaluationCircuitBasic(const std::vector<uint32_t>& v,
-                                                  int64_t add_on_seed) {
-  if (v.size() < block_) {
-    std::vector<uint32_t> padded = v;
-    padded.resize(block_, 0);
-    return EvaluationCircuitBasicRaw(block_, Q, root_k_, root_2k_,
-                                     SeedR, SeedPR, SeedC, SeedPL, SeedL,
-                                     padded.data(), add_on_seed);
-  }
-
-  return EvaluationCircuitBasicRaw(block_, Q, root_k_, root_2k_,
-                                   SeedR, SeedPR, SeedC, SeedPL, SeedL,
-                                   v.data(), add_on_seed);
 }
 
 void TDM::UpdateInternalUseParams() {

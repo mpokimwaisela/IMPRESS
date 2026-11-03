@@ -36,24 +36,15 @@ struct SlsnAux {
 };
 
 struct SecretKey {
-  int64_t linear_code_key = 0;
-  int64_t tdm_key = 0;
-  std::vector<uint32_t> pre_loaded_matrix;
   TDM tdm;
 };
 
+// Server-side half of the SLSN MVP protocol: the blocked mat-vec Answer and
+// the client-side Decode that only needs the per-block coefficients and TDM
+// masks. Key generation, encoding and query construction live in RingSlsnMVP.
 class SlsnMVP {
  public:
   explicit SlsnMVP(SlsnParams params);
-
-  SecretKey KeyGen(int64_t seed) const;
-  std::vector<uint32_t> GenerateTDM(SecretKey& sk) const;
-
-  Matrix Encode(const SecretKey& sk, const Matrix& input,
-                const std::vector<uint32_t>& mask) const;
-
-  std::pair<SlsnQuery, SlsnAux> Query(SecretKey& sk,
-                                      const std::vector<uint32_t>& vec) const;
 
   std::vector<uint32_t> Answer(const Matrix& encoded_matrix,
                                const SlsnQuery& client_query) const;

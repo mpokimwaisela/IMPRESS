@@ -7,7 +7,6 @@
 
 #include "profiler.h"
 #include "ring_slsn_mvp.h"
-#include "slsn_mvp.h"
 #include "utils.h"
 
 #ifdef ENABLE_PIM
@@ -102,14 +101,13 @@ int main() {
 #endif
 
   emvp::SecretKey sk;
-  std::vector<uint32_t> tdm;
-  emvp::Matrix Encrypted;
+  emvp::Matrix Encrypted(m, n);
 
   {
     emvp::Timer offline_timer;
     sk = slsn.KeyGen(seed);
-    tdm = slsn.GenerateTDM(sk);
-    Encrypted = slsn.Encode(sk, matrix, tdm);
+    slsn.EncodeWithTdmSliceInto(sk, matrix, /*slice_num=*/0,
+                                Encrypted.data.data());
     offline_ns = offline_timer.ElapsedNs();
   }
 

@@ -12,7 +12,6 @@ option(BUILD_EXPERIMENTS "Enable standalone PIM experiment targets" OFF)
 add_library(emvp_core STATIC
   src/internal/field.cpp
   src/utils/utils.cpp
-  src/internal/linear_code.cpp
   src/internal/evaluation_code.cpp
   src/internal/tdm.cpp
   src/slsn_mvp.cpp

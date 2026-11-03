@@ -15,20 +15,8 @@ PrimeField::PrimeField(uint32_t p) : p_(p) {
   }
 }
 
-uint32_t PrimeField::Add(uint32_t a, uint32_t b) const {
-  return static_cast<uint32_t>((static_cast<uint64_t>(a) + b) % p_);
-}
-
-uint32_t PrimeField::Mul(uint32_t a, uint32_t b) const {
-  return static_cast<uint32_t>((static_cast<uint64_t>(a) * b) % p_);
-}
-
 uint32_t PrimeField::Sub(uint32_t a, uint32_t b) const {
   return static_cast<uint32_t>((static_cast<uint64_t>(a) + p_ - b) % p_);
-}
-
-uint32_t PrimeField::Neg(uint32_t a) const {
-  return (p_ - a) % p_;
 }
 
 uint32_t PrimeField::Inv(uint32_t a) const {
@@ -68,10 +56,6 @@ uint32_t PrimeField::Mod() const {
   return p_;
 }
 
-uint32_t PrimeField::GetChar() const {
-  return p_;
-}
-
 void PrimeField::AddVectors(std::vector<uint32_t>& r, size_t ro,
                             const std::vector<uint32_t>& a, size_t ao,
                             const std::vector<uint32_t>& b, size_t bo,
@@ -101,40 +85,6 @@ void PrimeField::MulVector(std::vector<uint32_t>& r, size_t ro,
   FieldMulVector(r.data(), static_cast<uint64_t>(ro),
                  a.data(), static_cast<uint64_t>(ao),
                  b, static_cast<uint64_t>(length), p_);
-}
-
-void PrimeField::SubVectors(std::vector<uint32_t>& r, size_t ro,
-                            const std::vector<uint32_t>& a, size_t ao,
-                            const std::vector<uint32_t>& b, size_t bo,
-                            size_t length) const {
-  if (length == 0) {
-    return;
-  }
-  assert(ro + length <= r.size());
-  assert(ao + length <= a.size());
-  assert(bo + length <= b.size());
-
-  FieldSubVectors(r.data(), static_cast<uint64_t>(ro),
-                  a.data(), static_cast<uint64_t>(ao),
-                  b.data(), static_cast<uint64_t>(bo),
-                  static_cast<uint64_t>(length), p_);
-}
-
-void PrimeField::NegVector(std::vector<uint32_t>& r, size_t ro,
-                           size_t length) const {
-  if (length == 0) {
-    return;
-  }
-  assert(ro + length <= r.size());
-
-  FieldNegVector(r.data(), static_cast<uint64_t>(ro),
-                 static_cast<uint64_t>(length), p_);
-}
-
-uint32_t PrimeField::SampleElement() const {
-  uint32_t val;
-  randomize_vector_with_modulus(&val, 1, p_);
-  return val;
 }
 
 std::vector<uint32_t> PrimeField::SampleVector(uint32_t n) const {

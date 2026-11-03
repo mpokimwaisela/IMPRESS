@@ -28,18 +28,6 @@ void FieldMulVectors(
     uint64_t length, uint32_t p
 );
 
-void FieldSubVectors(
-    uint32_t* r, uint64_t ro,
-    const uint32_t* a, uint64_t ao,
-    const uint32_t* b, uint64_t bo,
-    uint64_t length, uint32_t p
-);
-
-void FieldNegVector(
-    uint32_t* r, uint64_t ro,
-    uint64_t length, uint32_t p
-);
-
 #ifdef __cplusplus
 }
 #endif

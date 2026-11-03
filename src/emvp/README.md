@@ -1,16 +1,13 @@
 # EMVP
 
-Pure C++ implementation of the `SlsnMVP` pipeline from `EMVP`.
+Pure C++ implementation of the SLSN MVP pipeline from `EMVP`.
 
 ## What's Included
 
 - Full end-to-end SLSN flow in C++:
-  - `KeyGen`
-  - `GenerateTDM`
-  - `Encode`
-  - `Query`
-  - `Answer`
-  - `Decode`
+  - `RingSlsnMVP` (client side, NTT evaluation code): `KeyGen`,
+    `EncodeWithTdmSliceInto`, `Query`, `Decode`
+  - `SlsnMVP` (server side): blocked mod-p `Answer` and `Decode`
 - Native kernels adapted from `EMVP`:
   - field SIMD ops (`src/internal/fields.*`)
   - NTT/convolution (`src/internal/NTT.*`)

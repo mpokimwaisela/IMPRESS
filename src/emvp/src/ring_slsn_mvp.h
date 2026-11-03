@@ -17,17 +17,13 @@ class RingSlsnMVP {
   explicit RingSlsnMVP(SlsnParams params);
 
   SecretKey KeyGen(int64_t seed) const;
-  std::vector<uint32_t> GenerateTDM(SecretKey& sk) const;
 
-  Matrix Encode(const SecretKey& sk, const Matrix& input,
-                const std::vector<uint32_t>& mask) const;
-  void EncodeInto(const SecretKey& sk, const Matrix& input,
-                  const std::vector<uint32_t>& mask,
-                  uint32_t* block_row_major_out) const;
+  // Encodes `input` (m x l) into `block_row_major_out` (s blocks of m x b)
+  // and adds the TDM mask for `slice_num`. Use the same slice number when
+  // building queries against this payload.
   void EncodeWithTdmSliceInto(SecretKey& sk, const Matrix& input,
                               int64_t slice_num,
                               uint32_t* block_row_major_out) const;
-
 
   std::pair<SlsnQuery, SlsnAux> Query(SecretKey& sk,
                                       const std::vector<uint32_t>& vec,
@@ -46,8 +42,6 @@ class RingSlsnMVP {
   std::vector<uint32_t> Decode(const SecretKey& sk,
                                const std::vector<uint32_t>& response,
                                const SlsnAux& aux) const;
-
-  const SlsnParams& Params() const;
 
  private:
   SlsnMVP slsn_;
