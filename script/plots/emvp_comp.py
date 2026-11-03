@@ -77,17 +77,17 @@ def plot_emvp_comp(ax: plt.Axes, doc_labels: list[str],
                        **style.bar_kwargs(color))
             else:
                 ax.text(x[i] + offset, y_floor * 1.08, "n/a", rotation=90,
-                        ha="center", va="bottom", fontsize=7.5, color=style.MUTED)
+                        ha="center", va="bottom", fontsize=6.5, color=style.MUTED)
 
     ax.set_xticks(x)
     ax.set_xticklabels(doc_labels)
-    ax.tick_params(axis="x", length=0)
+    style.categorical_x(ax)
     ax.set_xlabel("Documents")
     ax.set_ylabel("EMVP time (ms)")
     ax.set_yscale("log")
     ax.set_ylim(bottom=y_floor)
-    ax.legend(handles=[Patch(color=c, label=l) for _, l, c in VARIANTS],
-              loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=n_variants)
+    ax.legend(handles=[Patch(facecolor=c, edgecolor="black", linewidth=0.5, label=l) for _, l, c in VARIANTS],
+              loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3)
 
 
 def parse_args() -> argparse.Namespace:
@@ -102,7 +102,7 @@ def main() -> None:
     args = parse_args()
     style.apply()
     doc_labels, data = load_data(args.data_file)
-    fig, ax = plt.subplots(1, 1, figsize=(6, 2.5))
+    fig, ax = plt.subplots(1, 1, figsize=(style.COLUMN, 2.2))
     plot_emvp_comp(ax, doc_labels, data)
     plt.tight_layout()
     style.save(fig, args.output_dir, "emvp_comp")

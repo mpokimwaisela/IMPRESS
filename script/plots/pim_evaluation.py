@@ -158,6 +158,7 @@ def plot_scaling(ax: plt.Axes, families: dict[str, list[Record]], family_index: 
     ax.yaxis.set_major_locator(LogLocator(base=2, numticks=12))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     ax.margins(x=0.06)
+    style.categorical_x(ax)
 
 
 def save_figure(fig: plt.Figure, output_dir: Path, stem: str) -> None:
@@ -184,7 +185,7 @@ def main() -> None:
     if not families:
         raise SystemExit(f"No benchmark data found in {args.results_dir}")
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7, 3.0), sharey=True)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(style.DOUBLE, 2.3), sharey=True)
     plot_scaling(ax1, families, 0, "tasklets", allowed={1, 2, 4, 8, 16})
     ax1.set_xlabel("Tasklets per DPU")
     ax1.set_ylabel("Kernel time (ms)")
@@ -195,9 +196,9 @@ def main() -> None:
     ax2.tick_params(axis="y", labelleft=True)
 
     handles, labels = ax1.get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 0.9),
+    fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 0.88),
                ncol=len(labels), handlelength=2.0)
-    plt.tight_layout(rect=[0, 0, 1, 0.9])
+    plt.tight_layout(rect=[0, 0, 1, 0.89])
     fig.subplots_adjust(wspace=0.18)
     save_figure(fig, args.output_dir, "pim_evaluation")
 

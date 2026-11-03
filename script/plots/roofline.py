@@ -75,7 +75,7 @@ intensity = ops / bytes_moved
 perf_gops = ops / (emvp_ms / 1000.0) / 1e9
 
 # -------- figure --------
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7, 3.0))
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(style.DOUBLE, 2.3))
 
 # ---- (a) stacked execution phases on the CPU ----
 x = np.arange(len(sizes_gib))
@@ -92,17 +92,17 @@ for vals, label, color in phases:
 totals = bottoms
 for xi, total in zip(x, totals):
     ax1.annotate(f"{total:.0f}", (xi, total), xytext=(0, 3), textcoords="offset points",
-                 ha="center", va="bottom", fontsize=8.5, color=style.INK_2)
+                 ha="center", va="bottom", fontsize=7, color=style.INK_2)
 
 ax1.set_xticks(x)
 ax1.set_xticklabels([f"{v:g}" for v in sizes_gib])
-ax1.tick_params(axis="x", length=0)
+style.categorical_x(ax1)
 ax1.set_xlabel("Database size (GiB)")
 ax1.set_ylabel("Latency (ms)")
 ax1.set_title("(a) Execution breakdown")
 ax1.set_ylim(0, totals.max() * 1.18)
 ax1.margins(x=0.12)
-ax1.legend(handles=[Patch(color=c, label=l) for _, l, c in phases][::-1],
+ax1.legend(handles=[Patch(facecolor=c, edgecolor="black", linewidth=0.5, label=l) for _, l, c in phases][::-1],
            loc="upper left")
 
 # ---- (b) DRAM roofline ----
@@ -113,10 +113,10 @@ P_roof = np.minimum(B_DRAM * I_range, P_PEAK)
 
 mem_bound = I_range <= I_RIDGE
 ax2.fill_between(I_range[mem_bound], y_bottom, P_roof[mem_bound],
-                 color="#f2f1ec", linewidth=0, zorder=0)
-ax2.plot(I_range, P_roof, color=style.INK_2, linewidth=1.6, zorder=2)
+                 color="#EEEEEE", linewidth=0, zorder=0)
+ax2.plot(I_range, P_roof, color=style.INK, linewidth=1.0, zorder=2)
 ax2.plot([I_RIDGE, I_RIDGE], [y_bottom, P_PEAK], color=style.MUTED,
-         linewidth=0.9, linestyle=(0, (2, 2)), zorder=1)
+         linewidth=0.6, linestyle=(0, (3, 2)), zorder=1)
 ax2.plot(intensity, perf_gops, linestyle="none", zorder=5,
          **{k: v for k, v in style.line_kwargs(style.CPU, "D").items() if k != "linewidth"})
 
@@ -133,12 +133,12 @@ ax2.set_title("(b) Roofline: EMVP on CPU")
 label_y = perf_gops.max() * 1.0
 ax2.annotate("\n".join(f"{s:g} GiB" for s in sizes_gib[::-1]),
              (intensity.max(), label_y), xytext=(8, 0), textcoords="offset points",
-             ha="left", va="center", fontsize=8, color=style.INK_2, linespacing=1.05)
+             ha="left", va="center", fontsize=6.5, color=style.INK_2, linespacing=1.05)
 ax2.text(1.2e2, P_PEAK * 1.25, "Peak compute", ha="center", va="bottom",
-         fontsize=8.5, color=style.INK_2)
+         fontsize=7, color=style.INK_2)
 ax2.text(I_RIDGE * 1.25, y_bottom * 1.6, f"ridge {I_RIDGE:.0f} ops/B", ha="left",
-         va="bottom", fontsize=8, color=style.MUTED)
-ax2.text(0.1, 0.12, "Memory-bound", ha="center", va="center", fontsize=8.5,
+         va="bottom", fontsize=6.5, color=style.MUTED)
+ax2.text(0.1, 0.12, "Memory-bound", ha="center", va="center", fontsize=7,
          color=style.MUTED)
 
 plt.tight_layout()
@@ -151,7 +151,7 @@ p1 = ax2.transData.transform((I_RIDGE, P_PEAK))
 slope_angle = np.degrees(np.arctan2(p1[1] - p0[1], p1[0] - p0[0]))
 xt = np.sqrt(x_left * I_RIDGE)
 ax2.text(xt, B_DRAM * xt * 1.6, f"DRAM {B_DRAM:g} GB/s", rotation=slope_angle,
-         rotation_mode="anchor", ha="center", va="bottom", fontsize=8.5,
+         rotation_mode="anchor", ha="center", va="bottom", fontsize=7,
          color=style.INK_2)
 
 style.save(fig, PLOTS, "combined_execution_roofline")

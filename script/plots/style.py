@@ -1,13 +1,19 @@
-"""Shared style for the paper figures: one theme, one colour per entity.
+"""IEEE journal figure style shared by all paper figures.
 
-Every figure imports this module so the same system always has the same
-colour, marker and label. Colours come from a colour-blind-validated
-categorical palette (checked with the dataviz palette validator: every pair
-that appears side by side in a figure passes the CVD and normal-vision
-separation floors; scatter markers add shape as a second channel).
+Format: the IEEE style of SciencePlots (`science` + `ieee`), reproduced here
+so no extra package is needed -- Times 8 pt text, single-column 3.5 in /
+double-column 7.16 in widths, a full 0.5 pt box with inward major and minor
+ticks on all four sides, no gridlines, thin 1 pt lines, frameless legends,
+600 dpi raster output and vector PDF with embedded TrueType fonts.
+
+Colours: Paul Tol's "bright" qualitative scheme (colour-blind safe), with one
+colour per entity used identically in every figure. Every bar and marker has
+a thin black outline, and lines also differ by marker, so figures remain
+readable in grayscale print.
 
     import style
     style.apply()
+    fig, ax = plt.subplots(figsize=(style.COLUMN, 2.2))
     ...
     style.save(fig, out_dir, "figure_name")
 """
@@ -18,42 +24,43 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 
-# ---------------------------------------------------------------------------
-# Ink and chrome
-# ---------------------------------------------------------------------------
-INK = "#1d1d1b"          # titles, primary text
-INK_2 = "#52514e"        # axis labels, secondary text
-MUTED = "#898781"        # annotations, reference text
-GRID = "#e4e3dd"         # hairline gridlines
-AXIS = "#9a9890"         # spines and ticks
-SURFACE = "#ffffff"      # figure background; also the gap between bars
+# IEEE figure widths (inches).
+COLUMN = 3.5
+DOUBLE = 7.16
+
+INK = "black"
+INK_2 = "black"
+MUTED = "#555555"
+SURFACE = "white"
+EDGE = "black"
+EDGE_WIDTH = 0.5
 
 # ---------------------------------------------------------------------------
-# Entities: one colour each, used identically in every figure
+# One colour per entity (Paul Tol "bright" + vibrant orange for a 7th system)
 # ---------------------------------------------------------------------------
-PIM = "#2a78d6"          # PIM / PIM_FERMAT / IMPRESS (our system)
-CPU = "#eb6834"          # CPU (optimised AVX2 EMVP)
-PIM_RNS = "#1baf7a"
-PIM_NAIVE = "#e87ba4"
-CPU_FFLAS = "#6250d6"
-COMPASS = "#e34948"
-HE_CLUSTER = "#008300"
-PLAINTEXT = "#52514e"    # reference system: neutral
+PIM = "#4477AA"          # PIM / PIM_FERMAT / IMPRESS (our system)
+CPU = "#EE6677"          # CPU (optimised AVX2 EMVP)
+PIM_RNS = "#228833"
+PIM_NAIVE = "#AA3377"
+CPU_FFLAS = "#CCBB44"
+COMPASS = "#66CCEE"
+HE_CLUSTER = "#EE7733"
+PLAINTEXT = "black"
 
-# Pipeline stages around EMVP are context, so they are neutral grays; the
-# EMVP stage itself takes the colour of the backend that ran it.
+# Pipeline stages around EMVP are neutral grays; the EMVP stage itself takes
+# the colour of the backend that ran it.
 STAGE = {
-    "encrypt": "#b4b2aa",
-    "communication": "#d9d8d1",
-    "decrypt": "#77756f",
-    "rank": "#3f3e3b",
+    "encrypt": "#BBBBBB",
+    "communication": "#E5E5E5",
+    "decrypt": "#777777",
+    "rank": "#333333",
 }
 
-# Reference lines (baselines, bounds) are gray and told apart by dash.
+# Reference lines (baselines, bounds): black/gray, told apart by dash.
 REFERENCE = {
-    "Bruteforce": {"color": "#3f3e3b", "linestyle": (0, (1, 1.5))},
-    "BM25": {"color": "#77756f", "linestyle": (0, (5, 2))},
-    "TF-IDF": {"color": "#a8a69e", "linestyle": (0, (6, 2, 1, 2))},
+    "Bruteforce": {"color": "black", "linestyle": (0, (1, 1))},
+    "BM25": {"color": "#555555", "linestyle": (0, (4, 1.5))},
+    "TF-IDF": {"color": "#999999", "linestyle": (0, (5, 1.5, 1, 1.5))},
 }
 
 LABEL = {
@@ -66,24 +73,22 @@ LABEL = {
     "CPU_FFLAS": r"CPU$_\mathrm{FFLAS}$",
 }
 
-# Marker per entity (shape is the second identity channel).
 MARKER = {
     "PIM": "o", "PIM_FERMAT": "o", "IMPRESS": "o",
     "PIM_RNS": "s", "PIM_NAIVE": "^",
     "CPU": "D", "Compass": "s", "HE-cluster": "^", "Plaintext": "D",
 }
 
-LINE_WIDTH = 1.8
-MARKER_SIZE = 6.5
-BAR_GAP = 0.8            # white gap (pt) between touching bars/segments
+LINE_WIDTH = 1.0
+MARKER_SIZE = 3.5
 
 
 def _register_fonts():
-    """Make Arial / Liberation Sans visible even when matplotlib's font cache
-    predates their installation."""
-    patterns = ["/usr/share/fonts/**/Arial*.ttf", "/usr/share/fonts/**/arial*.ttf",
-                "/usr/share/fonts/**/LiberationSans-*.ttf",
-                "/Library/Fonts/Arial*.ttf", "C:/Windows/Fonts/arial*.ttf"]
+    """Make Times New Roman visible even when matplotlib's font cache
+    predates its installation."""
+    patterns = ["/usr/share/fonts/**/Times_New_Roman*.ttf",
+                "/Library/Fonts/Times New Roman*.ttf",
+                "C:/Windows/Fonts/times*.ttf"]
     for pattern in patterns:
         for path in glob.glob(pattern, recursive=True):
             try:
@@ -93,64 +98,68 @@ def _register_fonts():
 
 
 def apply():
-    """Install the shared rcParams."""
+    """Install the IEEE rcParams."""
     _register_fonts()
     mpl.rcParams.update({
-        "font.family": "sans-serif",
-        "font.sans-serif": ["Arial", "Liberation Sans", "DejaVu Sans"],
-        "mathtext.fontset": "custom",
-        "mathtext.rm": "Arial",
-        "mathtext.it": "Arial:italic",
-        "mathtext.bf": "Arial:bold",
-        "mathtext.sf": "Arial",
-        "mathtext.cal": "Arial",
-        "font.size": 10,
-        "axes.titlesize": 10.5,
-        "axes.titleweight": "bold",
-        "axes.titlelocation": "left",
-        "axes.titlepad": 8,
+        # Type: Times, 8 pt (IEEE body size), STIX maths to match.
+        "font.family": "serif",
+        "font.serif": ["Times New Roman", "Times", "Nimbus Roman", "STIXGeneral",
+                       "DejaVu Serif"],
+        "mathtext.fontset": "stix",
+        "font.size": 8,
+        "axes.titlesize": 8,
+        "axes.titleweight": "normal",
+        "axes.labelsize": 8,
+        "xtick.labelsize": 7,
+        "ytick.labelsize": 7,
+        "legend.fontsize": 7,
+        # Axes: full thin box, inward ticks on all sides, minor ticks.
+        "axes.linewidth": 0.5,
+        "axes.edgecolor": INK,
+        "axes.labelcolor": INK,
         "axes.titlecolor": INK,
-        "axes.labelsize": 10,
-        "axes.labelcolor": INK_2,
-        "axes.labelpad": 4,
-        "axes.edgecolor": AXIS,
-        "axes.linewidth": 0.8,
-        "axes.spines.top": False,
-        "axes.spines.right": False,
-        "axes.facecolor": SURFACE,
+        "axes.titlepad": 4,
+        "axes.labelpad": 2,
+        "axes.spines.top": True,
+        "axes.spines.right": True,
+        "axes.grid": False,
         "axes.axisbelow": True,
-        "axes.grid": True,
-        "axes.grid.axis": "y",
-        "grid.color": GRID,
-        "grid.linewidth": 0.6,
-        "grid.linestyle": "-",
-        "xtick.labelsize": 9,
-        "ytick.labelsize": 9,
-        "xtick.color": AXIS,
-        "ytick.color": AXIS,
-        "xtick.labelcolor": INK_2,
-        "ytick.labelcolor": INK_2,
-        "xtick.direction": "out",
-        "ytick.direction": "out",
+        "axes.prop_cycle": mpl.cycler(color=[PIM, CPU, PIM_RNS, PIM_NAIVE, CPU_FFLAS]),
+        "xtick.direction": "in",
+        "ytick.direction": "in",
+        "xtick.top": True,
+        "ytick.right": True,
         "xtick.major.size": 3,
         "ytick.major.size": 3,
-        "xtick.major.width": 0.8,
-        "ytick.major.width": 0.8,
-        "xtick.minor.size": 0,
-        "ytick.minor.size": 0,
-        "legend.fontsize": 9,
-        "legend.labelcolor": INK_2,
-        "legend.frameon": False,
-        "legend.handlelength": 1.2,
-        "legend.handleheight": 0.8,
-        "legend.handletextpad": 0.5,
-        "legend.columnspacing": 1.2,
-        "legend.borderaxespad": 0.3,
+        "xtick.major.width": 0.5,
+        "ytick.major.width": 0.5,
+        "xtick.minor.size": 1.5,
+        "ytick.minor.size": 1.5,
+        "xtick.minor.width": 0.5,
+        "ytick.minor.width": 0.5,
+        "xtick.minor.visible": True,
+        "ytick.minor.visible": True,
+        "xtick.major.pad": 2.5,
+        "ytick.major.pad": 2.5,
+        "xtick.color": INK,
+        "ytick.color": INK,
+        # Marks.
         "lines.linewidth": LINE_WIDTH,
         "lines.markersize": MARKER_SIZE,
-        "lines.solid_capstyle": "round",
-        "lines.solid_joinstyle": "round",
-        "patch.linewidth": 0,
+        "patch.linewidth": EDGE_WIDTH,
+        # Legend.
+        "legend.frameon": False,
+        "legend.handlelength": 1.5,
+        "legend.handleheight": 0.7,
+        "legend.handletextpad": 0.4,
+        "legend.columnspacing": 1.0,
+        "legend.borderaxespad": 0.3,
+        "legend.labelspacing": 0.3,
+        # Output.
+        "figure.dpi": 150,
+        "savefig.dpi": 600,
+        "savefig.bbox": "tight",
+        "savefig.pad_inches": 0.02,
         "figure.facecolor": SURFACE,
         "savefig.facecolor": SURFACE,
         "pdf.fonttype": 42,
@@ -158,38 +167,32 @@ def apply():
     })
 
 
+def categorical_x(ax):
+    """Categorical x axis: no minor ticks and no ticks between categories."""
+    ax.tick_params(axis="x", which="minor", bottom=False, top=False)
+    ax.tick_params(axis="x", which="major", top=False, bottom=False)
+
+
 def bar_kwargs(color):
-    """Fill + thin surface-coloured edge: the gap between touching bars."""
-    return {"color": color, "edgecolor": SURFACE, "linewidth": BAR_GAP}
+    """Bar fill with the thin black outline used throughout."""
+    return {"color": color, "edgecolor": EDGE, "linewidth": EDGE_WIDTH}
 
 
 def line_kwargs(color, marker):
-    """Line with markers ringed in the surface colour."""
+    """Line with outlined markers."""
     return {"color": color, "marker": marker, "markersize": MARKER_SIZE,
-            "markeredgecolor": SURFACE, "markeredgewidth": 1.0,
+            "markeredgecolor": EDGE, "markeredgewidth": 0.4,
             "linewidth": LINE_WIDTH}
 
 
-def legend_above(fig_or_ax, handles=None, labels=None, ncol=None, y=1.0):
-    """One-row legend centred above the plot area."""
-    kwargs = {"loc": "lower center", "bbox_to_anchor": (0.5, y), "frameon": False}
-    if handles is not None:
-        kwargs["handles"] = handles
-        if labels is not None:
-            kwargs["labels"] = labels
-        kwargs["ncol"] = ncol or len(handles)
-    return fig_or_ax.legend(**kwargs)
-
-
 def save(fig, out_dir, stem):
-    """Write <stem>.pdf and <stem>.png; the PDF carries no timestamp so
-    re-rendering unchanged data gives byte-identical files."""
+    """Write <stem>.pdf (vector, no timestamp) and <stem>.png (600 dpi)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     pdf = out_dir / f"{stem}.pdf"
     png = out_dir / f"{stem}.png"
-    fig.savefig(pdf, bbox_inches="tight", metadata={"CreationDate": None})
-    fig.savefig(png, dpi=300, bbox_inches="tight")
+    fig.savefig(pdf, metadata={"CreationDate": None})
+    fig.savefig(png)
     plt.close(fig)
     print("Saved:", pdf)
     print("Saved:", png)

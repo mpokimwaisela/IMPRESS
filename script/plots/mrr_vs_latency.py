@@ -52,40 +52,40 @@ SYSTEMS = {
 RESULTS = load_results(DATA_FILE)
 DATASETS = list(RESULTS)
 
-fig, axes = plt.subplots(1, 3, figsize=(9, 2.9))
+fig, axes = plt.subplots(1, 3, figsize=(style.DOUBLE, 2.2))
 
 for ax, dataset in zip(axes, DATASETS):
     data = RESULTS[dataset]
     for tech, mrr in data["lines"].items():
         ref = style.REFERENCE[tech]
         ax.axhline(mrr, color=ref["color"], linestyle=ref["linestyle"],
-                   linewidth=1.2, zorder=2)
+                   linewidth=0.9, zorder=2)
     for tech, (lat, mrr) in data["scatter"].items():
         sty = SYSTEMS[tech]
-        ax.plot(lat, mrr, linestyle="none", marker=sty["marker"], markersize=8,
-                color=sty["color"], markeredgecolor=style.SURFACE,
-                markeredgewidth=1.2, zorder=sty["z"], clip_on=False)
+        ax.plot(lat, mrr, linestyle="none", marker=sty["marker"], markersize=5,
+                color=sty["color"], markeredgecolor=style.EDGE,
+                markeredgewidth=0.5, zorder=sty["z"], clip_on=False)
 
     ax.set_xscale("log")
     ax.set_xlim(5e-4, 2e3)   # same latency range in every panel
     ax.xaxis.set_major_locator(LogLocator(base=10, numticks=12))
     ax.set_xlabel("Latency (s)")
     ax.set_title(dataset)
-    ax.grid(True, axis="x", which="major")
     yconf = Y_AXIS[dataset]
     ax.set_ylim(yconf["ymin"], yconf["ymax"])
     ax.yaxis.set_major_locator(MultipleLocator(yconf["step"]))
 
 axes[0].set_ylabel("MRR@10")
 
-handles = [Line2D([], [], linestyle="none", marker=v["marker"], markersize=7,
-                  color=v["color"], markeredgecolor=style.SURFACE, label=k)
+handles = [Line2D([], [], linestyle="none", marker=v["marker"], markersize=5,
+                  color=v["color"], markeredgecolor=style.EDGE, markeredgewidth=0.5,
+                  label=k)
            for k, v in SYSTEMS.items()]
-handles += [Line2D([], [], color=v["color"], linestyle=v["linestyle"], linewidth=1.2,
+handles += [Line2D([], [], color=v["color"], linestyle=v["linestyle"], linewidth=0.9,
                    label=k) for k, v in style.REFERENCE.items()]
-fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.9),
+fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.88),
            ncol=len(handles), handlelength=2.0)
 
-plt.tight_layout(rect=[0, 0, 1, 0.9])
+plt.tight_layout(rect=[0, 0, 1, 0.89])
 fig.subplots_adjust(wspace=0.28)
 style.save(fig, PLOTS, "mrr_vs_latency")
