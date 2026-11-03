@@ -77,7 +77,7 @@ perf_gops = ops / (emvp_ms / 1000.0) / 1e9
 # -------- figure --------
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(style.DOUBLE, 2.3))
 
-# ---- (a) stacked execution phases on the CPU ----
+# ---- (a) share of end-to-end latency per phase on the CPU (100% stacked) ----
 x = np.arange(len(sizes_gib))
 bar_width = 0.5
 phases = [
@@ -85,25 +85,31 @@ phases = [
     (emvp_ms, "EMVP (CPU)", style.CPU),
     (decrypt_ms, "Decrypt", style.STAGE["decrypt"]),
 ]
+totals = query_encrypt_ms + emvp_ms + decrypt_ms
 bottoms = np.zeros(len(sizes_gib))
 for vals, label, color in phases:
-    ax1.bar(x, vals, bar_width, bottom=bottoms, label=label, **style.bar_kwargs(color))
-    bottoms += vals
-totals = bottoms
-for xi, total in zip(x, totals):
-    ax1.annotate(f"{total:.0f}", (xi, total), xytext=(0, 3), textcoords="offset points",
-                 ha="center", va="bottom", fontsize=7, color=style.INK_2)
-
+    share = 100.0 * vals / totals
+    ax1.bar(x, share, bar_width, bottom=bottoms, label=label, **style.bar_kwargs(color))
+    # Print the share inside the segment only where it fits.
+    for xi, b, v in zip(x, bottoms, share):
+        if v >= 8:
+            ax1.text(xi, b + v / 2, f"{v:.0f}%", ha="center", va="center", fontsize=6.5,
+                     color="white" if color == style.STAGE["decrypt"] else style.INK)
+    bottoms += share
 ax1.set_xticks(x)
-ax1.set_xticklabels([f"{v:g}" for v in sizes_gib])
+# Absolute end-to-end latency under each size, so the shares keep their scale.
+ax1.set_xticklabels([f"{v:g} GiB\n({t:.0f} ms)" for v, t in zip(sizes_gib, totals)])
 style.categorical_x(ax1)
-ax1.set_xlabel("Database size (GiB)")
-ax1.set_ylabel("Latency (ms)")
-ax1.set_title("(a) Execution breakdown")
-ax1.set_ylim(0, totals.max() * 1.18)
+ax1.set_xlabel("Database size (end-to-end latency)")
+ax1.set_ylabel("Share of latency (%)")
+ax1.set_title("(a) Execution breakdown", pad=14)
+ax1.set_ylim(0, 100)
+ax1.set_yticks(range(0, 101, 20))
 ax1.margins(x=0.12)
-ax1.legend(handles=[Patch(facecolor=c, edgecolor="black", linewidth=0.5, label=l) for _, l, c in phases][::-1],
-           loc="upper left")
+ax1.legend(handles=[Patch(facecolor=c, edgecolor="black", linewidth=0.5, label=l)
+                    for _, l, c in phases],
+           loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3,
+           borderaxespad=0.2)
 
 # ---- (b) DRAM roofline ----
 x_left, x_right = 1e-3, 1e3
@@ -126,7 +132,7 @@ ax2.set_xlim(x_left, x_right)
 ax2.set_ylim(y_bottom, y_top)
 ax2.set_xlabel("Operational intensity (ops/byte)")
 ax2.set_ylabel("Performance (GOPS)")
-ax2.set_title("(b) Roofline: EMVP on CPU")
+ax2.set_title("(b) Roofline: EMVP on CPU", pad=14)
 
 # Point labels: the three sizes sit close together, so label them as one
 # stacked column to the right instead of one label per point.
