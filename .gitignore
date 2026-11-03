@@ -10,5 +10,6 @@ benchmarks/*
 !benchmarks/results/
 benchmarks/results/*
 !benchmarks/results/old_data/
+!benchmarks/results/pim-eval/
 
 __pycache__/

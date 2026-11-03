@@ -4,7 +4,7 @@ import json
 import sys
 
 from . import build, paths
-from .experiments import prepare, search, tests
+from .experiments import pim_eval, prepare, search, tests
 from .proc import CommandError, run
 
 PLOTS_DIR = paths.ROOT / "script" / "plots"
@@ -16,6 +16,8 @@ FIGURES = {
     "speedup-breakdown": "speedup_breakdown.py",
     "emvp-comp": "emvp_comp.py",
     "mrr-vs-latency": "mrr_vs_latency.py",
+    # Reads the latest `run pim-eval` (benchmarks/results/pim-eval/latest).
+    "dpu-tasklet-scaling": "pim_evaluation.py",
 }
 
 
@@ -80,6 +82,10 @@ def build_parser():
                            formatter_class=argparse.RawDescriptionHelpFormatter)
     search.add_arguments(p)
     p.set_defaults(func=search.run_search)
+    p = run_sub.add_parser("pim-eval", help="PIM DPU and tasklet scaling",
+                           description=pim_eval.__doc__)
+    pim_eval.add_arguments(p)
+    p.set_defaults(func=pim_eval.run_experiment)
 
     p = sub.add_parser("serve", help="run a search server for a remote `run search --host`")
     search.add_serve_arguments(p)
