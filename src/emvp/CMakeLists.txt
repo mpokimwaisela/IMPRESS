@@ -43,8 +43,7 @@ target_include_directories(emvp_core
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(emvp_core PRIVATE -O3 -march=native)
-  # Strip asserts in hot paths — fflas headers have many internal precondition
-  # checks (FFLASFFPACK_check, assert) that fire on every fgemv call.
+  # Strip asserts in hot paths (field/mvp bounds checks).
   target_compile_definitions(emvp_core PRIVATE NDEBUG)
 endif()
 
@@ -52,21 +51,6 @@ find_package(OpenMP)
 if (OpenMP_CXX_FOUND)
   target_link_libraries(emvp_core PUBLIC OpenMP::OpenMP_CXX)
 endif()
-
-
-option(ENABLE_FFLAS "Enable fflas-ffpack modular GEMV" OFF)
-if (ENABLE_FFLAS)
-  find_package(PkgConfig REQUIRED)
-  pkg_check_modules(FFLAS fflas-ffpack)
-  if (FFLAS_FOUND)
-    target_compile_definitions(emvp_core PUBLIC HAVE_FFLAS)
-    target_include_directories(emvp_core PUBLIC ${FFLAS_INCLUDE_DIRS})
-    target_link_libraries(emvp_core PUBLIC ${FFLAS_LIBRARIES})
-  else()
-    message(WARNING "fflas-ffpack not found; falling back to AVX2 kernel only")
-  endif()
-endif()
-
 
 # Helper macro to reduce DPU kernel boilerplate.
 # Usage: add_dpu_kernel(<target> <source> [flags...])

@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <cstddef>
-#include <string>
 #include <vector>
 
 struct Timer {
@@ -14,8 +13,6 @@ struct Timer {
 
   Clock::time_point start;
 };
-
-void PrintTiming(const std::string &label, double ms);
 
 namespace IMPRESS {
 
