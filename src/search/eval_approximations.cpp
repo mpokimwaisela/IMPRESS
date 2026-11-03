@@ -9,6 +9,7 @@
 #include "quantize.h"
 
 #include "io_utils.h"
+#include "cli_utils.h"
 #include "search_utils.h"
 #include "timing_utils.h"
 
@@ -29,32 +30,9 @@
 
 namespace {
 
-std::string GetArg(int argc, char** argv, const std::string& key,
-                   const std::string& def) {
-  for (int i = 1; i + 1 < argc; ++i)
-    if (argv[i] == key) return argv[i + 1];
-  return def;
-}
-
-bool HasFlag(int argc, char** argv, const std::string& key) {
-  for (int i = 1; i < argc; ++i)
-    if (argv[i] == key) return true;
-  return false;
-}
-
-std::vector<int> ParsePositiveInts(const std::string& raw) {
-  std::vector<int> out;
-  std::stringstream ss(raw);
-  std::string token;
-  while (std::getline(ss, token, ',')) {
-    if (token.empty()) continue;
-    const int value = std::stoi(token);
-    if (value > 0) out.push_back(value);
-  }
-  std::sort(out.begin(), out.end());
-  out.erase(std::unique(out.begin(), out.end()), out.end());
-  return out;
-}
+using IMPRESS::GetArg;
+using IMPRESS::HasFlag;
+using IMPRESS::ParsePositiveInts;
 
 struct Row {
   int query_id = -1;

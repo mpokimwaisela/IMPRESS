@@ -22,79 +22,21 @@
 //            [--oracle] [--routing-only]
 
 #include "graph_partitioner.h"
+#include "artifacts.h"
 #include "hnsw_router.h"
 
 #include "io_utils.h"
+#include "cli_utils.h"
 #include "search_utils.h"
 #include "timing_utils.h"
 
 #include <algorithm>
-#include <cctype>
-#include <filesystem>
 #include <iostream>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <vector>
 
-namespace {
-
-std::string GetArg(int argc, char** argv, const std::string& key,
-                   const std::string& def) {
-  for (int i = 1; i + 1 < argc; ++i)
-    if (argv[i] == key) return argv[i + 1];
-  return def;
-}
-
-// Parse "1,2,4,8" -> {1,2,4,8}. Ignores empty/non-positive entries.
-std::vector<int> ParseProbes(const std::string& s) {
-  std::vector<int> out;
-  std::stringstream ss(s);
-  std::string tok;
-  while (std::getline(ss, tok, ',')) {
-    if (tok.empty()) continue;
-    try {
-      int v = std::stoi(tok);
-      if (v > 0) out.push_back(v);
-    } catch (...) {
-    }
-  }
-  std::sort(out.begin(), out.end());
-  out.erase(std::unique(out.begin(), out.end()), out.end());
-  return out;
-}
-
-// Mirror of verify.cpp's OGP auto-discovery: find <prefix>.k=<int><suffix>.
-std::vector<std::pair<int, std::filesystem::path>> DiscoverGPK(
-    const std::string& gp_prefix, const std::string& suffix) {
-  namespace fs = std::filesystem;
-  fs::path p(gp_prefix);
-  fs::path dir = p.parent_path();
-  if (dir.empty()) dir = ".";
-  const std::string stem = p.filename().string();
-  const std::string head = stem + ".k=";
-  std::vector<std::pair<int, fs::path>> out;
-  if (!fs::exists(dir)) return out;
-  for (const auto& entry : fs::directory_iterator(dir)) {
-    const std::string name = entry.path().filename().string();
-    if (name.rfind(head, 0) != 0) continue;
-    if (name.size() < head.size() + suffix.size() + 1) continue;
-    if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
-      continue;
-    const std::string k_str =
-        name.substr(head.size(), name.size() - head.size() - suffix.size());
-    if (k_str.empty() ||
-        !std::all_of(k_str.begin(), k_str.end(),
-                     [](unsigned char c) { return std::isdigit(c); })) {
-      continue;
-    }
-    out.emplace_back(std::stoi(k_str), entry.path());
-  }
-  std::sort(out.begin(), out.end());
-  return out;
-}
-
-}  // namespace
+using IMPRESS::GetArg;
 
 int main(int argc, char** argv) {
   std::cout << std::unitbuf;
@@ -121,7 +63,7 @@ int main(int argc, char** argv) {
   VoteMode vote_mode = ParseVoteMode(vote_str);
   double alpha = std::stod(GetArg(argc, argv, "--alpha", "1"));
   double beta = std::stod(GetArg(argc, argv, "--beta", "1"));
-  std::vector<int> probes = ParseProbes(GetArg(argc, argv, "--probes", "1,2,4,8"));
+  std::vector<int> probes = IMPRESS::ParsePositiveInts(GetArg(argc, argv, "--probes", "1,2,4,8"));
   // Oracle routing: ignore the HNSW router and probe exactly the shard(s) that
   // contain the qrels doc. Upper bound on what any routing could achieve, so it
   // separates routing error (oracle vs router) from the partition/embedding
@@ -173,29 +115,18 @@ int main(int argc, char** argv) {
   const int rank_k = std::max(k, use_qrels ? mrr_k : k);
 
   // 2. Load OGP clusters + HNSW router (same artifacts verify uses).
-  const std::string ogp_suffix = ".OGP.o=" + overlap_str + ".clusters";
-  if (n_clusters <= 0) {
-    auto cands = DiscoverGPK(gp_prefix, ogp_suffix);
-    if (cands.empty()) {
-      std::cerr << "No OGP index found at " << gp_prefix << ".k=*" << ogp_suffix
-                << "\n";
-      return 1;
-    }
-    if (cands.size() > 1) {
-      std::cerr << "Multiple OGP indexes under " << gp_prefix
-                << "; pass --n-clusters to disambiguate. Found:";
-      for (auto& c : cands) std::cerr << " k=" << c.first;
-      std::cerr << "\n";
-      return 1;
-    }
-    n_clusters = cands.front().first;
+  IMPRESS::OgpArtifact artifact;
+  try {
+    artifact = IMPRESS::ResolveOgpArtifact(gp_prefix, /*clusters_path=*/"",
+                                           n_clusters, overlap_str,
+                                           /*actual_shards_filter=*/-1);
+  } catch (const std::exception& ex) {
+    std::cerr << ex.what() << "\n";
+    return 1;
   }
-  const std::string k_suffix =
-      ".k=" + std::to_string(n_clusters) + ".OGP.o=" + overlap_str;
-  const std::string clusters_file = gp_prefix + k_suffix + ".clusters";
-  const std::string hnsw_file = gp_prefix + k_suffix + ".routing.hnsw";
-  const std::string routing_partition_file =
-      hnsw_file + ".routing_index_partition";
+  const std::string clusters_file = artifact.clusters_path;
+  const std::string hnsw_file = artifact.hnsw_path();
+  const std::string routing_partition_file = artifact.routing_partition_path();
 
   Timer load_timer;
   auto oc =

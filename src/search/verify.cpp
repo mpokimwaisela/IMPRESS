@@ -13,6 +13,7 @@
 #include "utils.h"
 
 #include "io_utils.h"
+#include "cli_utils.h"
 #include "timing_utils.h"
 
 #include <algorithm>
@@ -23,15 +24,7 @@
 #include <utility>
 #include <vector>
 
-namespace {
-
-std::string GetArg(int argc, char** argv, const std::string& key, const std::string& def) {
-  for (int i = 1; i + 1 < argc; ++i)
-    if (argv[i] == key) return argv[i + 1];
-  return def;
-}
-
-}  // namespace
+using IMPRESS::GetArg;
 
 int main(int argc, char** argv) {
   // Flush cout after every << so progress shows up live when piped through

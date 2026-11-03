@@ -6,6 +6,7 @@
 #include "mvp/matrix.h"
 
 #include "net_utils.h"
+#include "cli_utils.h"
 #include "timing_utils.h"
 
 #include <cstdint>
@@ -17,11 +18,10 @@
 #include <string>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace {
+
+using IMPRESS::ConfigureOpenMpThreads;
 
 enum class AnswerBackend {
   kCpu,
@@ -62,19 +62,6 @@ std::string ResolveDefaultPimBinary(const std::string& argv0) {
   const auto exe_path = std::filesystem::absolute(argv0);
   const auto build_dir = exe_path.parent_path().parent_path();
   return (build_dir / "dpu_gemv_fermat.bin").string();
-}
-
-void ConfigureOpenMpThreads(int threads) {
-  if (threads <= 0) {
-    return;
-  }
-#ifdef _OPENMP
-  omp_set_num_threads(threads);
-  std::cout << "OpenMP threads: " << threads << "\n";
-#else
-  std::cout << "Ignoring --threads=" << threads
-            << " because OpenMP is not enabled\n";
-#endif
 }
 
 struct ServerState {

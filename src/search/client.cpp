@@ -15,6 +15,7 @@
 #include "utils.h"
 
 #include "io_utils.h"
+#include "cli_utils.h"
 #include "timing_utils.h"
 
 #include <algorithm>
@@ -26,11 +27,10 @@
 #include <utility>
 #include <vector>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 namespace {
+
+using IMPRESS::ConfigureOpenMpThreads;
 
 using IMPRESS::BuildMetaFromState;
 using IMPRESS::BuildState;
@@ -49,19 +49,6 @@ using IMPRESS::SaveMatrixPayload;
 using IMPRESS::SendSearch;
 using IMPRESS::SendUpload;
 using IMPRESS::StageTotals;
-
-void ConfigureOpenMpThreads(int threads) {
-  if (threads <= 0) {
-    return;
-  }
-#ifdef _OPENMP
-  omp_set_num_threads(threads);
-  std::cout << "OpenMP threads: " << threads << "\n";
-#else
-  std::cout << "Ignoring --threads=" << threads
-            << " because OpenMP is not enabled\n";
-#endif
-}
 
 double QueryPrepMs(const StageTotals& totals) {
   return totals.copy_ms + totals.coarse_ms + totals.quantize_ms +
