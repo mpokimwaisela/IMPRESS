@@ -97,10 +97,9 @@ for vals, label, color in phases:
                      color="white" if color == style.STAGE["decrypt"] else style.INK)
     bottoms += share
 ax1.set_xticks(x)
-# Absolute end-to-end latency under each size, so the shares keep their scale.
-ax1.set_xticklabels([f"{v:g} GiB\n({t:.0f} ms)" for v, t in zip(sizes_gib, totals)])
+ax1.set_xticklabels([f"{v:g}" for v in sizes_gib])
 style.categorical_x(ax1)
-ax1.set_xlabel("Database size (end-to-end latency)")
+ax1.set_xlabel("Database size (GiB)")
 ax1.set_ylabel("Share of latency (%)")
 ax1.set_title("(a) Execution breakdown", pad=14)
 ax1.set_ylim(0, 100)
