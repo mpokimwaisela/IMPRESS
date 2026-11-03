@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
-"""Generate PIM evaluation figures.
-
-pim_evaluation subplots:
-  (a) DPU threads vs execution time
-  (b) #DPU vs execution time
-
-Also emits pim_prime_sweep from prime_sweep.json when available.
-"""
+"""Figure: PIM kernel time vs DPU tasklets (a) and vs number of DPUs (b),
+from `impress.py run pim-eval` (tasklet.json, scaling.json)."""
 
 from __future__ import annotations
 
@@ -21,7 +15,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.ticker import AutoMinorLocator, MaxNLocator
+from matplotlib.ticker import FuncFormatter, LogLocator
+
+import style
 from common import PLOTS, latest
 
 
@@ -38,25 +34,15 @@ FAMILY_DPU_SCALE = "BM_PimAnswerDpusScale"
 FAMILY_DPU_SCALE_NORMAL = "BM_PimAnswerDpusScaleNormal"
 FAMILY_DPU_SCALE_RNS = "BM_PimAnswerDpusScaleRns"
 
-FAMILY_PRIME_NORMAL = "BM_PimPrimeSweepNormal"
-FAMILY_PRIME_RNS = "BM_PimPrimeSweepRns"
-
-COLOR_NAIVE = "#7570b3"
-COLOR_FERMAT = "#1b9e77"
-COLOR_RNS = "#d95f02"
-COLOR_PRIME_NAIVE = "#bdc9e1"
-COLOR_PRIME_RNS = "#74a9cf"
-
-LINE_PLOT_LINEWIDTH = 2.8
-MARKER_SIZE = 6
-
-LINESTYLE_NAIVE = "-"
-LINESTYLE_FERMAT = "-"
-LINESTYLE_RNS = "-"
-MARKER_EDGE_WIDTH = 0.8
-MARKER_EDGE_COLOR = "white"
-BAR_EDGE_LINEWIDTH = 1
-BAR_EDGE_COLOR = "black"
+# (tasklet family, DPU-scaling family, label, colour, marker) per kernel.
+KERNELS = [
+    (FAMILY_TASKLET_NORMAL, FAMILY_DPU_SCALE_NORMAL, style.LABEL["PIM_NAIVE"],
+     style.PIM_NAIVE, style.MARKER["PIM_NAIVE"]),
+    (FAMILY_TASKLET_FERMAT, FAMILY_DPU_SCALE, style.LABEL["PIM_FERMAT"],
+     style.PIM, style.MARKER["PIM_FERMAT"]),
+    (FAMILY_TASKLET_RNS, FAMILY_DPU_SCALE_RNS, style.LABEL["PIM_RNS"],
+     style.PIM_RNS, style.MARKER["PIM_RNS"]),
+]
 
 
 # ---------------------------------------------------------------------------
@@ -143,210 +129,39 @@ def load_families(results_dir: Path, names: tuple[str, ...]) -> dict[str, list[R
 
 
 # ---------------------------------------------------------------------------
-# Matplotlib setup
+# Plotting
 # ---------------------------------------------------------------------------
-def configure_matplotlib() -> None:
-    plt.rcParams["font.family"] = "serif"
-    plt.rcParams["font.serif"] = ["Liberation Serif", "EB Garamond", "DejaVu Serif"]
-    plt.rcParams["mathtext.fontset"] = "cm"
-    plt.rcParams.update({
-        "font.size":         12,
-        "axes.titlesize":    12,
-        "axes.titleweight":  "bold",
-        "axes.labelsize":    12,
-        "xtick.labelsize":   11,
-        "ytick.labelsize":   11,
-        "legend.fontsize":   9,
-        "axes.linewidth":    1.5,
-        "xtick.major.size":  6,
-        "xtick.minor.size":  0,
-        "ytick.major.size":  6,
-        "ytick.minor.size":  0,
-        "xtick.major.width": 2.0,
-        "ytick.major.width": 2.0,
-        "xtick.direction":   "in",
-        "ytick.direction":   "in",
-        "xtick.top":         False,
-        "ytick.right":       False,
-        # Embed TrueType fonts in PDF/PS — required by ACM, IEEE, etc.
-        "pdf.fonttype":      42,
-        "ps.fonttype":       42,
-    })
-
-
-def plot_tasklets(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
-    kernel_families = [
-        (FAMILY_TASKLET_NORMAL, r"PIM$_{\mathrm{NAIVE}}$",  COLOR_NAIVE,  "o", LINESTYLE_NAIVE),
-        (FAMILY_TASKLET_FERMAT, r"PIM$_{\mathrm{FERMAT}}$", COLOR_FERMAT, "D", LINESTYLE_FERMAT),
-        (FAMILY_TASKLET_RNS,    r"PIM$_{\mathrm{RNS}}$",    COLOR_RNS,    "s", LINESTYLE_RNS),
-    ]
-
-    allowed_tasklets = {1, 2, 4, 8, 16}
-    all_tasklets: set[int] = set()
-    for fam_name, _, _, _, _ in kernel_families:
-        for r in families.get(fam_name, []):
-            t = r.m("tasklets")
-            if math.isfinite(t) and int(t) in allowed_tasklets:
-                all_tasklets.add(int(t))
-    tasklets = sorted(all_tasklets)
-    if not tasklets:
-        ax.text(0.5, 0.5, "No tasklet data", transform=ax.transAxes, ha="center")
+def plot_scaling(ax: plt.Axes, families: dict[str, list[Record]], family_index: int,
+                 key: str, allowed: set[int] | None = None) -> None:
+    """Kernel time per kernel against `key` (tasklets or nr_dpus)."""
+    xs: set[int] = set()
+    for kernel in KERNELS:
+        for r in families.get(kernel[family_index], []):
+            v = r.m(key)
+            if math.isfinite(v) and (allowed is None or int(v) in allowed):
+                xs.add(int(v))
+    values = sorted(xs)
+    if not values:
+        ax.text(0.5, 0.5, f"No {key} data", transform=ax.transAxes, ha="center")
         return
-
-    x = np.arange(len(tasklets), dtype=float)
-
-    for fam_name, label, color, marker, linestyle in kernel_families:
-        by_tasklet = indexed(families.get(fam_name, []), "tasklets")
-        kernel_ms = [by_tasklet[float(t)].m("kernel_ms") if float(t) in by_tasklet else math.nan
-                     for t in tasklets]
-        ax.plot(x, kernel_ms, color=color, marker=marker, markersize=MARKER_SIZE + 1,
-                markeredgecolor=MARKER_EDGE_COLOR, markeredgewidth=MARKER_EDGE_WIDTH,
-                linewidth=LINE_PLOT_LINEWIDTH, linestyle=linestyle, label=label)
-
+    x = np.arange(len(values), dtype=float)
+    for kernel in KERNELS:
+        family, label, color, marker = kernel[family_index], kernel[2], kernel[3], kernel[4]
+        by_x = indexed(families.get(family, []), key)
+        kernel_ms = [by_x[float(v)].m("kernel_ms") if float(v) in by_x else math.nan
+                     for v in values]
+        if any(math.isfinite(v) for v in kernel_ms):
+            ax.plot(x, kernel_ms, label=label, **style.line_kwargs(color, marker))
     ax.set_xticks(x)
-    ax.set_xticklabels([str(t) for t in tasklets])
-    ax.set_xlabel("#DPU threads")
-    ax.set_ylabel("Execution time (ms)")
-    ax.set_title("(a) DPU threads vs Exec time")
+    ax.set_xticklabels([str(v) for v in values])
     ax.set_yscale("log", base=2)
-    ax.grid(True, which="major", linestyle="--", alpha=0.5)
-    ax.grid(True, which="minor", linestyle=":", alpha=0.25)
-    ax.set_axisbelow(True)
-    ax.legend(loc="upper right", frameon=False, ncol=1,
-              handlelength=1.4, handletextpad=0.5, borderaxespad=0.4)
-
-
-def plot_dpus(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
-    kernel_families = [
-        (FAMILY_DPU_SCALE_NORMAL, r"PIM$_{\mathrm{NAIVE}}$",  COLOR_NAIVE,  "o", LINESTYLE_NAIVE),
-        (FAMILY_DPU_SCALE,        r"PIM$_{\mathrm{FERMAT}}$", COLOR_FERMAT, "D", LINESTYLE_FERMAT),
-        (FAMILY_DPU_SCALE_RNS,    r"PIM$_{\mathrm{RNS}}$",    COLOR_RNS,    "s", LINESTYLE_RNS),
-    ]
-
-    all_dpus: set[int] = set()
-    for fam_name, _, _, _, _ in kernel_families:
-        for r in families.get(fam_name, []):
-            d = r.m("nr_dpus")
-            if math.isfinite(d):
-                all_dpus.add(int(d))
-
-    if not all_dpus:
-        ax.text(0.5, 0.5, "No DPU scaling data", transform=ax.transAxes, ha="center")
-        return
-
-    dpus = sorted(all_dpus)
-    x = np.arange(len(dpus), dtype=float)
-
-    for fam_name, label, color, marker, linestyle in kernel_families:
-        by_dpu = indexed(families.get(fam_name, []), "nr_dpus")
-        kernel_ms = [by_dpu[float(d)].m("kernel_ms") if float(d) in by_dpu else math.nan
-                     for d in dpus]
-        if not any(math.isfinite(v) for v in kernel_ms):
-            continue
-        ax.plot(x, kernel_ms, color=color, marker=marker, markersize=MARKER_SIZE + 1,
-                markeredgecolor=MARKER_EDGE_COLOR, markeredgewidth=MARKER_EDGE_WIDTH,
-                linewidth=LINE_PLOT_LINEWIDTH, linestyle=linestyle, label=label)
-
-    ax.set_xticks(x)
-    ax.set_xticklabels([str(d) for d in dpus])
-    ax.set_xlabel("#DPUs")
-    ax.set_title("(b) #DPU vs Exec time")
-    ax.set_yscale("log", base=2)
-    ax.grid(True, which="major", linestyle="--", alpha=0.5)
-    ax.grid(True, which="minor", linestyle=":", alpha=0.25)
-    ax.set_axisbelow(True)
-    ax.legend(loc="upper right", frameon=False, ncol=1,
-              handlelength=1.4, handletextpad=0.5, borderaxespad=0.4)
-
-
-def format_prime_label(p: int) -> str:
-    bits = int(math.log2(p)) + 1
-    return f"{p}\n(~2$^{{{bits}}}$)"
-
-
-def plot_prime_sweep(ax: plt.Axes, families: dict[str, list[Record]]) -> None:
-    kernel_families = [
-        (FAMILY_PRIME_NORMAL, r"PIM$_{\mathrm{NAIVE}}$", COLOR_PRIME_NAIVE),
-        (FAMILY_PRIME_RNS,    r"PIM$_{\mathrm{RNS}}$",   COLOR_PRIME_RNS),
-    ]
-
-    all_primes: set[int] = set()
-    for fam_name, _, _ in kernel_families:
-        for r in families.get(fam_name, []):
-            p = r.m("prime")
-            if math.isfinite(p):
-                all_primes.add(int(p))
-
-    if not all_primes:
-        ax.text(0.5, 0.5, "No prime-sweep data\n(run BM_PimPrimeSweep*)",
-                transform=ax.transAxes, ha="center", va="center")
-        return
-
-    primes = sorted(all_primes)
-    n_groups = len(primes)
-    n_kernels = len(kernel_families)
-    slot_width = 0.3
-    bar_gap = 0.03
-    bar_width = slot_width - bar_gap
-    x = np.arange(n_groups, dtype=float)
-
-    heights_by_family: dict[str, list[float]] = {}
-    for ki, (fam_name, label, color) in enumerate(kernel_families):
-        by_prime: dict[int, Record] = {}
-        for r in families.get(fam_name, []):
-            p = r.m("prime")
-            if math.isfinite(p):
-                by_prime[int(p)] = r
-        total_ms = [by_prime[p].time_ms if p in by_prime else math.nan
-                    for p in primes]
-        heights_by_family[fam_name] = total_ms
-        if not any(math.isfinite(v) for v in total_ms):
-            continue
-        offset = (ki - (n_kernels - 1) / 2.0) * slot_width
-        ax.bar(x + offset, total_ms, bar_width, color=color,
-               edgecolor=BAR_EDGE_COLOR, linewidth=BAR_EDGE_LINEWIDTH, label=label)
-
-    naive_h = heights_by_family.get(FAMILY_PRIME_NORMAL, [])
-    rns_h = heights_by_family.get(FAMILY_PRIME_RNS, [])
-    for i in range(n_groups):
-        if i >= len(naive_h) or i >= len(rns_h):
-            continue
-        n_val, r_val = naive_h[i], rns_h[i]
-        if not (math.isfinite(n_val) and math.isfinite(r_val) and r_val > 0):
-            continue
-        ax.annotate(
-            "",
-            xy=(float(i), r_val), xytext=(float(i), n_val),
-            arrowprops=dict(arrowstyle="<->", color="#333", lw=0.9,
-                            shrinkA=0, shrinkB=0),
-        )
-        ax.text(
-            float(i), (n_val + r_val) / 2.0,
-            f"{n_val / r_val:.1f}x",
-            ha="center", va="center", fontsize=8, color="#222",
-            bbox=dict(facecolor="white", edgecolor="none", pad=1),
-        )
-
-    ax.set_xticks(x)
-    ax.set_xticklabels([format_prime_label(p) for p in primes])
-    ax.set_xlabel("Prime modulus $p$")
-    ax.set_ylabel("Total Time (ms)")
-    ax.grid(True, which="major", linestyle="--", alpha=0.5)
-    ax.set_axisbelow(True)
-    ax.yaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 5, 10]))
-    ax.yaxis.set_minor_locator(AutoMinorLocator(2))
-    ax.set_ylim(bottom=0)
-    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02),
-              frameon=False, ncol=2,
-              handlelength=1.4, handletextpad=0.5, columnspacing=1.2,
-              borderaxespad=0.0)
+    ax.yaxis.set_major_locator(LogLocator(base=2, numticks=12))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.margins(x=0.06)
 
 
 def save_figure(fig: plt.Figure, output_dir: Path, stem: str) -> None:
-    for ext in ("pdf", "png"):
-        out_path = output_dir / f"{stem}.{ext}"
-        fig.savefig(out_path, dpi=360, bbox_inches="tight")
-        print(f"Saved: {out_path}")
+    style.save(fig, output_dir, stem)
 
 
 # ---------------------------------------------------------------------------
@@ -364,34 +179,27 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    configure_matplotlib()
-
-    all_families = load_families(args.results_dir, ("tasklet.json", "scaling.json"))
-
-    if not all_families:
+    style.apply()
+    families = load_families(args.results_dir, ("tasklet.json", "scaling.json"))
+    if not families:
         raise SystemExit(f"No benchmark data found in {args.results_dir}")
 
-    args.output_dir.mkdir(parents=True, exist_ok=True)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7, 3.0), sharey=True)
+    plot_scaling(ax1, families, 0, "tasklets", allowed={1, 2, 4, 8, 16})
+    ax1.set_xlabel("Tasklets per DPU")
+    ax1.set_ylabel("Kernel time (ms)")
+    ax1.set_title("(a) Tasklet scaling")
+    plot_scaling(ax2, families, 1, "nr_dpus")
+    ax2.set_xlabel("DPUs")
+    ax2.set_title("(b) DPU scaling")
+    ax2.tick_params(axis="y", labelleft=True)
 
-    fig, axes = plt.subplots(1, 2, figsize=(7, 3.2))
-
-    plot_tasklets(axes[0], all_families)
-    plot_dpus(axes[1], all_families)
-
-    plt.tight_layout()
+    handles, labels = ax1.get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 0.9),
+               ncol=len(labels), handlelength=2.0)
+    plt.tight_layout(rect=[0, 0, 1, 0.9])
     fig.subplots_adjust(wspace=0.18)
     save_figure(fig, args.output_dir, "pim_evaluation")
-    plt.close(fig)
-
-    prime_families = load_families(args.results_dir, ("prime_sweep.json",))
-    if prime_families:
-        fig, ax = plt.subplots(1, 1, figsize=(6, 2.5))
-        plot_prime_sweep(ax, prime_families)
-        plt.tight_layout()
-        save_figure(fig, args.output_dir, "pim_prime_sweep")
-        plt.close(fig)
-    else:
-        print(f"Skipped: {args.results_dir / 'prime_sweep.json'} not found")
 
 
 if __name__ == "__main__":

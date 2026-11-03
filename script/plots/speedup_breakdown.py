@@ -1,48 +1,17 @@
-from pathlib import Path
-
-import matplotlib.colors as mcolors
+"""Figure: end-to-end speedup of PIM over CPU (a) and the per-stage latency
+breakdown (b) on DEEP1B, for 1M-50M documents."""
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.patches import Patch
-from matplotlib.ticker import AutoMinorLocator, FuncFormatter
+
+import style
 from common import PLOTS, OLD_DATA
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-ROOT_DIR = SCRIPT_DIR.parents[1]
-DATA_DIR = OLD_DATA
-PLOTS_DIR = PLOTS
-CLIENT_DATA_FILE = DATA_DIR / "latency_vs_docs_client.csv"
-SERVER_DATA_FILE = DATA_DIR / "latency_vs_docs_server.csv"
+CLIENT_DATA_FILE = OLD_DATA / "latency_vs_docs_client.csv"
+SERVER_DATA_FILE = OLD_DATA / "latency_vs_docs_server.csv"
 
-# Use EB Garamond if available, fall back to a clean serif otherwise.
-plt.rcParams["font.family"] = "serif"
-plt.rcParams["font.serif"] = ["Liberation Serif", "EB Garamond", "DejaVu Serif"]
-plt.rcParams["mathtext.fontset"] = "cm"
-
-plt.rcParams.update({
-    "font.size":         12,
-    "axes.titlesize":    12,
-    "axes.labelsize":    12,
-    "xtick.labelsize":   11,
-    "ytick.labelsize":   11,
-    "legend.fontsize":   9,
-    "axes.linewidth":    1.5,
-    "xtick.major.size":  6,
-    "xtick.minor.size":  0,
-    "ytick.major.size":  6,
-    "ytick.minor.size":  0,
-    "xtick.major.width": 2.0,
-    "ytick.major.width": 2.0,
-    "xtick.direction":   "in",
-    "ytick.direction":   "in",
-    "xtick.top":         False,
-    "ytick.right":       False,
-    "pdf.fonttype":      42,
-    "ps.fonttype":       42,
-    "hatch.color":       "white",
-    "hatch.linewidth":   1.0,
-})
+style.apply()
 
 
 def load_latency_data(client_csv, server_csv):
@@ -81,119 +50,69 @@ df = load_latency_data(CLIENT_DATA_FILE, SERVER_DATA_FILE)
 sizes_sorted = sorted(df["n_docs"].unique())
 n_groups = len(sizes_sorted)
 x_base = np.arange(n_groups)
-bar_width = 0.35
+size_labels = [f"{int(s / 1e6)}M" for s in sizes_sorted]
+bar_width = 0.34
+backend_color = {"cpu": style.CPU, "pim": style.PIM}
 
+# Stages bottom-up; the EMVP stage takes the backend colour, the rest are gray.
 stages = [
-    "query_prep_avg_ms",
-    "communication_ms",
-    "computation_ms",
-    "decode_avg_ms",
-    "ranking_avg_ms",
+    ("query_prep_avg_ms", "Encrypt", style.STAGE["encrypt"]),
+    ("communication_ms", "Communication", style.STAGE["communication"]),
+    ("computation_ms", "EMVP", None),
+    ("decode_avg_ms", "Decrypt", style.STAGE["decrypt"]),
+    ("ranking_avg_ms", "Rank", style.STAGE["rank"]),
 ]
-stage_colors = ["#74a9cf", "#bdc9e1", "#045a8d", "#ffffcc", "#f1eef6"]
-compute_color = "#045a8d"
 
-fig, axes = plt.subplots(1, 2, figsize=(7, 3.2))
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7, 3.1))
 
-# ---------- subplot 1: speedup (CPU normalized to 1, PIM = speedup) ----------
-ax1 = axes[0]
-
+# ---- (a) speedup: CPU is the 1.0 baseline ----
 cpu_tot = df[df["backend"] == "cpu"].set_index("n_docs")["total_avg_ms"]
 pim_tot = df[df["backend"] == "pim"].set_index("n_docs")["total_avg_ms"]
-cpu_speedup = np.ones(n_groups)
 pim_speedup = np.array([cpu_tot[n] / pim_tot[n] for n in sizes_sorted])
 
-ax1.bar(
-    x_base - bar_width / 2, cpu_speedup, bar_width,
-    color=compute_color, edgecolor="black", linewidth=1,
-)
-ax1.bar(
-    x_base + bar_width / 2, pim_speedup, bar_width,
-    color=compute_color, hatch="////", edgecolor="white", linewidth=0,
-)
-ax1.bar(
-    x_base + bar_width / 2, pim_speedup, bar_width,
-    color="none", edgecolor="black", linewidth=1,
-)
-ax1.axhline(1.0, color="#8b0000", linewidth=1.5, linestyle="--", zorder=3)
+ax1.bar(x_base - bar_width / 2, np.ones(n_groups), bar_width, **style.bar_kwargs(style.CPU))
+ax1.bar(x_base + bar_width / 2, pim_speedup, bar_width, **style.bar_kwargs(style.PIM))
+ax1.axhline(1.0, color=style.INK_2, linewidth=0.8, zorder=3)
+for xi, v in zip(x_base, pim_speedup):
+    # Keep labels clear of the 1.0 baseline when PIM is slower than CPU.
+    ax1.annotate(f"{v:.2f}\u00d7", (xi + bar_width / 2, max(v, 1.0)), xytext=(0, 3),
+                 textcoords="offset points", ha="center", va="bottom",
+                 fontsize=8.5, color=style.INK_2)
 
 ax1.set_xticks(x_base)
-ax1.set_xticklabels([f"{int(s / 1e6)}M" for s in sizes_sorted])
-ax1.tick_params(axis="x", pad=5)
-ax1.set_xlabel("#documents", labelpad=5)
-ax1.set_ylabel("Speedup")
-ax1.set_title("(a) Speedup vs CPU baseline", fontweight="bold")
-ax1.grid(True, axis="y", which="major", linestyle="--", alpha=0.4)
-ax1.set_axisbelow(True)
-ax1.yaxis.set_minor_locator(AutoMinorLocator(2))
-ax1.tick_params(axis="x", which="minor", bottom=False, top=False)
-ax1.set_ylim(0, max(pim_speedup.max() * 1.15, 1.15))
+ax1.set_xticklabels(size_labels)
+ax1.tick_params(axis="x", length=0)
+ax1.set_xlabel("Documents")
+ax1.set_ylabel("Speedup over CPU")
+ax1.set_title("(a) End-to-end speedup")
+ax1.set_ylim(0, max(pim_speedup.max() * 1.18, 1.2))
 
-# ---------- subplot 2: execution breakdown ----------
-ax2 = axes[1]
-
-ymax = df.groupby(["backend", "n_docs"])[stages].sum().sum(axis=1).max()
-
+# ---- (b) per-stage latency, CPU and PIM side by side ----
 for i, backend in enumerate(["cpu", "pim"]):
     sub = df[df["backend"] == backend].set_index("n_docs").loc[sizes_sorted]
     bottoms = np.zeros(n_groups)
     offset = (i - 0.5) * bar_width
-
-    for stage, color in zip(stages, stage_colors):
-        vals = sub[stage].values
-        is_pim_compute = (backend == "pim") and (stage == "computation_ms")
-        if is_pim_compute:
-            ax2.bar(
-                x_base + offset, vals, bar_width, bottom=bottoms,
-                color=color, hatch="////", edgecolor="white", linewidth=0,
-            )
-            ax2.bar(
-                x_base + offset, vals, bar_width, bottom=bottoms,
-                color="none", edgecolor="black", linewidth=1,
-            )
-        else:
-            ax2.bar(
-                x_base + offset, vals, bar_width, bottom=bottoms,
-                color=color, edgecolor="black", linewidth=1,
-            )
+    for column, _, color in stages:
+        vals = sub[column].values
+        ax2.bar(x_base + offset, vals, bar_width, bottom=bottoms,
+                **style.bar_kwargs(color or backend_color[backend]))
         bottoms += vals
 
+ymax = df.groupby(["backend", "n_docs"])[[c for c, _, _ in stages]].sum().sum(axis=1).max()
 ax2.set_xticks(x_base)
-ax2.set_xticklabels([f"{int(s / 1e6)}M" for s in sizes_sorted])
-ax2.tick_params(axis="x", pad=5)
-ax2.set_xlabel("#documents", labelpad=5)
+ax2.set_xticklabels(size_labels)
+ax2.tick_params(axis="x", length=0)
+ax2.set_xlabel("Documents")
 ax2.set_ylabel("Latency (s)")
-ax2.set_title("(b) Execution breakdown", fontweight="bold")
-ax2.set_ylim(0, ymax * 1.05)
-ax2.yaxis.set_minor_locator(AutoMinorLocator(2))
-ax2.yaxis.set_major_formatter(FuncFormatter(lambda v, _: "" if abs(v) < 1e-9 else f"{v:.1f}"))
-ax2.grid(True, axis="y", which="major", linestyle="--", alpha=0.4)
-ax2.set_axisbelow(True)
-ax2.tick_params(axis="x", which="minor", bottom=False, top=False)
+ax2.set_title("(b) Latency breakdown")
+ax2.set_ylim(0, ymax * 1.08)
 
-legend_handles = [
-    Patch(facecolor=stage_colors[2], edgecolor="black", linewidth=0.75, label="CPU"),
-    Patch(facecolor=stage_colors[2], edgecolor="black", linewidth=0.75, hatch="////", label="PIM"),
-    Patch(facecolor=stage_colors[0], edgecolor="black", linewidth=0.75, label="encrypt"),
-    Patch(facecolor=stage_colors[1], edgecolor="black", linewidth=0.75, label="communication"),
-    Patch(facecolor=stage_colors[3], edgecolor="black", linewidth=0.75, label="decrypt"),
-    Patch(facecolor=stage_colors[4], edgecolor="black", linewidth=0.75, label="rank"),
-]
-legend_handles[1]._hatch_color = mcolors.to_rgba("white")
-fig.legend(
-    handles=legend_handles,
-    frameon=False, fontsize=11, ncol=len(legend_handles),
-    loc="center", bbox_to_anchor=(0.55, 0.975),
-    handlelength=1.2, handletextpad=0.4, columnspacing=0.8,
-)
+# One legend for both panels: backends (bars in a, EMVP stage in b), then stages.
+handles = [Patch(color=style.CPU, label="CPU"), Patch(color=style.PIM, label="PIM")]
+handles += [Patch(color=c, label=l) for _, l, c in stages if c is not None]
+fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.9),
+           ncol=len(handles), frameon=False)
 
-plt.tight_layout(rect=[0, 0, 1, 0.98])
-fig.subplots_adjust(wspace=0.32)
-
-PLOTS_DIR.mkdir(parents=True, exist_ok=True)
-out_pdf = PLOTS_DIR / "deep1b_speedup_breakdown.pdf"
-out_png = PLOTS_DIR / "deep1b_speedup_breakdown.png"
-fig.savefig(out_pdf, bbox_inches="tight")
-fig.savefig(out_png, dpi=360, bbox_inches="tight")
-print("Saved:", out_pdf)
-print("Saved:", out_png)
+plt.tight_layout(rect=[0, 0, 1, 0.9])
+fig.subplots_adjust(wspace=0.3)
+style.save(fig, PLOTS, "deep1b_speedup_breakdown")

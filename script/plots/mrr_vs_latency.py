@@ -1,41 +1,17 @@
+"""Figure: retrieval quality (MRR@10) against query latency per dataset."""
 import csv
-from pathlib import Path
 
 import matplotlib.pyplot as plt
-from matplotlib.ticker import AutoMinorLocator, MultipleLocator
+from matplotlib.lines import Line2D
+from matplotlib.ticker import LogLocator, MultipleLocator
+
+import style
 from common import PLOTS, OLD_DATA
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-ROOT_DIR = SCRIPT_DIR.parents[1]
 DATA_FILE = OLD_DATA / "mrr_vs_latency.csv"
-PLOTS_DIR = PLOTS
 
-# Use EB Garamond if available, fall back to a clean serif otherwise.
-plt.rcParams["font.family"] = "serif"
-plt.rcParams["font.serif"] = ["Liberation Serif", "EB Garamond", "DejaVu Serif"]
-plt.rcParams["mathtext.fontset"] = "cm"
+style.apply()
 
-plt.rcParams.update({
-    "font.size":         12,
-    "axes.titlesize":    12,
-    "axes.labelsize":    12,
-    "xtick.labelsize":   11,
-    "ytick.labelsize":   11,
-    "legend.fontsize":   9,
-    "axes.linewidth":    1.5,
-    "xtick.major.size":  6,
-    "xtick.minor.size":  0,
-    "ytick.major.size":  6,
-    "ytick.minor.size":  0,
-    "xtick.major.width": 2.0,
-    "ytick.major.width": 2.0,
-    "xtick.direction":   "in",
-    "ytick.direction":   "in",
-    "xtick.top":         False,
-    "ytick.right":       False,
-    "pdf.fonttype":      42,
-    "ps.fonttype":       42,
-})
 
 def load_results(csv_path):
     results = {}
@@ -58,95 +34,58 @@ def load_results(csv_path):
 
     return results
 
-# Per-dataset y-axis: ymin/ymax bound the view; step controls major tick spacing.
-# ymax is set slightly above the highest value to leave headroom under the spine
-# while keeping ticks aligned to `step` (locator only shows ticks inside ylim).
+# Per-dataset y-axis range and major tick spacing.
 Y_AXIS = {
-    "TripClick":  {"ymin": 0.0, "ymax": 0.4,  "step": 0.1},
-    "MS MARCO":   {"ymin": 0.0, "ymax": 0.4,  "step": 0.1},
+    "TripClick": {"ymin": 0.0, "ymax": 0.4, "step": 0.1},
+    "MS MARCO": {"ymin": 0.0, "ymax": 0.4, "step": 0.1},
     "DEEP1B-10M": {"ymin": 0.4, "ymax": 1.05, "step": 0.2},
 }
 
-# ---- styling: scatter techniques (Pareto curves) ----
-SCATTER_STYLE = {
-    "IMPRESS":    {"color": "#2e86ab", "marker": "o", "label": "IMPRESS"},
-    "Compass":    {"color": "#d1495b", "marker": "s", "label": "Compass"},
-    "HE-cluster": {"color": "#2a9d8f", "marker": "^", "label": "HE-cluster"},
-    "Plaintext":  {"color": "#444444", "marker": "D", "label": "Plaintext"},
-}
-
-# ---- styling: reference lines ----
-LINE_STYLE = {
-    "BM25":       {"color": "#9d4edd", "linestyle": "--", "label": "BM25"},
-    "TF-IDF":     {"color": "#f4a261", "linestyle": "-.", "label": "TF-IDF"},
-    "Bruteforce": {"color": "#666666", "linestyle": ":",  "label": "Bruteforce"},
+# Systems: colour + shape identify each one; IMPRESS is drawn on top.
+SYSTEMS = {
+    "IMPRESS": {"color": style.PIM, "marker": style.MARKER["IMPRESS"], "z": 6},
+    "Compass": {"color": style.COMPASS, "marker": style.MARKER["Compass"], "z": 5},
+    "HE-cluster": {"color": style.HE_CLUSTER, "marker": style.MARKER["HE-cluster"], "z": 5},
+    "Plaintext": {"color": style.PLAINTEXT, "marker": style.MARKER["Plaintext"], "z": 4},
 }
 
 RESULTS = load_results(DATA_FILE)
 DATASETS = list(RESULTS)
 
-# -------- figure --------
-fig, axes = plt.subplots(1, 3, figsize=(12, 4))
+fig, axes = plt.subplots(1, 3, figsize=(9, 2.9))
 
 for ax, dataset in zip(axes, DATASETS):
     data = RESULTS[dataset]
-
-    # scatter techniques (one point each)
-    for tech, (lat, mrr) in data["scatter"].items():
-        style = SCATTER_STYLE[tech]
-        ax.plot(
-            lat, mrr,
-            marker=style["marker"], markersize=12, linestyle="none",
-            color=style["color"], label=style["label"],
-            markeredgecolor="black", markeredgewidth=1.0,
-        )
-
-    # horizontal reference lines
     for tech, mrr in data["lines"].items():
-        style = LINE_STYLE[tech]
-        ax.axhline(
-            y=mrr,
-            color=style["color"], linestyle=style["linestyle"],
-            linewidth=2.0, label=style["label"],
-        )
+        ref = style.REFERENCE[tech]
+        ax.axhline(mrr, color=ref["color"], linestyle=ref["linestyle"],
+                   linewidth=1.2, zorder=2)
+    for tech, (lat, mrr) in data["scatter"].items():
+        sty = SYSTEMS[tech]
+        ax.plot(lat, mrr, linestyle="none", marker=sty["marker"], markersize=8,
+                color=sty["color"], markeredgecolor=style.SURFACE,
+                markeredgewidth=1.2, zorder=sty["z"], clip_on=False)
 
     ax.set_xscale("log")
+    ax.set_xlim(5e-4, 2e3)   # same latency range in every panel
+    ax.xaxis.set_major_locator(LogLocator(base=10, numticks=12))
     ax.set_xlabel("Latency (s)")
-    ax.set_title(dataset, fontweight="bold")
-    ax.grid(True, which="major", linestyle="--", alpha=0.5)
-    ax.set_axisbelow(True)
+    ax.set_title(dataset)
+    ax.grid(True, axis="x", which="major")
     yconf = Y_AXIS[dataset]
     ax.set_ylim(yconf["ymin"], yconf["ymax"])
     ax.yaxis.set_major_locator(MultipleLocator(yconf["step"]))
-    ax.yaxis.set_minor_locator(AutoMinorLocator(2))
 
 axes[0].set_ylabel("MRR@10")
 
-# Single legend across the whole figure (deduplicated, preserving order)
-seen = set()
-handles, labels = [], []
-for ax in axes:
-    for h, l in zip(*ax.get_legend_handles_labels()):
-        if l not in seen:
-            seen.add(l)
-            handles.append(h)
-            labels.append(l)
+handles = [Line2D([], [], linestyle="none", marker=v["marker"], markersize=7,
+                  color=v["color"], markeredgecolor=style.SURFACE, label=k)
+           for k, v in SYSTEMS.items()]
+handles += [Line2D([], [], color=v["color"], linestyle=v["linestyle"], linewidth=1.2,
+                   label=k) for k, v in style.REFERENCE.items()]
+fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.9),
+           ncol=len(handles), handlelength=2.0)
 
-fig.legend(
-    handles, labels,
-    loc="upper center", ncol=len(labels),
-    frameon=False, fontsize=10,
-    handlelength=1.8, handletextpad=0.5, columnspacing=1.4,
-    bbox_to_anchor=(0.5, 1.02),
-)
-
-plt.tight_layout()
-fig.subplots_adjust(top=0.82, wspace=0.32)
-
-PLOTS_DIR.mkdir(parents=True, exist_ok=True)
-out_pdf = PLOTS_DIR / "mrr_vs_latency.pdf"
-out_png = PLOTS_DIR / "mrr_vs_latency.png"
-plt.savefig(out_pdf, bbox_inches="tight")
-plt.savefig(out_png, dpi=360, bbox_inches="tight")
-print("Saved:", out_pdf)
-print("Saved:", out_png)
+plt.tight_layout(rect=[0, 0, 1, 0.9])
+fig.subplots_adjust(wspace=0.28)
+style.save(fig, PLOTS, "mrr_vs_latency")
