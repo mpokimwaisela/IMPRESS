@@ -86,22 +86,21 @@ The benchmark binary includes publication-oriented families for:
 Run the PIM scaling, tasklet, and prime sweeps with:
 
 ```bash
-./script/run_pim_bench.sh
+script/impress.py run pim-eval
+script/impress.py plot pim-eval
 ```
 
-Artifacts are written under the repo-root `benchmarks/pim/`:
-
-- JSON: `benchmarks/pim/json/`
-- plots and tables: `benchmarks/pim/plots/`
+Results go to `benchmarks/results/pim-eval/<run>/` and figures to
+`benchmarks/plots/pim/` (see `script/README.md`).
 
 For a custom database-size sweep, run the benchmark binary directly after
-building with `BUILD_BENCHMARKS=ON`:
+building it (`script/impress.py build bench`):
 
 ```bash
 OMP_NUM_THREADS=32 \
 EMVP_BENCH_DB_GIBS=1,5,10,15,20,25 \
 EMVP_BENCH_SIZE_DPUS=0 \
-./build/emvp/slsn_mvp_bench \
+./build/bench/emvp/slsn_mvp_bench \
   --benchmark_filter='^BM_(AnswerDbPreset|PimAnswerDbPreset(Rns)?)/'
 ```
 
@@ -117,20 +116,13 @@ shares one encoded matrix and runs simultaneous `SlsnMVP::Answer` calls, with a
 distinct query vector and an independent OpenMP team for each call:
 
 ```bash
-EMVP_BENCH_THREADS_PER_QUERY=1 \
-./script/run_emvp_concurrency_bench.sh
+script/impress.py run concurrency --components cpu --db-gibs 1
 ```
 
 The default concurrency sweep is `1,2,4,8,16,32,64`. To evaluate every integer
-from 1 through 64:
+from 1 through 64, pass `--concurrency "$(seq -s, 1 64)"`.
 
-```bash
-EMVP_BENCH_CONCURRENCY="$(seq -s, 1 64)" \
-EMVP_BENCH_THREADS_PER_QUERY=1 \
-./script/run_emvp_concurrency_bench.sh
-```
-
-The result is written to `benchmarks/emvp/concurrency.json`. The
+The result is written to `benchmarks/results/concurrency/<run>/cpu/db_1_gib.json`. The
 `items_per_second` field is aggregate throughput; `mean_query_ms` is the mean
 latency of an individual concurrent `Answer` call.
 
@@ -141,7 +133,7 @@ change the search server, protocol, `PimContext`, or existing benchmark
 families:
 
 ```bash
-./script/run_pim_concurrency_bench.sh
+script/impress.py run concurrency --components pim --db-gibs 1 --pim-requests 128
 ```
 
 It compares two modes over concurrency `1,2,4,8,16,32,64`:
@@ -153,4 +145,4 @@ It compares two modes over concurrency `1,2,4,8,16,32,64`:
 Both modes use one host OpenMP thread and one shared DPU set. Matrix loading,
 warmup, thread creation, and packed-layout validation are outside the measured
 region. Raw measurements are written to
-`benchmarks/pim_concurrency/results.csv`.
+`benchmarks/results/concurrency/<run>/pim/db_1_gib.csv`.

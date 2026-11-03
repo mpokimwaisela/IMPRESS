@@ -37,28 +37,25 @@ From the repository root with an SDK-enabled build:
 
 ```bash
 # CPU-reference suite on the rank containing the affected device.
-UPMEM_PROFILE=rankPath=/dev/dpu_rank2 ./script/test_pim_batch_qps.sh
+UPMEM_PROFILE=rankPath=/dev/dpu_rank2 script/impress.py test pim-batch-qps
 
 # Five measured repetitions on every available DPU; CSV includes QPS.
-./script/run_pim_batch_qps_bench.sh
+script/impress.py run pim-batch --kernel qps
 
 # Limit the allocation or select batch sizes.
-PIM_BATCH_DPUS=128 PIM_BATCH_SIZES=4,8,16 \
-  PIM_BATCH_OUTPUT=benchmarks/pim_batch/qps/custom_128.csv \
-  ./script/run_pim_batch_qps_bench.sh
+script/impress.py run pim-batch --kernel qps --dpus 128 --batch-sizes 4,8,16
 
 # Direct selection, including the original failing shape.
-build/emvp/pim_batch_bench --kernel qps \
+build/bench/emvp/pim_batch_bench --kernel qps \
   --dpus 64 --rows 2112 --blocks 1 --block-cols 385 \
   --replicate-row 0 --cpu-check --batch-sizes 1,2,3,4,8,16 --repetitions 2
 ```
 
 For the direct reproduction, set `UPMEM_PROFILE=rankPath=/dev/dpu_rank2`
-to target that rank. Run DPU jobs serially. The benchmark runner also accepts
-`PIM_BATCH_REPETITIONS`, `PIM_BATCH_DB_GIB`, `PIM_BATCH_L_COLS`, and
-`PIM_BATCH_BUILD_DIR`; trailing arguments go to the benchmark.
-The correctness runner accepts a positive `PIM_BATCH_DPUS` (default 64),
-`PIM_BATCH_TEST_OUTPUT`, and `PIM_BATCH_TEST_TIMEOUT` (default 120s per case).
+to target that rank. Run DPU jobs serially. `run pim-batch` also accepts
+`--repetitions`, `--db-gib` and `--l-cols`; arguments after `--` go to the
+benchmark. `test pim-batch-qps` accepts `--dpus` (default 64) and `--timeout`
+(default 120 s per case). Results go to `benchmarks/results/`.
 Explicit `--batch-binary PATH` overrides `--kernel` in either argument order.
 
 ## Measured throughput: 2026-09-27
@@ -115,7 +112,7 @@ not confidence intervals.
   repetitions are checked for consistency. Counts include repetitions, not
   distinct inputs. Any mismatch exits nonzero and is rejected as a timing result.
 
-Raw results are in `benchmarks/pim_batch/qps/`: `qps_128dpu.csv`,
+Raw results are in `benchmarks/results/diagnostics/pim_batch/qps/`: `qps_128dpu.csv`,
 `original_128dpu.csv`, `qps_all_dpus.csv`, `all_device_cpu.csv`,
 `all_device_edges.csv`, `simulator.csv`, and `validation/`. Logs accompany each
 run. `summary.json` contains aggregate timings/QPS; `binary_sha256.txt` records
@@ -124,7 +121,7 @@ binaries. These local benchmark artifacts are ignored by git.
 Padded pairs, eight-query fusion and alternate tasklet/tile settings were
 compared during tuning; the selected four-query kernel with actual-count tails
 had the best measured throughput. Development artifacts are under
-`benchmarks/pim_batch/qps_development/`.
+`benchmarks/results/diagnostics/pim_batch/qps_development/`.
 
 New kernel SHA-256:
 `c28bca5bc8ee142dee6989f6c7c9554fb1d112f21b2230ff1092ee20c5b9a50f`.

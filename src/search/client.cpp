@@ -20,6 +20,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -95,6 +97,7 @@ int main(int argc, char** argv) {
   int64_t seed = 42;
   bool measure_recall = false;
   bool upload_after_build = true;
+  std::string metrics_json_path;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -122,6 +125,7 @@ int main(int argc, char** argv) {
     else if (arg == "--threads" && i + 1 < argc)          threads = std::stoi(argv[++i]);
     else if (arg == "--seed" && i + 1 < argc)             seed = std::stoll(argv[++i]);
     else if (arg == "--measure-recall")                    measure_recall = true;
+    else if (arg == "--metrics-json" && i + 1 < argc)     metrics_json_path = argv[++i];
     else if (arg == "--no-upload" || arg == "--build-only") upload_after_build = false;
   }
 
@@ -570,18 +574,41 @@ int main(int argc, char** argv) {
         for (const auto& st : query_stage_totals) {
           all_total_ms.push_back(st.total_ms);
         }
-        std::cout << "P95 Latency(ms): p95="
-                  << PercentileMs(all_total_ms, 95.0)
+        const double p95_ms = PercentileMs(all_total_ms, 95.0);
+        std::cout << "P95 Latency(ms): p95=" << p95_ms
                   << " samples=" << all_total_ms.size() << "\n";
-      }
 
-      if (n_queries_total > 0) {
         // bge.py divides by total queries (len(gt)), not just queries with truth.
-        const double denom_q = static_cast<double>(n_queries_total);
-        std::cout << "Recall@" << k << " = " << (recall_sum / denom_q)
+        const double recall = recall_sum / denom;
+        const double mrr = mrr_sum / denom;
+        std::cout << "Recall@" << k << " = " << recall
                   << " (queries with truth: " << recall_count << "/"
                   << n_queries_total << ")\n";
-        std::cout << "MRR@" << k << " = " << (mrr_sum / denom_q) << "\n";
+        std::cout << "MRR@" << k << " = " << mrr << "\n";
+
+        if (!metrics_json_path.empty()) {
+          std::ofstream out(metrics_json_path);
+          if (!out) {
+            throw std::runtime_error("Cannot write --metrics-json file: " +
+                                     metrics_json_path);
+          }
+          out << std::setprecision(10)
+              << "{\n  \"dim\": " << bs.D
+              << ",\n  \"clusters\": " << bs.K
+              << ",\n  \"n_probe\": " << n_probe
+              << ",\n  \"k\": " << k
+              << ",\n  \"num_queries\": " << all_total_ms.size()
+              << ",\n  \"queries_with_truth\": " << recall_count
+              << ",\n  \"total_avg_ms\": " << avg_all.total_ms
+              << ",\n  \"total_p95_ms\": " << p95_ms
+              << ",\n  \"query_prep_avg_ms\": " << QueryPrepMs(avg_all)
+              << ",\n  \"send_avg_ms\": " << avg_all.send_ms
+              << ",\n  \"recv_avg_ms\": " << avg_all.recv_ms
+              << ",\n  \"decode_avg_ms\": " << avg_all.decode_ms
+              << ",\n  \"ranking_avg_ms\": " << avg_all.rank_ms
+              << ",\n  \"mrr_at_k\": " << mrr
+              << ",\n  \"recall_at_k\": " << recall << "\n}\n";
+        }
       }
       std::cout << "Search complete.\n";
 

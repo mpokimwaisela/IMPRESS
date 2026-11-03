@@ -14,9 +14,9 @@ device.
 
 ## Isolated implementation
 
-`script/pim_diagnostics/build_batch_eight.py` reads the working QPS source and
+`script/diagnostics/pim/build_batch_eight.py` reads the working QPS source and
 creates three independent binaries under
-`benchmarks/pim_batch/qps_eight_20260927/`:
+`benchmarks/results/diagnostics/pim_batch/qps_eight_20260927/`:
 
 - `batch_eight_none.bin`: exact-source copy of the working four-query kernel,
   with matching loaded ELF sections, addresses and contents. Complete ELF
@@ -157,14 +157,14 @@ Build isolated copies from the repository root with the SDK-enabled normal
 build already present:
 
 ```bash
-python3 script/pim_diagnostics/build_batch_eight.py \
-  --output-dir benchmarks/pim_batch/qps_eight_reproduce
+python3 script/diagnostics/pim/build_batch_eight.py \
+  --output-dir benchmarks/results/diagnostics/pim_batch/qps_eight_reproduce
 
 # Revised fused-eight candidate; use batch_eight_none.bin for the control.
 build/emvp/pim_batch_bench \
-  --batch-binary benchmarks/pim_batch/qps_eight_reproduce/batch_eight_fused.bin \
+  --batch-binary benchmarks/results/diagnostics/pim_batch/qps_eight_reproduce/batch_eight_fused.bin \
   --dpus 0 --batch-sizes 1,2,4,8,16 --repetitions 5 \
-  --out benchmarks/pim_batch/qps_eight_reproduce/fused.csv
+  --out benchmarks/results/diagnostics/pim_batch/qps_eight_reproduce/fused.csv
 ```
 
 Use explicit shape plus `--cpu-check --memory-check` for CPU-reference tests;

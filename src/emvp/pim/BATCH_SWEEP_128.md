@@ -11,8 +11,8 @@ logical batch size from 1 through 128:
 | Label | Arithmetic tile | Queries per launch | Existing binary |
 | --- | ---: | ---: | --- |
 | `qps4` | 4 | 16 | `build/dpu_gemv_fermat_batch_qps.bin` |
-| `fused8_cap16` | 8 | 16 | `benchmarks/pim_batch/qps_eight_20260927/batch_eight_fused.bin` |
-| `fused8_cap64` | 8 | 64 | `benchmarks/pim_batch/qps_batch64_20260927/batch_eight_cap64.bin` |
+| `fused8_cap16` | 8 | 16 | `benchmarks/results/diagnostics/pim_batch/qps_eight_20260927/batch_eight_fused.bin` |
+| `fused8_cap64` | 8 | 64 | `benchmarks/results/diagnostics/pim_batch/qps_batch64_20260927/batch_eight_cap64.bin` |
 
 The original batch kernel and grouped-eight variant have known correctness
 failures. The two older, correct but slower two-row experiments remain
@@ -96,12 +96,12 @@ timings are cumulative prefixes, these calls also influence later small-batch
 speedups, with decreasing relative impact as B grows. Raw primary measurements
 are retained. These averages do not establish a batching advantage for one query.
 
-![Throughput, speedup and timed completion across all 128 sizes](../../../benchmarks/pim_batch/qps_sweep128_20260927/batch_sweep_509.png)
+![Throughput, speedup and timed completion across all 128 sizes](../../../benchmarks/results/diagnostics/pim_batch/qps_sweep128_20260927/batch_sweep_509.png)
 
 The full numeric table is in
-[summary.csv](../../../benchmarks/pim_batch/qps_sweep128_20260927/summary.csv).
+[summary.csv](../../../benchmarks/results/diagnostics/pim_batch/qps_sweep128_20260927/summary.csv).
 The plot is also available as a
-[PDF](../../../benchmarks/pim_batch/qps_sweep128_20260927/batch_sweep_509.pdf).
+[PDF](../../../benchmarks/results/diagnostics/pim_batch/qps_sweep128_20260927/batch_sweep_509.pdf).
 The gray QPS reference is pooled full-prefix throughput; per-size speedups
 use their actual per-process sequential prefix timings.
 
@@ -123,7 +123,7 @@ cases pass, checking another 398,131,200 output instances.
 The follow-up supports using the single-query kernel for **batch 1**: all
 three batch versions are slower on average. At batches 2, 4 and 8 their mean
 throughput exceeds sequential execution. The numeric follow-up table is
-[followup_summary.csv](../../../benchmarks/pim_batch/qps_sweep128_20260927/followup_summary.csv).
+[followup_summary.csv](../../../benchmarks/results/diagnostics/pim_batch/qps_sweep128_20260927/followup_summary.csv).
 
 At logical batch 128, the capacity-64 version has the highest measured QPS:
 **51.08**, **1.317× sequential**,
@@ -154,16 +154,16 @@ manifest and patch, exact commands and binary hashes, raw CSVs/logs,
 ## Reproduce
 
 The current isolated host is
-`benchmarks/pim_batch/qps_sweep128_20260927/pim_batch_sweep_bench`.
+`benchmarks/results/diagnostics/pim_batch/qps_sweep128_20260927/pim_batch_sweep_bench`.
 From the repository root, a single sweep of the capacity-64 version is:
 
 ```bash
 env -u UPMEM_PROFILE \
-  benchmarks/pim_batch/qps_sweep128_20260927/pim_batch_sweep_bench \
-  --batch-binary benchmarks/pim_batch/qps_batch64_20260927/batch_eight_cap64.bin \
+  benchmarks/results/diagnostics/pim_batch/qps_sweep128_20260927/pim_batch_sweep_bench \
+  --batch-binary benchmarks/results/diagnostics/pim_batch/qps_batch64_20260927/batch_eight_cap64.bin \
   --launch-capacity 64 --batch-sizes all --order ascending \
   --dpus 0 --repetitions 1 \
-  --out benchmarks/pim_batch/qps_sweep128_20260927/manual_cap64.csv
+  --out benchmarks/results/diagnostics/pim_batch/qps_sweep128_20260927/manual_cap64.csv
 ```
 
 For the other two versions, use their table paths and `--launch-capacity 16`.
@@ -174,16 +174,16 @@ device jobs serially.
 To repeat validation, both performance sweeps, and the small-batch follow-up in a fresh folder:
 
 ```bash
-python3 script/pim_diagnostics/build_batch_sweep_host.py \
-  --output-dir benchmarks/pim_batch/qps_sweep128_manual
-python3 script/pim_diagnostics/run_batch_sweep.py validation \
-  --output-dir benchmarks/pim_batch/qps_sweep128_manual
-python3 script/pim_diagnostics/run_batch_sweep.py performance \
-  --output-dir benchmarks/pim_batch/qps_sweep128_manual
-python3 script/pim_diagnostics/run_batch_sweep.py followup \
-  --output-dir benchmarks/pim_batch/qps_sweep128_manual
-python3 script/pim_diagnostics/summarize_batch_sweep.py \
-  --artifact-dir benchmarks/pim_batch/qps_sweep128_manual
+python3 script/diagnostics/pim/build_batch_sweep_host.py \
+  --output-dir benchmarks/results/diagnostics/pim_batch/qps_sweep128_manual
+python3 script/diagnostics/pim/run_batch_sweep.py validation \
+  --output-dir benchmarks/results/diagnostics/pim_batch/qps_sweep128_manual
+python3 script/diagnostics/pim/run_batch_sweep.py performance \
+  --output-dir benchmarks/results/diagnostics/pim_batch/qps_sweep128_manual
+python3 script/diagnostics/pim/run_batch_sweep.py followup \
+  --output-dir benchmarks/results/diagnostics/pim_batch/qps_sweep128_manual
+python3 script/diagnostics/pim/summarize_batch_sweep.py \
+  --artifact-dir benchmarks/results/diagnostics/pim_batch/qps_sweep128_manual
 ```
 
 The builder copies the existing benchmark into the fresh artifact folder and
@@ -192,8 +192,8 @@ creates the protected-file snapshot, preserves the source and working build,
 and refuses existing generated targets. Add `--include-diagnostics` to the
 runner commands to include the two correct two-row variants.
 
-The runner `script/pim_diagnostics/run_batch_sweep.py` runs `validation`,
+The runner `script/diagnostics/pim/run_batch_sweep.py` runs `validation`,
 `performance`, or `followup`; it requires a protected-file snapshot in the artifact folder.
 It refuses existing run files unless `--resume` can skip a recorded successful
-run. The summarizer `script/pim_diagnostics/summarize_batch_sweep.py` produces
+run. The summarizer `script/diagnostics/pim/summarize_batch_sweep.py` produces
 validated tables and standalone plots from the completed records.

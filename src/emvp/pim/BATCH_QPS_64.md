@@ -13,12 +13,12 @@ DPU launch. It does not fuse 64 queries into registers at once.
 
 The working sources, host executable, kernels, CMake configuration and prior
 experiments are unchanged. New builders create separate artifacts under
-`benchmarks/pim_batch/qps_batch64_20260927/`:
+`benchmarks/results/diagnostics/pim_batch/qps_batch64_20260927/`:
 
-- `script/pim_diagnostics/build_batch64_host.py` copies the benchmark, raises
+- `script/diagnostics/pim/build_batch64_host.py` copies the benchmark, raises
   its maximum batch size to 64, updates help/defaults and requires an explicit
   `--batch-binary`. Its timed operations and validation are unchanged.
-- `script/pim_diagnostics/build_batch64_kernel.py` reproduces the validated
+- `script/diagnostics/pim/build_batch64_kernel.py` reproduces the validated
   fused-eight source and compiles capacity-16 and capacity-64 controls.
 
 The capacity-16 control has exactly the same loaded ELF sections as the prior
@@ -107,10 +107,10 @@ From the repository root, run the built candidate with the separate host:
 
 ```bash
 env -u UPMEM_PROFILE \
-  benchmarks/pim_batch/qps_batch64_20260927/pim_batch64_bench \
-  --batch-binary benchmarks/pim_batch/qps_batch64_20260927/batch_eight_cap64.bin \
+  benchmarks/results/diagnostics/pim_batch/qps_batch64_20260927/pim_batch64_bench \
+  --batch-binary benchmarks/results/diagnostics/pim_batch/qps_batch64_20260927/batch_eight_cap64.bin \
   --dpus 0 --batch-sizes 8,16,32,64 --repetitions 5 \
-  --out benchmarks/pim_batch/qps_batch64_20260927/manual.csv
+  --out benchmarks/results/diagnostics/pim_batch/qps_batch64_20260927/manual.csv
 ```
 
 Use `--dpus 128` for the smaller allocation. The ordinary
@@ -121,10 +121,10 @@ To compile fresh copies, with the existing SDK-enabled build and validated
 fused-eight artifacts present:
 
 ```bash
-python3 script/pim_diagnostics/build_batch64_kernel.py \
-  --output-dir benchmarks/pim_batch/qps_batch64_reproduce
-python3 script/pim_diagnostics/build_batch64_host.py \
-  --output-dir benchmarks/pim_batch/qps_batch64_reproduce
+python3 script/diagnostics/pim/build_batch64_kernel.py \
+  --output-dir benchmarks/results/diagnostics/pim_batch/qps_batch64_reproduce
+python3 script/diagnostics/pim/build_batch64_host.py \
+  --output-dir benchmarks/results/diagnostics/pim_batch/qps_batch64_reproduce
 ```
 
 Both builders refuse existing generated targets. No CMake rebuild is invoked.

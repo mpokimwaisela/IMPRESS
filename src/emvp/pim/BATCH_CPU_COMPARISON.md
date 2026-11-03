@@ -59,7 +59,7 @@ from the repository benchmark sources; the historical CPU JSON does not record
 encoded dimensions or its executable hash.
 
 PIM data comes from the completed
-[batch sweep summary](../../../benchmarks/pim_batch/qps_sweep128_20260927/summary.json)
+[batch sweep summary](../../../benchmarks/results/diagnostics/pim_batch/qps_sweep128_20260927/summary.json)
 and is described in [BATCH_SWEEP_128.md](BATCH_SWEEP_128.md). Its QPS is
 `1000 * logical_batch_size / mean(batch_total_ms)` from two opposite-order
 sweeps on 2026-09-27. Shading is the observed two-sweep range, not a confidence

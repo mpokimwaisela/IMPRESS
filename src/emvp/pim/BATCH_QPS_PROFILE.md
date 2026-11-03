@@ -11,13 +11,13 @@ resident-matrix QPS headroom at batch 16 before cache lookup costs.
 ## Isolation and controls
 
 All builds and measurements used generated diagnostic copies under
-`benchmarks/pim_batch/qps_profile_20260927/`. The working kernels, CMake rules,
+`benchmarks/results/diagnostics/pim_batch/qps_profile_20260927/`. The working kernels, CMake rules,
 normal host benchmark and normal `build/` binaries were neither edited nor
 rebuilt. SHA-256 comparisons before and after the experiment confirm all 31
 protected source, build-configuration, script and binary files are unchanged.
 The pre-existing working-tree changes were retained.
 
-`script/pim_diagnostics/build_batch_profile.py` generates two copies:
+`script/diagnostics/pim/build_batch_profile.py` generates two copies:
 
 - **NONE:** exact working QPS source and compiler flags. All allocated ELF
   sections match the working binary, including their addresses and contents.
@@ -167,9 +167,9 @@ baseline comparisons, not independent CPU calculations.
 Reproduce from the repository root after the normal SDK-enabled build exists:
 
 ```bash
-PIM_PROFILE_OUTPUT="$PWD/benchmarks/pim_batch/qps_profile_reproduce" \
+PIM_PROFILE_OUTPUT="$PWD/benchmarks/results/diagnostics/pim_batch/qps_profile_reproduce" \
 PIM_PROFILE_DPUS=0 PIM_PROFILE_TASKLET=0 \
-  ./script/pim_diagnostics/run_batch_profile.sh
+  ./script/diagnostics/pim/run_batch_profile.sh
 ```
 
 The runner builds only diagnostic copies, then validates and times NONE and
@@ -179,12 +179,12 @@ Use tasklet 5 or 11 in a separate output directory for independent samples.
 `PIM_PROFILE_TIMEOUT` override defaults; trailing arguments set benchmark
 shape or validation options. `UPMEM_PROFILE` is inherited; leave it unset
 for the default hardware allocation. The DPU builder requires an output
-subdirectory of `benchmarks/pim_batch` and rejects a mismatching NONE control.
+subdirectory of `benchmarks/results/diagnostics/pim_batch` and rejects a mismatching NONE control.
 Builders and the runner reject linked output destinations. The summarizer
 checks matching allocation, matrix shape and data flags before comparing
 timings, and checks that each profiled launch contains every allocated DPU.
 
-The ignored artifact directory `benchmarks/pim_batch/qps_profile_20260927/`
+The ignored artifact directory `benchmarks/results/diagnostics/pim_batch/qps_profile_20260927/`
 contains exact commands (`commands.json`), generated sources, assembly,
 binaries and build manifests; `control_128`/`control_all` timing CSVs and
 logs; `profile_128_t0`/`profile_all_t0`/`profile_all_t5`/`profile_all_t11` raw

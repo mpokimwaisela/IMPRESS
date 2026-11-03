@@ -81,14 +81,14 @@ measurements, not full retrieval latency.
 
 ## Artifacts and reproduction
 
-- [Summary JSON](../../../benchmarks/pim_single/load64_20260927/summary.json)
-  and [summary CSV](../../../benchmarks/pim_single/load64_20260927/summary.csv).
-- [Build and assembly audit](../../../benchmarks/pim_single/load64_20260927/kernel/single_load64_build.json).
-- [Validation manifest](../../../benchmarks/pim_single/load64_20260927/runs/validation_manifest.json),
-  [509-DPU manifest](../../../benchmarks/pim_single/load64_20260927/runs/performance_d0_manifest.json),
-  [128-DPU manifest](../../../benchmarks/pim_single/load64_20260927/runs/performance_d128_manifest.json).
+- [Summary JSON](../../../benchmarks/results/diagnostics/pim_single/load64_20260927/summary.json)
+  and [summary CSV](../../../benchmarks/results/diagnostics/pim_single/load64_20260927/summary.csv).
+- [Build and assembly audit](../../../benchmarks/results/diagnostics/pim_single/load64_20260927/kernel/single_load64_build.json).
+- [Validation manifest](../../../benchmarks/results/diagnostics/pim_single/load64_20260927/runs/validation_manifest.json),
+  [509-DPU manifest](../../../benchmarks/results/diagnostics/pim_single/load64_20260927/runs/performance_d0_manifest.json),
+  [128-DPU manifest](../../../benchmarks/results/diagnostics/pim_single/load64_20260927/runs/performance_d128_manifest.json).
 
-Candidate: `benchmarks/pim_single/load64_20260927/kernel/single_load64.bin`.
+Candidate: `benchmarks/results/diagnostics/pim_single/load64_20260927/kernel/single_load64.bin`.
 Its SHA-256 is
 `bd48bf7ead1c7672e7860520f03eeae747f10f249ad5a2b9ee04d4a282206a8f`.
 
@@ -96,12 +96,12 @@ From the repository root, repeat the comparison using the existing isolated
 builds and a new output directory:
 
 ```bash
-python3 script/pim_diagnostics/run_single_load64.py \
+python3 script/diagnostics/pim/run_single_load64.py \
   --phase performance --dpus 0 \
-  --output-dir benchmarks/pim_single/load64_repeat
-python3 script/pim_diagnostics/run_single_load64.py \
+  --output-dir benchmarks/results/diagnostics/pim_single/load64_repeat
+python3 script/diagnostics/pim/run_single_load64.py \
   --phase performance --dpus 128 \
-  --output-dir benchmarks/pim_single/load64_repeat
+  --output-dir benchmarks/results/diagnostics/pim_single/load64_repeat
 ```
 
 Use `--phase validation` for the CPU-checked suite. Runners refuse to overwrite

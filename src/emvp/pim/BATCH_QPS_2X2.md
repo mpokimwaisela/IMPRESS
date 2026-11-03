@@ -15,19 +15,19 @@ establish a lower bound on exact-arithmetic instruction cost.
 Neither working kernel, existing documentation, CMake configuration, normal
 host benchmark nor normal build binary was edited or rebuilt. Before/after
 SHA-256 checks cover 36 protected existing files. All generated code, binaries,
-logs and CSVs are under `benchmarks/pim_batch/qps_2x2_20260927/`.
+logs and CSVs are under `benchmarks/results/diagnostics/pim_batch/qps_2x2_20260927/`.
 
 New diagnostic generators:
 
-- `script/pim_diagnostics/build_batch_2x2.py` creates an exact-source QPS
+- `script/diagnostics/pim/build_batch_2x2.py` creates an exact-source QPS
   control and the two-row/two-query candidate. The control's allocated ELF
   sections, addresses and contents match the working QPS binary exactly.
-- `script/pim_diagnostics/build_batch_2x2_staggered.py` derives the separate
+- `script/diagnostics/pim/build_batch_2x2_staggered.py` derives the separate
   load-order variant from those generated artifacts.
 
 The existing host benchmark is used read-only with `--batch-binary`; there
 are no changes to kernel selection, the production context or search server.
-Generators require an isolated output subdirectory under `benchmarks/pim_batch`
+Generators require an isolated output subdirectory under `benchmarks/results/diagnostics/pim_batch`
 and reject linked output files before writing.
 
 ## Change and static checks
@@ -164,17 +164,17 @@ original hashes after the experiment.
 From the repository root with the existing SDK-enabled build available:
 
 ```bash
-python3 script/pim_diagnostics/build_batch_2x2.py \
-  --output-dir benchmarks/pim_batch/qps_2x2_reproduce
-python3 script/pim_diagnostics/build_batch_2x2_staggered.py \
-  --output-dir benchmarks/pim_batch/qps_2x2_reproduce
+python3 script/diagnostics/pim/build_batch_2x2.py \
+  --output-dir benchmarks/results/diagnostics/pim_batch/qps_2x2_reproduce
+python3 script/diagnostics/pim/build_batch_2x2_staggered.py \
+  --output-dir benchmarks/results/diagnostics/pim_batch/qps_2x2_reproduce
 
 # Run one candidate. Use batch_2x2_none.bin for the working control,
 # and batch_2x2_staggered.bin for the load-order control.
 build/emvp/pim_batch_bench \
-  --batch-binary benchmarks/pim_batch/qps_2x2_reproduce/batch_2x2.bin \
+  --batch-binary benchmarks/results/diagnostics/pim_batch/qps_2x2_reproduce/batch_2x2.bin \
   --dpus 0 --batch-sizes 1,2,4,8,16 --repetitions 5 \
-  --out benchmarks/pim_batch/qps_2x2_reproduce/candidate.csv
+  --out benchmarks/results/diagnostics/pim_batch/qps_2x2_reproduce/candidate.csv
 ```
 
 For correctness checks add explicit shape, `--cpu-check`, `--memory-check`

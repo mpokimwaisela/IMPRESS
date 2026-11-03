@@ -6,9 +6,11 @@
 **/benchmarks/
 !benchmarks/
 benchmarks/*
-!benchmarks/data/
-benchmarks/data/*
-!benchmarks/data/*.csv
+!benchmarks/results/
+benchmarks/results/*
+!benchmarks/results/search/
+benchmarks/results/search/*
+!benchmarks/results/search/legacy/
 !benchmarks/plots/
 benchmarks/plots/*
 !benchmarks/plots/.gitkeep

@@ -7,7 +7,11 @@ git clone --recursive <repo>     # or, in an existing clone: make submodules
 make                             # client/server/tools -> build/
 make fflas                       # same, with the fflas-ffpack MatVec baseline -> build/fflas
 make gp-ann                      # BuildGPIndex (L2 + MIPS) -> build/gp-ann/{l2,mips}
+make bench                       # benchmarks + PIM experiments -> build/bench
 ```
+
+Experiments, figures and tests run through `script/impress.py`; see
+[script/README.md](script/README.md).
 
 - `make fflas` needs the system `fflas-ffpack` and `givaro` packages
   (`apt install fflas-ffpack libgivaro-dev`).
@@ -15,7 +19,7 @@ make gp-ann                      # BuildGPIndex (L2 + MIPS) -> build/gp-ann/{l2,
   + `CMakeLists.txt`); `third_party/gp-ann/upstream` is the unmodified
   [gp-ann](https://github.com/larsgottesbueren/gp-ann) submodule it compiles
   against.
-  `script/build_ogp_indexes.sh` builds it automatically if it is missing.
+  `script/impress.py prepare indexes` builds it automatically if it is missing.
 
 ## Evaluation Parameters
 

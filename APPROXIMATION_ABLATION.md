@@ -41,15 +41,13 @@ absolute difference, and identical top-10 results for all ten test queries.
 ## Reproduction
 
 ```bash
-cmake -S src -B build -DENABLE_PIM=ON
-cmake --build build --target eval_approximations rns_equivalence -j16
-./script/run_approximation_ablation.sh
+script/impress.py run approximation
+script/impress.py plot approximation
 ```
 
-Set `MAX_QUERIES=N` to override all three query limits, or set
-`DEEP1B_QUERIES`, `MS_MARCO_QUERIES`, and `TRIPCLICK_QUERIES` independently.
-A value of zero selects every available query. Raw per-query CSV files are
-written under `benchmarks/approximation/`.
-Publication-ready PDF and PNG figures, aggregate confidence-interval data, and
-the RNS equivalence result are written under
+`--queries N` overrides the query limit for every dataset (default: 1,000 for
+DEEP1B, all queries otherwise; 0 selects every query). Raw per-query CSV files
+and the RNS equivalence result are written under
+`benchmarks/results/approximation/<run>/`.
+Publication-ready PDF and PNG figures, and aggregate confidence-interval data are written under
 `benchmarks/plots/approximations/`.

@@ -143,27 +143,27 @@ Two concrete next candidates are **not hardware-tested here**:
 
 ## Artifacts and commands
 
-- [Summary JSON](../../../benchmarks/pim_single/load64_refined_20260927/summary.json)
-  and [summary CSV](../../../benchmarks/pim_single/load64_refined_20260927/summary.csv).
-- [Build and assembly audit](../../../benchmarks/pim_single/load64_refined_20260927/kernel/single_load64_refined_build.json).
-- [Validation manifest](../../../benchmarks/pim_single/load64_refined_20260927/runs/validation_manifest.json),
-  [509-DPU manifest](../../../benchmarks/pim_single/load64_refined_20260927/runs/performance_d0_manifest.json),
-  [128-DPU manifest](../../../benchmarks/pim_single/load64_refined_20260927/runs/performance_d128_manifest.json).
+- [Summary JSON](../../../benchmarks/results/diagnostics/pim_single/load64_refined_20260927/summary.json)
+  and [summary CSV](../../../benchmarks/results/diagnostics/pim_single/load64_refined_20260927/summary.csv).
+- [Build and assembly audit](../../../benchmarks/results/diagnostics/pim_single/load64_refined_20260927/kernel/single_load64_refined_build.json).
+- [Validation manifest](../../../benchmarks/results/diagnostics/pim_single/load64_refined_20260927/runs/validation_manifest.json),
+  [509-DPU manifest](../../../benchmarks/results/diagnostics/pim_single/load64_refined_20260927/runs/performance_d0_manifest.json),
+  [128-DPU manifest](../../../benchmarks/results/diagnostics/pim_single/load64_refined_20260927/runs/performance_d128_manifest.json).
 
-Candidate: `benchmarks/pim_single/load64_refined_20260927/kernel/single_load64_refined.bin`.
+Candidate: `benchmarks/results/diagnostics/pim_single/load64_refined_20260927/kernel/single_load64_refined.bin`.
 SHA-256: `6e24f55bc2bf9c5ac64c4e31d30f9a83eedfb17b16f8ed4c7aad9542a50afd33`.
 
 From the repository root, use a new results directory and run serially:
 
 ```bash
-python3 script/pim_diagnostics/run_single_load64_refined.py \
-  --phase validation --output-dir benchmarks/pim_single/load64_refined_repeat
-python3 script/pim_diagnostics/run_single_load64_refined.py \
+python3 script/diagnostics/pim/run_single_load64_refined.py \
+  --phase validation --output-dir benchmarks/results/diagnostics/pim_single/load64_refined_repeat
+python3 script/diagnostics/pim/run_single_load64_refined.py \
   --phase performance --dpus 0 \
-  --output-dir benchmarks/pim_single/load64_refined_repeat
-python3 script/pim_diagnostics/run_single_load64_refined.py \
+  --output-dir benchmarks/results/diagnostics/pim_single/load64_refined_repeat
+python3 script/diagnostics/pim/run_single_load64_refined.py \
   --phase performance --dpus 128 \
-  --output-dir benchmarks/pim_single/load64_refined_repeat
+  --output-dir benchmarks/results/diagnostics/pim_single/load64_refined_repeat
 ```
 
 The runner selects the saved isolated binaries and refuses to overwrite results.

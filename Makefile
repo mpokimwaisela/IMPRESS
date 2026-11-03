@@ -11,7 +11,7 @@ endif
 GP_INDEX_SRC := third_party/gp-ann
 GP_ANN_DIR := $(GP_INDEX_SRC)/upstream
 
-.PHONY: all configure fflas gp-ann submodules clean
+.PHONY: all configure bench fflas gp-ann submodules clean
 
 # Default build: client/server/tools in build/ (scripts expect build/search/*).
 all: configure
@@ -19,6 +19,12 @@ all: configure
 
 configure:
 	$(CMAKE) -S $(SRC_DIR) -B $(BUILD_DIR) $(CMAKE_ARGS)
+
+# Google Benchmark targets and PIM experiments, built into build/bench.
+bench:
+	$(CMAKE) -S $(SRC_DIR) -B $(BUILD_DIR)/bench $(CMAKE_ARGS) -DCMAKE_BUILD_TYPE=Release \
+	  -DBUILD_BENCHMARKS=ON -DBUILD_EXPERIMENTS=ON
+	$(CMAKE) --build $(BUILD_DIR)/bench -j $(JOBS)
 
 # Same tree with the fflas-ffpack MatVec baseline, built into build/fflas.
 fflas:

@@ -33,18 +33,16 @@ From the repository root, using an existing SDK-enabled CMake build:
 
 ```bash
 # Small CPU-reference tests, including every batch size from 1 through 16.
-./script/test_pim_batch.sh
+script/impress.py test pim-batch
 
 # Synthetic performance benchmark on 128 DPUs, three measured repetitions.
-PIM_BATCH_DPUS=128 \
-PIM_BATCH_OUTPUT=benchmarks/pim_batch/fused_128dpu.csv \
-  ./script/run_pim_batch_bench.sh
+script/impress.py run pim-batch --dpus 128
 ```
 
-The runner otherwise defaults to all available DPUs. `PIM_BATCH_SIZES`,
-`PIM_BATCH_REPETITIONS`, `PIM_BATCH_DB_GIB`, `PIM_BATCH_L_COLS`, and
-`PIM_BATCH_BUILD_DIR` override its defaults. Extra arguments are passed to the
-benchmark; use `build/emvp/pim_batch_bench --help` for shape and diagnostic flags.
+The runner otherwise defaults to all available DPUs; `--batch-sizes`,
+`--repetitions`, `--db-gib` and `--l-cols` override its defaults. Arguments
+after `--` are passed to the benchmark; use
+`build/bench/emvp/pim_batch_bench --help` for shape and diagnostic flags.
 Run DPU benchmarks serially to avoid allocation conflicts and contention.
 
 The correctness suite covers random and edge-heavy inputs, odd dimensions,
@@ -60,7 +58,7 @@ benchmark with a nonzero exit code; it is not accepted as a timing result.
 UPMEM SDK 2025.1, hardware backend, 128 DPUs. Encoded matrix: 16,384 rows,
 54 blocks, 385 columns per block (20,790 total columns), modulus 65,537.
 The matrix and query stream use the existing seeded generator (seed 1).
-CSV: `benchmarks/pim_batch/fused_128dpu.csv`.
+CSV: `benchmarks/results/diagnostics/pim_batch/fused_128dpu.csv`.
 
 | Batch | Sequential total (ms) | Batched total (ms) | Total speedup | Kernel speedup |
 | ---: | ---: | ---: | ---: | ---: |
@@ -182,25 +180,25 @@ Reproduce the independent fault (expected exit status 1 on this rank):
 
 ```bash
 UPMEM_PROFILE=rankPath=/dev/dpu_rank2 \
-  bash script/pim_diagnostics/run_alu_probe.sh \
+  bash script/diagnostics/pim/run_alu_probe.sh \
   --dpus 64 --first-case 32768 --cases 256
 ```
 
 Build equivalent kernel variants without changing the original binary:
 
 ```bash
-python3 script/pim_diagnostics/build_kernel_variants.py
+python3 script/diagnostics/pim/build_kernel_variants.py
 ```
 
 Use the earlier minimal benchmark command with `--batch-binary` pointing to
-`benchmarks/pim_batch/investigation_20260927/kernel_variant_a_r16_load.bin`
+`benchmarks/results/diagnostics/pim_batch/investigation_20260927/kernel_variant_a_r16_load.bin`
 to reproduce the passing diagnostic variant. The builder verifies the control's
 loaded sections against the original binary and checks targeted instruction
 changes. It intentionally rejects unexpected compiler output.
 
 Logs, assembly, checksums and diagnostic binaries are saved locally under
-`benchmarks/pim_batch/investigation_20260927/` (ignored by git). Reusable probe
-sources and instructions are in `script/pim_diagnostics/`. The benchmark now
+`benchmarks/results/diagnostics/pim_batch/investigation_20260927/` (ignored by git). Reusable probe
+sources and instructions are in `script/diagnostics/pim/`. The benchmark now
 reports mismatch counts per physical DPU/query, argument readback and sample
 operands only after validation fails. Original kernels, device configuration
 and validation requirements remain unchanged. All-device correctness and
