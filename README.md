@@ -11,9 +11,10 @@ make gp-ann                      # BuildGPIndex (L2 + MIPS) -> build/gp-ann/{l2,
 
 - `make fflas` needs the system `fflas-ffpack` and `givaro` packages
   (`apt install fflas-ffpack libgivaro-dev`).
-- `third_party/gp-ann` is the unmodified upstream
-  [gp-ann](https://github.com/larsgottesbueren/gp-ann) submodule. IMPRESS's
-  index builder lives in `tools/gp_index/` and compiles against it.
+- `third_party/gp-ann/` holds IMPRESS's index builder (`build_gp_index.cpp`
+  + `CMakeLists.txt`); `third_party/gp-ann/upstream` is the unmodified
+  [gp-ann](https://github.com/larsgottesbueren/gp-ann) submodule it compiles
+  against.
   `script/build_ogp_indexes.sh` builds it automatically if it is missing.
 
 ## Evaluation Parameters

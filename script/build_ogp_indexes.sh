@@ -31,7 +31,7 @@ ensure_build_gp_index() {
   [[ "${distance_mode}" == "mips" ]] && mips=ON
   build_dir="${ROOT_DIR}/build/gp-ann/${distance_mode}"
   echo "[build-bin] Building ${distance_mode} BuildGPIndex at ${binary_path}"
-  cmake -S "${ROOT_DIR}/tools/gp_index" -B "${build_dir}" \
+  cmake -S "${ROOT_DIR}/third_party/gp-ann" -B "${build_dir}" \
     -DCMAKE_BUILD_TYPE=Release -DMIPS_DISTANCE="${mips}"
 
   cmake --build "${build_dir}" --target BuildGPIndex -j

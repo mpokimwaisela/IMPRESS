@@ -1,7 +1,7 @@
-# Builds IMPRESS's offline GP/OGP index tool (BuildGPIndex) against the
-# unmodified upstream gp-ann submodule in third_party/gp-ann.
+# Builds IMPRESS's offline GP/OGP index tool (BuildGPIndex, in this folder)
+# against the unmodified upstream gp-ann submodule in ./upstream.
 #
-#   cmake -S tools/gp_index -B build/gp-ann/mips -DCMAKE_BUILD_TYPE=Release -DMIPS_DISTANCE=ON
+#   cmake -S third_party/gp-ann -B build/gp-ann/mips -DCMAKE_BUILD_TYPE=Release -DMIPS_DISTANCE=ON
 #   cmake --build build/gp-ann/mips --target BuildGPIndex
 #
 # Use MIPS_DISTANCE=ON for inner-product datasets (ms_marco, tripclick) and
@@ -11,7 +11,7 @@ project(impress_gp_index CXX)
 
 option(MIPS_DISTANCE "Use MIPS distance instead of L2" OFF)
 
-set(GP_ANN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/gp-ann)
+set(GP_ANN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/upstream)
 if (NOT EXISTS ${GP_ANN_DIR}/CMakeLists.txt)
   message(FATAL_ERROR
     "gp-ann submodule missing; run: make submodules")

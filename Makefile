@@ -8,8 +8,8 @@ ifdef ENABLE_PIM
   CMAKE_ARGS += -DENABLE_PIM=$(ENABLE_PIM)
 endif
 
-GP_ANN_DIR := third_party/gp-ann
-GP_INDEX_SRC := tools/gp_index
+GP_INDEX_SRC := third_party/gp-ann
+GP_ANN_DIR := $(GP_INDEX_SRC)/upstream
 
 .PHONY: all configure fflas gp-ann submodules clean
 
@@ -25,7 +25,7 @@ fflas:
 	$(CMAKE) -S $(SRC_DIR) -B $(BUILD_DIR)/fflas $(CMAKE_ARGS) -DENABLE_FFLAS=ON
 	$(CMAKE) --build $(BUILD_DIR)/fflas -j $(JOBS)
 
-# Fetch third_party/gp-ann and its nested dependencies. gp-ann's .gitmodules
+# Fetch the upstream gp-ann submodule and its nested dependencies. gp-ann's .gitmodules
 # use SSH URLs; rewrite them to HTTPS so no GitHub SSH key is needed.
 submodules:
 	git -c url."https://github.com/".insteadOf="git@github.com:" \
