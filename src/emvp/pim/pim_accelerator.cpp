@@ -106,44 +106,19 @@ static uint32_t round_up_multiple(uint32_t v, uint32_t mul) {
 
 static constexpr uint32_t kRnsPack8Rows = 8u;
 static constexpr uint32_t kRnsSeqreadAlignElems = 8u;
-enum class KernelMode {
-  kStandard = 0,
-  kRnsPack8Seqread = 1,
-};
-
-static bool IsRnsKernelBinary(const char *binary_path) {
-  if (binary_path == nullptr) return false;
-
-  return std::string(binary_path).find("dpu_gemv_rns") != std::string::npos;
+// The RNS kernel (selected by binary name) stores 8-row packed residues and
+// needs 8-element row/column alignment; the native kernels need 8-byte
+// (2-element) alignment.
+static bool IsRnsKernelBinary(const std::string &binary_path) {
+  return binary_path.find("dpu_gemv_rns") != std::string::npos;
 }
 
-static bool IsRnsKernelMode(KernelMode mode) {
-  return mode == KernelMode::kRnsPack8Seqread;
+static uint32_t ColumnAlignElems(bool is_rns) {
+  return is_rns ? kRnsSeqreadAlignElems : 8u / sizeof(uint32_t);
 }
 
-static bool UsesPack8RnsLayout(KernelMode mode) {
-  return mode == KernelMode::kRnsPack8Seqread;
-}
-
-static uint32_t ColumnAlignElemsForMode(KernelMode mode) {
-  if (mode == KernelMode::kRnsPack8Seqread) {
-    return kRnsSeqreadAlignElems;
-  }
-  return 8u / sizeof(uint32_t);
-}
-
-static uint32_t RowAlignElemsForMode(KernelMode mode) {
-  if (UsesPack8RnsLayout(mode)) {
-    return kRnsPack8Rows;
-  }
-  return 8u / sizeof(uint32_t);
-}
-
-static KernelMode DetectKernelMode(const char *binary_path) {
-  if (IsRnsKernelBinary(binary_path)) {
-    return KernelMode::kRnsPack8Seqread;
-  }
-  return KernelMode::kStandard;
+static uint32_t RowAlignElems(bool is_rns) {
+  return is_rns ? kRnsPack8Rows : 8u / sizeof(uint32_t);
 }
 
 enum PimProfileStage : size_t {
@@ -181,7 +156,7 @@ struct PimContext::Impl {
   uint32_t nr_dpus = 0;
   bool allocated = false;
   bool matrix_loaded = false;
-  KernelMode kernel_mode = KernelMode::kStandard;
+  bool is_rns = false;
 
   // Layout params cached from LoadMatrix
   uint32_t m_rows = 0;
@@ -221,7 +196,7 @@ struct PimContext::Impl {
 PimContext::PimContext(uint32_t nr_dpus, const char *dpu_binary)
     : impl_(std::make_unique<Impl>()) {
   const std::string binary_path = ResolveDpuBinaryPath(dpu_binary);
-  impl_->kernel_mode = DetectKernelMode(binary_path.c_str());
+  impl_->is_rns = IsRnsKernelBinary(binary_path);
 
   DPU_ASSERT(dpu_alloc(nr_dpus == 0 ? DPU_ALLOCATE_ALL : nr_dpus, nullptr,
                        &impl_->dpu_set));
@@ -242,8 +217,8 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   const uint32_t b = n / s;
 
   const uint32_t col_align_elems =
-      ColumnAlignElemsForMode(impl_->kernel_mode);
-  const uint32_t row_align_elems = RowAlignElemsForMode(impl_->kernel_mode);
+      ColumnAlignElems(impl_->is_rns);
+  const uint32_t row_align_elems = RowAlignElems(impl_->is_rns);
   const uint32_t n_size_pad = round_up_multiple(b, col_align_elems);
 
   const uint32_t rows_per_dpu = ceil_div(m, impl_->nr_dpus);
@@ -267,7 +242,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   impl_->elems_C_per_dpu = elems_C;
   impl_->bytes_meta_per_dpu = 0u;
 
-  if (IsRnsKernelMode(impl_->kernel_mode)) {
+  if (impl_->is_rns) {
     impl_->rns_basis = RnsBasis::CreateDefault(p, b);
     {
       const auto& moduli = impl_->rns_basis.metadata;
@@ -316,7 +291,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   // Check MRAM capacity (62 MiB soft limit per DPU)
   size_t bytes_per_dpu =
       impl_->bytes_A_per_dpu + impl_->bytes_B_per_dpu + impl_->bytes_C_per_dpu;
-  if (IsRnsKernelMode(impl_->kernel_mode)) {
+  if (impl_->is_rns) {
     bytes_per_dpu =
         ((bytes_per_dpu + 7u) & ~static_cast<size_t>(7u)) +
         impl_->bytes_meta_per_dpu;
@@ -349,7 +324,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     input_args[d].max_rows = max_rows;
     input_args[d].nr_blocks = s;
     input_args[d].modulus = p;
-    if (IsRnsKernelMode(impl_->kernel_mode)) {
+    if (impl_->is_rns) {
       input_args[d].aux_data_0 =
           static_cast<uint32_t>(impl_->rns_basis.metadata.size());
     } else {
@@ -367,7 +342,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
                            "DPU_INPUT_ARGUMENTS", 0, sizeof(dpu_arguments_t),
                            DPU_XFER_DEFAULT));
 
-  if (IsRnsKernelMode(impl_->kernel_mode)) {
+  if (impl_->is_rns) {
     std::vector<uint8_t> packed_A(
         static_cast<size_t>(impl_->nr_dpus) * impl_->bytes_A_per_dpu, 0u);
     const size_t nr_planes = impl_->rns_basis.metadata.size();
@@ -466,7 +441,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
 
   impl_->packed_C.assign(static_cast<size_t>(impl_->nr_dpus) * elems_C, 0);
   impl_->unpack_buffer.assign(static_cast<size_t>(s) * m, 0);
-  if (IsRnsKernelMode(impl_->kernel_mode)) {
+  if (impl_->is_rns) {
     impl_->packed_B.clear();
     impl_->packed_B_rns.assign(impl_->bytes_B_per_dpu, 0u);
     impl_->packed_C_rns.assign(
@@ -477,7 +452,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     impl_->packed_C_rns.clear();
   }
 
-  if (IsRnsKernelMode(impl_->kernel_mode)) {
+  if (impl_->is_rns) {
     size_t meta_offset = impl_->bytes_A_per_dpu + impl_->bytes_B_per_dpu +
                          impl_->bytes_C_per_dpu;
     meta_offset = (meta_offset + 7u) & ~static_cast<size_t>(7u);
@@ -521,7 +496,7 @@ void PimContext::RunAnswerImpl(const uint32_t *query_vec,
   // Pack single-DPU query buffer B.
   {
     Profiler::ScopedTimer timer(impl_->profiler, kPackQueryStage);
-    if (IsRnsKernelMode(impl_->kernel_mode)) {
+    if (impl_->is_rns) {
       std::fill(impl_->packed_B_rns.begin(), impl_->packed_B_rns.end(), 0u);
       const size_t nr_planes = impl_->rns_basis.metadata.size();
       const size_t total_plane_blocks = nr_planes * static_cast<size_t>(s);
@@ -565,7 +540,7 @@ packed_query_ready:
         static_cast<uint32_t>(impl_->bytes_A_per_dpu);
     DPU_ASSERT(dpu_broadcast_to(impl_->dpu_set, DPU_MRAM_HEAP_POINTER_NAME,
                                 query_base_offset,
-                                IsRnsKernelMode(impl_->kernel_mode)
+                                impl_->is_rns
                                     ? static_cast<const void *>(
                                           impl_->packed_B_rns.data())
                                     : static_cast<const void *>(
@@ -585,7 +560,7 @@ packed_query_ready:
   struct dpu_set_t dpu;
   {
     Profiler::ScopedTimer timer(impl_->profiler, kD2HPrepareStage);
-    if (IsRnsKernelMode(impl_->kernel_mode)) {
+    if (impl_->is_rns) {
       DPU_FOREACH(impl_->dpu_set, dpu, i) {
         DPU_ASSERT(dpu_prepare_xfer(
             dpu, impl_->packed_C_rns.data() +
@@ -608,7 +583,7 @@ packed_query_ready:
                              impl_->bytes_C_per_dpu, DPU_XFER_DEFAULT));
   }
 
-  if (IsRnsKernelMode(impl_->kernel_mode)) {
+  if (impl_->is_rns) {
     {
       Profiler::ScopedTimer timer(impl_->profiler, kResultReconstructStage);
       if (packed_result_layout) {
@@ -696,7 +671,7 @@ const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *query_vec) c
 
   // Copy contiguous slices per (block, dpu). This is much faster than
   // row-by-row scatter and lets libc memcpy use SIMD internally.
-  if (!IsRnsKernelMode(impl_->kernel_mode)) {
+  if (!impl_->is_rns) {
     Profiler::ScopedTimer timer(impl_->profiler, kUnpackStage);
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
