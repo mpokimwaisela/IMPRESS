@@ -28,7 +28,7 @@ PRIMES="65537,786433,7340033,469762049,998244353"
 usage() {
   cat <<EOF
 Usage:
-  ./script/run_benchmarks.sh
+  ./script/run_pim_bench.sh
 
 Current defaults:
   enable_pim=$ENABLE_PIM
@@ -88,6 +88,7 @@ mkdir -p "$JSON_DIR" "$PLOT_DIR"
 
 cmake -S "$SRC_DIR" -B "$BUILD_DIR" \
   -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_BENCHMARKS=ON \
   -DENABLE_PIM="$ENABLE_PIM"
 cmake --build "$BUILD_DIR" -j "$BUILD_JOBS" --target slsn_mvp_bench
 

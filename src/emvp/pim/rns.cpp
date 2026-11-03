@@ -290,16 +290,7 @@ RnsBasis RnsBasisBuilder::Build(uint32_t field_modulus, uint32_t dot_length) {
     info.barrett_mu = static_cast<uint16_t>(65536u / candidate);
 
     basis.metadata.push_back(info);
-    basis.prefix_products.push_back(basis.dynamic_range);
     basis.prefix_mod_p.push_back(prefix_mod_p);
-
-    if (basis.metadata.size() == 1u) {
-      basis.prefix_inverses.push_back(0u);
-    } else {
-      const uint32_t prefix_mod =
-          static_cast<uint32_t>(basis.dynamic_range % candidate);
-      basis.prefix_inverses.push_back(ModInverse(prefix_mod, candidate));
-    }
 
     basis.dynamic_range *= static_cast<unsigned __int128>(candidate);
     prefix_mod_p = static_cast<uint32_t>(

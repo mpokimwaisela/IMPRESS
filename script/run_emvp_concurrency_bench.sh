@@ -14,7 +14,8 @@ DB_L="${EMVP_BENCH_DB_L:-16384}"
 MIN_TIME="${EMVP_BENCH_MIN_TIME:-1s}"
 REPETITIONS="${EMVP_BENCH_REPETITIONS:-3}"
 
-cmake -S "$ROOT_DIR/src" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release
+cmake -S "$ROOT_DIR/src" -B "$BUILD_DIR" \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_BENCHMARKS=ON
 cmake --build "$BUILD_DIR" -j "$(nproc)" --target slsn_mvp_bench
 
 mkdir -p "$OUTPUT_DIR"

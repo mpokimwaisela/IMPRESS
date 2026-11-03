@@ -1,5 +1,4 @@
 #include "NTT.h"
-#include <iostream>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>  // for rand()
@@ -7,28 +6,9 @@
 #include <string.h>
 #include <mutex>
 
-#include "dataobj.h"
 #include "fields.h"
 
 // BIT REVERSAL PERMUTATION
-
-static void _slower_bit_reversal_permutation(u32* perm, size_t n) {
-    for (size_t i = 0; i < n; ++i) {
-        perm[i] = i;
-    }
-    size_t j = 0;
-    for (size_t i = 1; i < n; ++i) {
-        size_t bit = n >> 1;
-        while (j & bit) {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-        if (i < j) {
-            std::swap(perm[i], perm[j]);
-        }
-    }
-}
 
 static void _faster_bit_reversal_permutation(u32* perm, size_t n) {
     perm[0] = 0;
@@ -77,24 +57,11 @@ void apply_bit_reversal_permutation(u32* a, size_t n) {
     }
 }
 
-static const bool USE_FASTER_NTT = true;
-
-// #define USE_FASTERNTT
-
-#ifdef USE_FASTERNTT
-#include "../FasterNTT/include/Rq.hpp"
-
-const size_t qNum = 1;
-using FNTT_R = fntt::Rq_d<qNum>;
-#endif
-
 inline u32 _mod_op(u32 n, u32 mod) {
-    //return n < mod ? n : (n % mod);
     return n % mod;
 }
 
 inline u32 _mod_op(u64 n, u32 mod) {
-    //return (u32)(n < mod ? n : (n % mod));
     return (u32)(n % mod);
 }
 
@@ -152,81 +119,6 @@ uint32_t NthRootOfUnity(uint32_t M, uint32_t N) {
     }
 }
 
-inline void print_array(const char* name, const u32* arr, size_t n) {
-    std::cout << name << ": [ ";
-    for (size_t i = 0; i < n; ++i) {
-        std::cout << arr[i];
-        if (i + 1 < n) std::cout << ", ";
-    }
-    std::cout << " ]" << std::endl;
-}
-
-
-#ifdef USE_FASTERNTT
-void fntt_ntt(FNTT_R& rq, u32* a, size_t n) {
-    u32 a0[n], a1[n];
-    memcpy(a0, a, n * sizeof(u32));
-
-    for (size_t i = 0; i < n; i++) {
-        rq(0, i) = a[i];
-    }
-    rq.ntt();
-    for (size_t i = 0; i < n; i++) {
-        a[i] = rq(0, i);
-    }
-    
-    // memcpy(a1, a, n * sizeof(u32));
-    // for (size_t i = 0; i < n; i++) {
-    //     rq(0, i) = a1[i];
-    // }
-
-    // rq.intt();
-    // for (size_t i = 0; i < n; i++) {
-    //     a1[i] = rq(0, i);
-    // }
-    // for (size_t i=0; i<n; i++) {
-    //     if (a0[i] != a1[i]) {
-    //         std::cerr << "==========================" << std::endl;
-    //         std::cerr << "n=" << n << " i=" << i;
-    //         std::cerr << " a0";
-    //         for (size_t j=std::max(i-i, i-3); j<std::min(n, i+3); j++) {
-    //             std::cerr << "=" << a0[j];
-    //         }
-    //         std::cerr << " a1";
-    //         for (size_t j=std::max(i-i, i-3); j<std::min(n, i+3); j++) {
-    //             std::cerr << "=" << a1[j];
-    //         }
-    //         std::cerr << std::endl;
-    //         std::cerr << "==========================" << std::endl;
-    //         break;
-    //     }
-    // }
-}
-void fntt_intt(FNTT_R& rq, u32* a, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-        rq(0, i) = a[i];
-    }
-    rq.intt();
-    for (size_t i = 0; i < n; i++) {
-        a[i] = rq(0, i);
-    }
-}
-
-void fntt_ntt(u32* a, size_t n, u32 root, u32 mod) {
-    constexpr size_t qNum = 1;
-    uint64_t p[qNum] = {mod};
-    FNTT_R rq(n, p, 0);
-    fntt_ntt(rq, a, n);
-}
-
-void fntt_intt(u32* a, size_t n, u32 root, u32 mod) {
-    constexpr size_t qNum = 1;
-    uint64_t p[qNum] = {mod};
-    FNTT_R rq(n, p, 0);
-    fntt_intt(rq, a, n);
-}
-#endif
-
 void faster_ntt(u32* a, size_t n, u32 root, u32 mod) {
     apply_bit_reversal_permutation(a, n);
 
@@ -270,84 +162,15 @@ void faster_intt(u32* a, size_t n, u32 root, u32 mod) {
     faster_ntt(a, n, inv_root, mod);
 
     u32 inv_n = mod_inv(n, mod);
-    if (USE_FAST_CODE) {
-        FieldMulVector(a, 0, a, 0, inv_n, n, mod);
-    } else {
-        for (size_t i = 0; i < n; ++i) {
-            a[i] = _mod_op((u64)a[i] * inv_n, mod);
-        }
-    }
-}
-
-
-void orig_ntt(u32* a, size_t n, u32 root, u32 mod) {
-    // Bit-reversal permutation
-    size_t j = 0;
-    for (size_t i = 1; i < n; ++i) {
-        size_t bit = n >> 1;
-        while (j & bit) {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-        if (i < j) {
-            std::swap(a[i], a[j]);
-        }
-    }
-
-    for (size_t len = 2; len <= n; len <<= 1) {
-        u32 wlen = mod_pow(root, n / len, mod);
-
-        for (size_t i = 0; i < n; i += len) {
-            u32 w = 1;
-            for (size_t j = 0; j < len / 2; ++j) {
-                u32 u = a[i + j];
-                u32 v = _mod_op((u64)a[i + j + len / 2] * w, mod);
-                a[i + j] = _mod_op(u + v, mod);
-                a[i + j + len / 2] = _mod_op(mod + u - v, mod);
-                w = _mod_op((u64)w * wlen, mod);
-            }
-        }
-    }
-}
-
-void orig_intt(u32* a, size_t n, u32 root, u32 mod) {
-    u32 inv_root = mod_inv(root, mod);
-
-    ntt(a, n, inv_root, mod);
-
-    u32 inv_n = mod_inv(n, mod);
-    if (USE_FAST_CODE) {
-        FieldMulVector(a, 0, a, 0, inv_n, n, mod);
-    } else {
-        for (size_t i = 0; i < n; ++i) {
-            a[i] = _mod_op((u64)a[i] * inv_n, mod);
-        }
-    }
+    FieldMulVector(a, 0, a, 0, inv_n, n, mod);
 }
 
 void ntt(u32* a, size_t n, u32 root, u32 mod) {
-#ifdef USE_FASTERNTT
-    fntt_ntt(a, n, root, mod);
-#else
-    if (USE_FASTER_NTT) {
-        faster_ntt(a, n, root, mod);
-    } else {
-        orig_ntt(a, n, root, mod);
-    }
-#endif
+    faster_ntt(a, n, root, mod);
 }
 
 void intt(u32* a, size_t n, u32 root, u32 mod) {
-#ifdef USE_FASTERNTT
-    fntt_intt(a, n, root, mod);
-#else
-    if (USE_FASTER_NTT) {
-        faster_intt(a, n, root, mod);
-    } else {
-        orig_intt(a, n, root, mod);
-    }
-#endif
+    faster_intt(a, n, root, mod);
 }
 
 // Convolution using NTT
@@ -355,58 +178,15 @@ void ntt_convolution(const u32* a, const u32* b, u32* result, size_t n, u32 root
     u32 fa[n];
     u32 fb[n];
 
-    if (USE_FAST_CODE) {
-        memcpy(fa, a, n * sizeof(u32));
-        memcpy(fb, b, n * sizeof(u32));
-    } else {
-        for (size_t i = 0; i < n; ++i) {
-            fa[i] = a[i];
-            fb[i] = b[i];
-        }
-    }
+    memcpy(fa, a, n * sizeof(u32));
+    memcpy(fb, b, n * sizeof(u32));
 
-#ifdef USE_FASTERNTT
-    constexpr size_t qNum = 1;
-    uint64_t p[qNum] = {mod};
-    FNTT_R rq(n, p, 0);
-    ntt(rq, fa, n);
-    ntt(rq, fb, n);
-#else
     ntt(fa, n, root, mod);
     ntt(fb, n, root, mod);
-#endif
 
-    if (USE_FAST_CODE) {
-        // FieldMulVectors(fa, 0, fa, 0, fb, 0, n, mod);
-        FieldMulVectors(result, 0, fa, 0, fb, 0, n, mod);
-    } else {
-        for (size_t i = 0; i < n; ++i) {
-            result[i] = _mod_op((u64)fa[i] * fb[i], mod);
-        }
-        // int count = 1;
-        // FieldMulVectors(result, 0, fa, 0, fb, 0, n, mod);
-        // for (size_t i = 0; i < n; ++i) {
-        //     // fa[i] = _mod_op((u64)fa[i] * fb[i], mod);
-        //     u32 tmp = _mod_op((u64)fa[i] * fb[i], mod);
-        //     // if (count > 0 && tmp != result[i]) {
-        //     //     if (count == 5) std::cerr << "================" << std::endl;
-        //     //     --count;
-        //     //     std::cerr << "i=" << i << " correct=" << tmp << " incorrect=" << result[i] << std::endl;
-        //     // }
-        //     result[i] = tmp;
-        // }
-    }
+    FieldMulVectors(result, 0, fa, 0, fb, 0, n, mod);
 
-#ifdef USE_FASTERNTT
-    intt(rq, result, n);
-#else
-    // intt(fa, n, root, mod);
     intt(result, n, root, mod);
-#endif
-
-    // for (size_t i = 0; i < n; ++i) {
-    //     result[i] = fa[i];
-    // }
 }
 
 void ntt_convolution_precomputed(const u32* ntt_a, const u32* b, u32* result, size_t n, u32 root, u32 mod) {
@@ -415,24 +195,7 @@ void ntt_convolution_precomputed(const u32* ntt_a, const u32* b, u32* result, si
 
     ntt(fb, n, root, mod);
 
-    if (USE_FAST_CODE) {
-        FieldMulVectors(result, 0, ntt_a, 0, fb, 0, n, mod);
-    } else {
-        for (size_t i = 0; i < n; ++i) {
-            result[i] = _mod_op((u64)ntt_a[i] * fb[i], mod);
-        }
-    }
+    FieldMulVectors(result, 0, ntt_a, 0, fb, 0, n, mod);
 
     intt(result, n, root, mod);
-}
-
-inline void poly_mod_xt_minus_1(const u32* a, u32* b, size_t n, size_t t, u32 mod) {
-    // Initialize output buffer
-    for (size_t i = 0; i < t; ++i) b[i] = 0;
-
-    // Perform modulo reduction
-    for (size_t i = 0, j = 0; i < n; ++i, j++) {
-        if (j == t) j = 0;
-        b[j] = _mod_op(b[j] + a[i], mod);
-    }
 }

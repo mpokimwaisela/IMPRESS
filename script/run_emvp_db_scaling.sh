@@ -30,7 +30,8 @@ if [[ ${#DB_SIZES[@]} -eq 0 ]]; then
 fi
 
 cmake -S "$ROOT_DIR/src" -B "$BUILD_DIR" \
-  -DCMAKE_BUILD_TYPE=Release -DENABLE_PIM=ON
+  -DCMAKE_BUILD_TYPE=Release -DENABLE_PIM=ON \
+  -DBUILD_BENCHMARKS=ON -DBUILD_EXPERIMENTS=ON
 
 TARGETS=()
 if contains_component cpu; then

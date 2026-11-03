@@ -18,7 +18,14 @@ BARRIER_INIT(global_barrier, NR_TASKLETS);
 #define RNS_SEQREAD_BATCH_BYTES (RNS_SEQREAD_ROWS * RNS_SEQREAD_BATCH_COLS)
 #define RNS_SEQREAD_CACHE_COLS (SEQREAD_CACHE_SIZE / RNS_SEQREAD_ROWS)
 #define RNS_SEQREAD_CACHE_BATCHES (RNS_SEQREAD_CACHE_COLS / RNS_SEQREAD_BATCH_COLS)
-#define RNS_U24_REDUCTION_MAX_COLS 268u
+/* Moduli fit in uint8_t, so residues can reach 254 (modulo 255).
+ * The u24 reducer requires the entire dot product to fit in 24 bits:
+ * floor((2^24 - 1) / 254^2) = 260 columns. The old 268-column cutoff
+ * only covered residues up to 250, as used by the prime-only basis.
+ */
+#define RNS_MAX_RESIDUE (UINT8_MAX - 1u)
+#define RNS_U24_REDUCTION_MAX_COLS \
+  (0xFFFFFFu / (RNS_MAX_RESIDUE * RNS_MAX_RESIDUE))
 
 _Static_assert((SEQREAD_CACHE_SIZE % RNS_SEQREAD_BATCH_BYTES) == 0u,
                "seqread cache size must be divisible by the 4-column batch size");

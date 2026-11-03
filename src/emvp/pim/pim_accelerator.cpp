@@ -185,7 +185,6 @@ struct PimContext::Impl {
 
   // Layout params cached from LoadMatrix
   uint32_t m_rows = 0;
-  uint32_t n_cols = 0;
   uint32_t s_blocks = 0;
   uint32_t b_cols = 0;
   uint32_t p_mod = 0;
@@ -195,7 +194,6 @@ struct PimContext::Impl {
   uint32_t n_size_pad = 0;
 
   size_t elems_A_per_dpu = 0;
-  size_t elems_B_per_dpu = 0;
   size_t elems_C_per_dpu = 0;
   size_t bytes_A_per_dpu = 0;
   size_t bytes_B_per_dpu = 0;
@@ -259,7 +257,6 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
 
   // Store layout for Answer()
   impl_->m_rows = m;
-  impl_->n_cols = n;
   impl_->s_blocks = s;
   impl_->b_cols = b;
   impl_->p_mod = p;
@@ -267,7 +264,6 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   impl_->max_rows = max_rows;
   impl_->n_size_pad = n_size_pad;
   impl_->elems_A_per_dpu = elems_A;
-  impl_->elems_B_per_dpu = elems_B;
   impl_->elems_C_per_dpu = elems_C;
   impl_->bytes_meta_per_dpu = 0u;
 
@@ -409,26 +405,16 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
                                 static_cast<size_t>(blk) * m * b +
                                 static_cast<size_t>(global_row_start) * b;
 
-      if (UsesPack8RnsLayout(impl_->kernel_mode)) {
-        const uint32_t row_group_stride = n_size_pad * 8u;
-        for (uint32_t lr = 0; lr < local_rows; ++lr) {
-          const uint32_t *src = src_blk + static_cast<size_t>(lr) * b;
-          const uint32_t row_group = lr >> 3;
-          const uint32_t lane = lr & 7u;
-          uint8_t *dst_group =
-              dst_blk + static_cast<size_t>(row_group) * row_group_stride;
-          for (uint32_t j = 0; j < b; ++j) {
-            const uint8_t value = static_cast<uint8_t>(src[j] % mod);
-            dst_group[static_cast<size_t>(j) * 8u + lane] = value;
-          }
-        }
-      } else {
-        for (uint32_t lr = 0; lr < local_rows; ++lr) {
-          const uint32_t *src = src_blk + static_cast<size_t>(lr) * b;
-          uint8_t *dst = dst_blk + static_cast<size_t>(lr) * n_size_pad;
-          for (uint32_t j = 0; j < b; ++j) {
-            dst[j] = static_cast<uint8_t>(src[j] % mod);
-          }
+      const uint32_t row_group_stride = n_size_pad * 8u;
+      for (uint32_t lr = 0; lr < local_rows; ++lr) {
+        const uint32_t *src = src_blk + static_cast<size_t>(lr) * b;
+        const uint32_t row_group = lr >> 3;
+        const uint32_t lane = lr & 7u;
+        uint8_t *dst_group =
+            dst_blk + static_cast<size_t>(row_group) * row_group_stride;
+        for (uint32_t j = 0; j < b; ++j) {
+          const uint8_t value = static_cast<uint8_t>(src[j] % mod);
+          dst_group[static_cast<size_t>(j) * 8u + lane] = value;
         }
       }
     }
@@ -528,7 +514,6 @@ void PimContext::RunAnswerImpl(const uint32_t *query_vec,
   const uint32_t b = impl_->b_cols;
   const uint32_t m = impl_->m_rows;
   const uint32_t n_size_pad = impl_->n_size_pad;
-  const size_t elems_B = impl_->elems_B_per_dpu;
   const size_t elems_C = impl_->elems_C_per_dpu;
   impl_->profiler.Reset();
   impl_->last_answer_timing = {};
@@ -755,51 +740,6 @@ std::vector<uint32_t> PimContext::Answer(const uint32_t *query_vec) const {
   return AnswerView(query_vec);
 }
 
-bool PimContext::PackedResultMatches(
-    const std::vector<uint32_t> &packed_result,
-    const std::vector<uint32_t> &expected_result, size_t *mismatch_index,
-    uint32_t *packed_value, uint32_t *expected_value) const {
-  if (!impl_->matrix_loaded) {
-    throw std::runtime_error("PimContext: matrix not loaded");
-  }
-
-  const uint32_t s = impl_->s_blocks;
-  const uint32_t m = impl_->m_rows;
-  const size_t elems_C = impl_->elems_C_per_dpu;
-  const size_t packed_needed = static_cast<size_t>(impl_->nr_dpus) * elems_C;
-  const size_t expected_needed = static_cast<size_t>(s) * m;
-  if (packed_result.size() < packed_needed ||
-      expected_result.size() < expected_needed) {
-    if (mismatch_index)
-      *mismatch_index = static_cast<size_t>(-1);
-    return false;
-  }
-
-  for (uint32_t blk = 0; blk < s; ++blk) {
-    for (uint32_t row = 0; row < m; ++row) {
-      const uint32_t d = row / impl_->rows_per_dpu;
-      if (d >= impl_->nr_dpus)
-        continue;
-      const uint32_t local_row = row - d * impl_->rows_per_dpu;
-      const uint32_t got =
-          packed_result[static_cast<size_t>(d) * elems_C +
-                        static_cast<size_t>(blk) * impl_->max_rows + local_row];
-      const size_t idx = static_cast<size_t>(blk) * m + row;
-      const uint32_t exp = expected_result[idx];
-      if (got != exp) {
-        if (mismatch_index)
-          *mismatch_index = idx;
-        if (packed_value)
-          *packed_value = got;
-        if (expected_value)
-          *expected_value = exp;
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
 PimAnswerTiming PimContext::LastAnswerTiming() const {
   return impl_->last_answer_timing;
 }
@@ -846,12 +786,6 @@ std::vector<uint32_t> PimContext::Answer(const uint32_t *query_vec) const {
 
 std::vector<uint32_t> PimContext::AnswerPacked(const uint32_t *) const {
   return {};
-}
-
-bool PimContext::PackedResultMatches(const std::vector<uint32_t> &,
-                                     const std::vector<uint32_t> &, size_t *,
-                                     uint32_t *, uint32_t *) const {
-  return false;
 }
 
 PimAnswerTiming PimContext::LastAnswerTiming() const { return {}; }

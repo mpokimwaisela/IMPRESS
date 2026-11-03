@@ -16,7 +16,7 @@ DPUS="${PIM_CONCURRENCY_DPUS:-0}"
 DPU_BINARY="${PIM_CONCURRENCY_DPU_BINARY:-$BUILD_DIR/dpu_gemv_fermat.bin}"
 
 cmake -S "$ROOT_DIR/src" -B "$BUILD_DIR" \
-  -DCMAKE_BUILD_TYPE=Release -DENABLE_PIM=ON
+  -DCMAKE_BUILD_TYPE=Release -DENABLE_PIM=ON -DBUILD_EXPERIMENTS=ON
 cmake --build "$BUILD_DIR" -j "$(nproc)" --target pim_concurrency_bench
 
 mkdir -p "$OUTPUT_DIR"

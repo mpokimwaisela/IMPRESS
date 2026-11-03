@@ -6,6 +6,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+option(BUILD_BENCHMARKS "Build EMVP benchmarks and DPU tasklet sweeps" OFF)
+option(BUILD_EXPERIMENTS "Enable standalone PIM experiment targets" OFF)
+
 add_library(emvp_core STATIC
   src/internal/field.cpp
   src/utils/utils.cpp
@@ -18,7 +21,6 @@ add_library(emvp_core STATIC
   src/utils/rnd_api.cpp
   src/internal/NTT.cpp
   src/mvp/mvp.cpp
-  src/mvp/matrixShapeTransform.cpp
 )
 
 set_source_files_properties(
@@ -116,12 +118,21 @@ if (DPU_FOUND)
   add_dpu_kernel(dpu_gemv_fermat         dpu_gemv_fermat.c         -DNR_TASKLETS=12 -DBL=10)
   add_dpu_kernel(dpu_gemv_rns            dpu_gemv_rns.c            -DNR_TASKLETS=16)
 
-  # Tasklet-sweep variants for benchmarking (naive, fermat, rns)
-  foreach(_nt 1 2 4 8 12)
-    add_dpu_kernel(dpu_gemv_t${_nt}          dpu_gemv.c          -DNR_TASKLETS=${_nt} -DBL=10)
-    add_dpu_kernel(dpu_gemv_fermat_t${_nt}   dpu_gemv_fermat.c   -DNR_TASKLETS=${_nt} -DBL=10)
-    add_dpu_kernel(dpu_gemv_rns_t${_nt}      dpu_gemv_rns.c      -DNR_TASKLETS=${_nt})
-  endforeach()
+  if (BUILD_EXPERIMENTS)
+    add_dpu_kernel(dpu_gemv_fermat_batch   dpu_gemv_fermat_batch.c   -DNR_TASKLETS=12 -DBL=10 -DMAX_BATCH_SIZE=16)
+    set_target_properties(dpu_gemv_fermat_batch PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    add_dpu_kernel(dpu_gemv_fermat_batch_qps dpu_gemv_fermat_batch_qps.c -DNR_TASKLETS=12 -DBL=9 -DMAX_BATCH_SIZE=16)
+    set_target_properties(dpu_gemv_fermat_batch_qps PROPERTIES EXCLUDE_FROM_ALL TRUE)
+  endif()
+
+  if (BUILD_BENCHMARKS)
+    # Tasklet-sweep variants for benchmarking (naive, fermat, rns).
+    foreach(_nt 1 2 4 8 12)
+      add_dpu_kernel(dpu_gemv_t${_nt}          dpu_gemv.c          -DNR_TASKLETS=${_nt} -DBL=10)
+      add_dpu_kernel(dpu_gemv_fermat_t${_nt}   dpu_gemv_fermat.c   -DNR_TASKLETS=${_nt} -DBL=10)
+      add_dpu_kernel(dpu_gemv_rns_t${_nt}      dpu_gemv_rns.c      -DNR_TASKLETS=${_nt})
+    endforeach()
+  endif()
 
 else()
   message(STATUS "UPMEM DPU SDK not found — PIM acceleration disabled")
@@ -139,44 +150,73 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(slsn_mvp_demo PRIVATE -O3 -march=native)
 endif()
 
-include(FetchContent)
-FetchContent_Declare(
-  benchmark
-  GIT_REPOSITORY https://github.com/google/benchmark.git
-  GIT_TAG        v1.8.3
-)
-set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
-set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(benchmark)
+if (BUILD_BENCHMARKS)
+  include(FetchContent)
+  FetchContent_Declare(
+    benchmark
+    GIT_REPOSITORY https://github.com/google/benchmark.git
+    GIT_TAG        v1.8.3
+  )
+  set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+  set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(benchmark)
 
-add_executable(slsn_mvp_bench apps/benchmark.cpp)
-target_link_libraries(slsn_mvp_bench PRIVATE emvp_core benchmark::benchmark benchmark::benchmark_main)
-target_include_directories(slsn_mvp_bench PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
-target_compile_definitions(slsn_mvp_bench PRIVATE
-  DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
-)
-if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(slsn_mvp_bench PRIVATE -O3 -march=native)
+  add_executable(slsn_mvp_bench apps/benchmark.cpp)
+  target_link_libraries(slsn_mvp_bench PRIVATE emvp_core benchmark::benchmark benchmark::benchmark_main)
+  target_include_directories(slsn_mvp_bench PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_definitions(slsn_mvp_bench PRIVATE
+    DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
+  )
+  if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(slsn_mvp_bench PRIVATE -O3 -march=native)
+  endif()
 endif()
 
 # Standalone PIM concurrency experiment. It is deliberately excluded from the
 # default build so it does not affect the production search or benchmark paths.
-add_executable(pim_concurrency_bench EXCLUDE_FROM_ALL
-  apps/pim_concurrency_benchmark.cpp)
-target_link_libraries(pim_concurrency_bench PRIVATE emvp_core)
-target_compile_definitions(pim_concurrency_bench PRIVATE
-  DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
-)
-if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(pim_concurrency_bench PRIVATE -O3 -march=native)
+if (BUILD_EXPERIMENTS)
+  add_executable(pim_concurrency_bench EXCLUDE_FROM_ALL
+    apps/pim_concurrency_benchmark.cpp)
+  target_link_libraries(pim_concurrency_bench PRIVATE emvp_core)
+  target_compile_definitions(pim_concurrency_bench PRIVATE
+    DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
+  )
+  if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(pim_concurrency_bench PRIVATE -O3 -march=native)
+  endif()
+endif()
+
+# Standalone experiment for the separate multi-query Fermat DPU kernel.  It is
+# excluded from the default host build and does not alter the production PIM
+# or search paths.
+if (DPU_FOUND AND BUILD_EXPERIMENTS)
+  add_executable(pim_batch_bench EXCLUDE_FROM_ALL
+    apps/pim_batch_benchmark.cpp)
+  target_link_libraries(pim_batch_bench PRIVATE emvp_core)
+  target_include_directories(pim_batch_bench PRIVATE ${DPU_INCLUDE_DIRS})
+  target_compile_definitions(pim_batch_bench PRIVATE
+    DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
+  )
+  if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(pim_batch_bench PRIVATE -O3 -march=native)
+  endif()
 endif()
 
 
 # Tests
 add_executable(emvp_test apps/test.cpp)
 target_link_libraries(emvp_test PRIVATE emvp_core)
+
+if (DPU_FOUND)
+  add_executable(rns_correctness_test apps/rns_correctness_test.cpp)
+  target_link_libraries(rns_correctness_test PRIVATE emvp_core)
+  target_compile_definitions(rns_correctness_test PRIVATE
+    DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
+  )
+  add_dependencies(rns_correctness_test dpu_gemv_rns)
+endif()
 
 add_executable(rns_equivalence apps/rns_equivalence.cpp)
 target_link_libraries(rns_equivalence PRIVATE emvp_core)
@@ -198,14 +238,19 @@ if (DPU_FOUND AND TARGET dpu_gemv)
       dpu_gemv_fermat)
   add_dependencies(slsn_mvp_demo ${_common_dpu_targets})
   add_dependencies(emvp_test dpu_gemv)
-  add_dependencies(pim_concurrency_bench dpu_gemv_fermat)
+  if (BUILD_EXPERIMENTS)
+    add_dependencies(pim_concurrency_bench dpu_gemv_fermat)
+    add_dependencies(pim_batch_bench dpu_gemv_fermat dpu_gemv_fermat_batch dpu_gemv_fermat_batch_qps)
+  endif()
   add_dependencies(rns_equivalence dpu_gemv_fermat dpu_gemv_rns)
 
-  # Bench depends on default kernels + all tasklet-sweep variants.
-  set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_rns)
-  foreach(_nt 1 2 4 8 12)
-    list(APPEND _bench_dpu_targets dpu_gemv_t${_nt} dpu_gemv_fermat_t${_nt}
-         dpu_gemv_rns_t${_nt})
-  endforeach()
-  add_dependencies(slsn_mvp_bench ${_bench_dpu_targets})
+  if (BUILD_BENCHMARKS)
+    # Bench depends on default kernels + all tasklet-sweep variants.
+    set(_bench_dpu_targets dpu_gemv dpu_gemv_fermat dpu_gemv_rns)
+    foreach(_nt 1 2 4 8 12)
+      list(APPEND _bench_dpu_targets dpu_gemv_t${_nt} dpu_gemv_fermat_t${_nt}
+           dpu_gemv_rns_t${_nt})
+    endforeach()
+    add_dependencies(slsn_mvp_bench ${_bench_dpu_targets})
+  endif()
 endif()

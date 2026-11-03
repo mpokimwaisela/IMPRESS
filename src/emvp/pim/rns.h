@@ -27,12 +27,6 @@ class RnsBasis {
                                   RnsModuliMode mode);
 
   const std::vector<RnsModulusInfo>& Moduli() const { return metadata; }
-  const std::vector<unsigned __int128>& PrefixProducts() const {
-    return prefix_products;
-  }
-  const std::vector<uint32_t>& PrefixInverses() const {
-    return prefix_inverses;
-  }
   const std::vector<uint32_t>& PrefixModP() const { return prefix_mod_p; }
   const std::vector<uint32_t>& GarnerPairInverses() const {
     return garner_pair_inverses;
@@ -42,8 +36,6 @@ class RnsBasis {
   size_t NumModuli() const { return metadata.size(); }
 
   std::vector<RnsModulusInfo> metadata;
-  std::vector<unsigned __int128> prefix_products;
-  std::vector<uint32_t> prefix_inverses;
   std::vector<uint32_t> prefix_mod_p;
   std::vector<uint32_t> garner_pair_inverses;
   unsigned __int128 dynamic_range = 1u;

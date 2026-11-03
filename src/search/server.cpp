@@ -161,6 +161,8 @@ bool HandleUpload(int fd, const ServerOptions& options, ServerState* state) {
                                  next_state.meta.s,
                                  next_state.meta.p);
       preload_ms = preload_timer.ElapsedMs();
+      // The matrix is now resident on the DPUs; release the host allocation.
+      next_state.matrix_payload = emvp::Matrix{};
     } catch (const std::exception& ex) {
       std::cerr << "PIM preload failed: " << ex.what() << "\n";
       return false;
@@ -229,7 +231,7 @@ bool HandleSearch(int fd, ServerState* state) {
       for (int p = 0; p < n_probe; ++p) {
         const uint32_t* qp_data =
             state->query_buffer.data() + static_cast<size_t>(p) * query_len;
-        std::vector<uint32_t> response = state->pim->Answer(qp_data);
+        const auto& response = state->pim->AnswerView(qp_data);
         std::copy(response.begin(), response.end(),
                   state->response_buffer.begin() +
                       static_cast<size_t>(p) * resp_len);

@@ -11,10 +11,10 @@ Pure C++ implementation of the `SlsnMVP` pipeline from `EMVP`.
   - `Query`
   - `Answer`
   - `Decode`
-- Native kernels copied from `EMVP`:
-  - field SIMD ops (`native/dataobjects`)
-  - NTT/convolution (`native/tdm`)
-  - matrix/vector products and block transform (`native/mvp`)
+- Native kernels adapted from `EMVP`:
+  - field SIMD ops (`src/internal/fields.*`)
+  - NTT/convolution (`src/internal/NTT.*`)
+  - blocked matrix/vector products (`src/mvp/mvp.*`)
 - A runnable demo with correctness verification against cleartext matrix-vector multiplication.
 
 ## Parameter Helper (`getParams` equivalent)
@@ -34,6 +34,22 @@ cmake -S src -B build
 cmake --build build -j --target slsn_mvp_demo
 ```
 
+`BUILD_BENCHMARKS` and `BUILD_EXPERIMENTS` default to `OFF`. The default
+configuration builds the library, search tools, demo, correctness tests, and
+default DPU kernels when PIM is enabled. Enable `BUILD_BENCHMARKS` to fetch
+Google Benchmark and build the benchmark executable and tasklet-sweep kernels:
+
+```bash
+cmake -S src -B build -DBUILD_BENCHMARKS=ON
+cmake --build build -j --target slsn_mvp_bench
+```
+
+`-DBUILD_EXPERIMENTS=ON` exposes the standalone concurrency and batch experiment
+targets, which are built explicitly. The benchmark and experiment scripts
+enable their required options automatically. CMake remembers these options in
+an existing build directory; set them to `OFF` again to restore the default
+target set.
+
 ## Run
 
 ```bash
@@ -50,6 +66,18 @@ The demo exits with code `0` only when decoded output matches direct cleartext M
 
 When PIM is enabled, the test also compares the PIM answer path.
 
+With the UPMEM SDK and four available DPUs, run the RNS regression test:
+
+```bash
+cmake --build build -j --target rns_correctness_test
+./build/emvp/rns_correctness_test
+```
+
+It compares RNS output against an independent scalar reference at block widths
+260 through 269 and 1024, including all-254 inputs that exercise the 24-bit
+reduction boundary. An optional positional argument selects a different
+`dpu_gemv_rns` binary.
+
 ## Benchmarks and Plots
 
 The benchmark binary includes publication-oriented families for:
@@ -58,26 +86,26 @@ The benchmark binary includes publication-oriented families for:
 - online `Query` / `Answer` / `Decode` breakdown
 - CPU-thread and DPU-count scaling
 
-Run the full flow with:
+Run the PIM scaling, tasklet, and prime sweeps with:
 
 ```bash
-./script/run_benchmarks.sh
+./script/run_pim_bench.sh
 ```
 
-Artifacts are written to the repo-root `benchmark_results/latest/`:
+Artifacts are written under the repo-root `benchmarks/pim/`:
 
-- JSON: `benchmark_results/latest/json/`
-- plots and tables: `benchmark_results/latest/plots/`
+- JSON: `benchmarks/pim/json/`
+- plots and tables: `benchmarks/pim/plots/`
 
-Useful overrides:
+For a custom database-size sweep, run the benchmark binary directly after
+building with `BUILD_BENCHMARKS=ON`:
 
 ```bash
+OMP_NUM_THREADS=32 \
 EMVP_BENCH_DB_GIBS=1,5,10,15,20,25 \
 EMVP_BENCH_SIZE_DPUS=0 \
-EMVP_BENCH_SCALE_DB_GIB=1 \
-EMVP_BENCH_THREAD_COUNTS=1,2,4,8,16,32,64 \
-EMVP_BENCH_DPU_COUNTS=32,64,128,256,509 \
-./script/run_benchmarks.sh
+./build/emvp/slsn_mvp_bench \
+  --benchmark_filter='^BM_(AnswerDbPreset|PimAnswerDbPreset(Rns)?)/'
 ```
 
 Notes:

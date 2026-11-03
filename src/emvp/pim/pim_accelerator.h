@@ -43,12 +43,6 @@ class PimContext {
   std::vector<uint32_t> AnswerPacked(const uint32_t* query_vec) const;
 
 
-  bool PackedResultMatches(const std::vector<uint32_t>& packed_result,
-                           const std::vector<uint32_t>& expected_result,
-                           size_t* mismatch_index = nullptr,
-                           uint32_t* packed_value = nullptr,
-                           uint32_t* expected_value = nullptr) const;
-
   PimAnswerTiming LastAnswerTiming() const;
   std::vector<uint32_t> RnsModuli() const;
 
