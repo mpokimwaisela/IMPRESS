@@ -1,5 +1,4 @@
-"""End-to-end encrypted search (client + server), replacing run_search_bench.sh
-and run_ms_marco_nprobe_sweep.sh.
+"""End-to-end encrypted search (client + server).
 
 Local mode (default) starts the server for each backend, uploads every dataset
 once and runs one client search per (n_probe, repeat). Remote mode

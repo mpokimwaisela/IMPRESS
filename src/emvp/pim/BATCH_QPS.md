@@ -36,14 +36,9 @@ DPU; deeper device diagnosis remains separate from this kernel.
 From the repository root with an SDK-enabled build:
 
 ```bash
-# CPU-reference suite on the rank containing the affected device.
-UPMEM_PROFILE=rankPath=/dev/dpu_rank2 script/impress.py test pim-batch-qps
-
 # Five measured repetitions on every available DPU; CSV includes QPS.
-script/impress.py run pim-batch --kernel qps
-
-# Limit the allocation or select batch sizes.
-script/impress.py run pim-batch --kernel qps --dpus 128 --batch-sizes 4,8,16
+build/bench/emvp/pim_batch_bench --kernel qps --batch-sizes 1,2,4,8,16 \
+  --repetitions 5 --db-gib 1 --l-cols 16384 --dpus 0 --out qps.csv
 
 # Direct selection, including the original failing shape.
 build/bench/emvp/pim_batch_bench --kernel qps \
@@ -52,10 +47,7 @@ build/bench/emvp/pim_batch_bench --kernel qps \
 ```
 
 For the direct reproduction, set `UPMEM_PROFILE=rankPath=/dev/dpu_rank2`
-to target that rank. Run DPU jobs serially. `run pim-batch` also accepts
-`--repetitions`, `--db-gib` and `--l-cols`; arguments after `--` go to the
-benchmark. `test pim-batch-qps` accepts `--dpus` (default 64) and `--timeout`
-(default 120 s per case). Results go to `benchmarks/results/`.
+to target that rank. Run DPU jobs serially.
 Explicit `--batch-binary PATH` overrides `--kernel` in either argument order.
 
 ## Measured throughput: 2026-09-27

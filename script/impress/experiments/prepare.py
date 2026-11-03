@@ -1,5 +1,5 @@
-"""Dataset preparation (replaces build_ogp_indexes.sh and
-build_ogp_encrypted_states.sh). Artifacts go next to each dataset in
+"""Dataset preparation: OGP indexes (BuildGPIndex) and encrypted states
+(client --mode build). Artifacts go next to each dataset in
 datasets/<name>/gp_index_ogp/; existing ones are kept unless --force."""
 import sys
 

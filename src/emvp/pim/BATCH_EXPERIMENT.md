@@ -32,17 +32,12 @@ stack frames are 240 bytes for `main` and 40 bytes for the single-dot helper.
 From the repository root, using an existing SDK-enabled CMake build:
 
 ```bash
-# Small CPU-reference tests, including every batch size from 1 through 16.
-script/impress.py test pim-batch
-
 # Synthetic performance benchmark on 128 DPUs, three measured repetitions.
-script/impress.py run pim-batch --dpus 128
+build/bench/emvp/pim_batch_bench --batch-sizes 1,2,4,8,16 --repetitions 3 \
+  --db-gib 1 --l-cols 16384 --dpus 128 --out fused_128dpu.csv
 ```
 
-The runner otherwise defaults to all available DPUs; `--batch-sizes`,
-`--repetitions`, `--db-gib` and `--l-cols` override its defaults. Arguments
-after `--` are passed to the benchmark; use
-`build/bench/emvp/pim_batch_bench --help` for shape and diagnostic flags.
+Use `build/bench/emvp/pim_batch_bench --help` for shape and diagnostic flags.
 Run DPU benchmarks serially to avoid allocation conflicts and contention.
 
 The correctness suite covers random and edge-heavy inputs, odd dimensions,

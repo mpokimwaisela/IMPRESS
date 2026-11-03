@@ -6,17 +6,9 @@
 **/benchmarks/
 !benchmarks/
 benchmarks/*
+!benchmarks/plots/
 !benchmarks/results/
 benchmarks/results/*
-!benchmarks/results/search/
-benchmarks/results/search/*
-!benchmarks/results/search/legacy/
-!benchmarks/plots/
-benchmarks/plots/*
-!benchmarks/plots/.gitkeep
-!benchmarks/plots/approximations/
-!benchmarks/plots/approximations/*.pdf
-!benchmarks/plots/approximations/*.png
-!benchmarks/plots/approximations/*.csv
+!benchmarks/results/old_data/
 
 __pycache__/

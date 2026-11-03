@@ -115,7 +115,7 @@ def plot_emvp_comp(ax: plt.Axes, doc_labels: list[str],
         offset = (vi - (n_variants - 1) / 2.0) * slot_width
         finite = [h - y_floor if math.isfinite(h) else math.nan for h in heights]
         if hatch is not None:
-            # Two-layer technique (see latency_vs_docs.py): fill + white
+            # Two-layer technique (see speedup_breakdown.py): fill + white
             # hatch with no outline, then a transparent layer with black edge.
             ax.bar(x + offset, finite, bar_width, bottom=y_floor, color=color,
                    hatch=hatch, edgecolor="white", linewidth=0)

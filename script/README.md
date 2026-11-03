@@ -1,14 +1,10 @@
 # Scripts
 
-Everything runs through one command, `script/impress.py` (Python 3, stdlib
-only; figures need matplotlib/numpy/pandas).
-
 ```
 script/
-├── impress.py            entry point
-├── impress/              build variants, run records, experiments
-├── plots/                one script per figure (read results, write figures)
-└── diagnostics/pim/      one-off PIM kernel investigations (see its README)
+├── impress.py     build, prepare datasets, run search, plot, test
+├── impress/       its implementation
+└── plots/         the four paper figures
 ```
 
 ## Commands
@@ -16,22 +12,16 @@ script/
 ```sh
 script/impress.py build [default|bench|fflas|gp-ann]   # CMake variants under build/
 script/impress.py prepare indexes|states|all [--datasets tripclick,ms_marco] [--force]
-
-script/impress.py run search        [--backend cpu|pim|both] [--datasets ...] [--queries N]
-                                    [--n-probe 1,2,4,8,16] [--repeats N]
-script/impress.py run pim-eval      [--groups scaling,tasklet,prime] [--dpu-counts ...]
-script/impress.py run concurrency   [--components cpu,pim] [--db-gibs 1,5,10,15,20]
-script/impress.py run approximation [--datasets ...] [--queries N] [--probes ...]
-script/impress.py run pim-batch     [--kernel batch|qps] [--batch-sizes ...] [-- extra args]
-
-script/impress.py plot <figure>... [--run latest|<run-id>|<dir>] [-- extra args]
-script/impress.py plot all
-script/impress.py test [core] [pim-batch] [pim-batch-qps]
+script/impress.py run search [--backend cpu|pim|both] [--datasets ...] [--queries N]
+                             [--n-probe 1,2,4,8,16] [--repeats N]
+script/impress.py serve --backend cpu|pim          # server for a remote `run search --host <ip>`
+script/impress.py plot roofline|speedup-breakdown|emvp-comp|mrr-vs-latency|all
+script/impress.py test                              # C++ correctness tests
 script/impress.py results [experiment]
 ```
 
-Every command takes `--help`. Arguments after a bare `--` go to the
-underlying figure script or benchmark binary.
+Every command takes `--help`; arguments after a bare `--` go to the figure
+script.
 
 **Search across two machines.** On the server machine run
 `script/impress.py serve --backend pim --datasets tripclick`, then on the
@@ -40,24 +30,16 @@ Without `--host`, `run search` starts and stops a local server itself.
 
 ## Where things go
 
-- **Results:** `benchmarks/results/<experiment>/<run-id>/`, with a
-  `manifest.json` recording the git commit and dirty state, command line,
-  parameters, host, relevant environment variables, the sha256 of every binary
-  used, and the run status. `benchmarks/results/<experiment>/latest` points at
-  the newest successful run. `legacy*` runs hold data from the earlier shell
-  runners; `old_data/` holds the hand-collected paper data.
-- **Figures:** `benchmarks/plots/`. `plot` reads the `latest` run unless
-  `--run` names another.
-- **Builds:** `build/` (client/server), `build/bench` (benchmarks and PIM
-  experiments), `build/fflas`, and `build/gp-ann/{l2,mips}`. Benchmarks never
-  reconfigure the production `build/`.
+- **Search and test results:** `benchmarks/results/<experiment>/<run-id>/`
+  with `client.csv`/`server.csv`, logs, and a `manifest.json` (git commit,
+  arguments, environment, binary sha256, status); `latest` points at the
+  newest successful run. Not tracked by git.
+- **Paper data:** `benchmarks/results/old_data/*.csv` (tracked).
+- **Paper figures:** `benchmarks/plots/` (tracked):
 
-## Figures
-
-| Figure | Reads |
-|---|---|
-| `pim-eval` | `run pim-eval` |
-| `db-scaling`, `concurrency`, `pim-batch-cpu` | `run concurrency` |
-| `approximation` | `run approximation` |
-| `ms-marco-mrr-latency` | `run approximation` + `run search` (ms_marco, several `--n-probe`) |
-| `comp-gpu`, `emvp-comp`, `latency-vs-docs`, `mrr-vs-latency`, `roofline` | `benchmarks/results/old_data/` |
+| Figure | Script | Output |
+|---|---|---|
+| `roofline` | `plots/roofline.py` | `combined_execution_roofline.{pdf,png}` |
+| `speedup-breakdown` | `plots/speedup_breakdown.py` | `deep1b_speedup_breakdown.{pdf,png}` |
+| `emvp-comp` | `plots/emvp_comp.py` | `emvp_comp.{pdf,png}` |
+| `mrr-vs-latency` | `plots/mrr_vs_latency.py` | `mrr_vs_latency.{pdf,png}` |

@@ -4,7 +4,7 @@ Every experiment run writes to benchmarks/results/<experiment>/<run-id>/ with a
 manifest.json (git commit and dirty state, command line, parameters, host,
 relevant environment, sha256 of the binaries used, start/finish time and
 status). benchmarks/results/<experiment>/latest points at the newest run that
-finished successfully; plots read from it by default.
+finished successfully.
 """
 import datetime as dt
 import hashlib

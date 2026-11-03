@@ -106,7 +106,7 @@ perf_gops = ops / (emvp_ms / 1000.0) / 1e9
 # -------- figure --------
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7, 3.2))
 
-# shared palette (matches latency_vs_docs.py)
+# shared palette (matches speedup_breakdown.py)
 prep_color    = "#f4a261"
 compute_color = "#2e86ab"
 decode_color  = "#8ac926"
