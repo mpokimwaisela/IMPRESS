@@ -1,5 +1,21 @@
 # IMPRESS
 
+## Build
+
+```sh
+git clone --recursive <repo>     # or, in an existing clone: make submodules
+make                             # client/server/tools -> build/
+make fflas                       # same, with the fflas-ffpack MatVec baseline -> build/fflas
+make gp-ann                      # BuildGPIndex (L2 + MIPS) -> build/gp-ann/{l2,mips}
+```
+
+- `make fflas` needs the system `fflas-ffpack` and `givaro` packages
+  (`apt install fflas-ffpack libgivaro-dev`).
+- `third_party/gp-ann` is the unmodified upstream
+  [gp-ann](https://github.com/larsgottesbueren/gp-ann) submodule. IMPRESS's
+  index builder lives in `tools/gp_index/` and compiles against it.
+  `script/build_ogp_indexes.sh` builds it automatically if it is missing.
+
 ## Evaluation Parameters
 
 The IMPRESS evaluation uses the chunked EMVP construction at 128-bit security

@@ -52,6 +52,20 @@ if (OpenMP_CXX_FOUND)
   target_link_libraries(emvp_core PUBLIC OpenMP::OpenMP_CXX)
 endif()
 
+# Optional fflas-ffpack MatVec baseline (system fflas-ffpack + givaro via
+# pkg-config). `make fflas` builds this variant into build/fflas.
+option(ENABLE_FFLAS "Use fflas-ffpack for MatVecProduct (slower baseline)" OFF)
+if (ENABLE_FFLAS)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(FFLAS REQUIRED fflas-ffpack)
+  target_sources(emvp_core PRIVATE src/mvp/mvp_fflas.cpp)
+  target_compile_definitions(emvp_core PRIVATE HAVE_FFLAS)
+  target_include_directories(emvp_core PRIVATE ${FFLAS_INCLUDE_DIRS})
+  target_compile_options(emvp_core PRIVATE ${FFLAS_CFLAGS_OTHER})
+  target_link_libraries(emvp_core PUBLIC ${FFLAS_LINK_LIBRARIES})
+  message(STATUS "fflas-ffpack ${FFLAS_VERSION} enabled for MatVecProduct")
+endif()
+
 # Helper macro to reduce DPU kernel boilerplate.
 # Usage: add_dpu_kernel(<target> <source> [flags...])
 # The output binary is named after the target: <target_name>.bin

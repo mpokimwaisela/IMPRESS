@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="${ROOT:-/home/ubuntu/mpoki}"
-DATASETS_DIR="${DATASETS_DIR:-${ROOT}/IMPRESS/datasets}"
-BUILD_GP_INDEX_L2="${BUILD_GP_INDEX_L2:-${ROOT}/gp-ann/release_l2/BuildGPIndex}"
-BUILD_GP_INDEX_MIPS="${BUILD_GP_INDEX_MIPS:-${ROOT}/gp-ann/release_mips/BuildGPIndex}"
+ROOT_DIR="${ROOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+DATASETS_DIR="${DATASETS_DIR:-${ROOT_DIR}/datasets}"
+BUILD_GP_INDEX_L2="${BUILD_GP_INDEX_L2:-${ROOT_DIR}/build/gp-ann/l2/BuildGPIndex}"
+BUILD_GP_INDEX_MIPS="${BUILD_GP_INDEX_MIPS:-${ROOT_DIR}/build/gp-ann/mips/BuildGPIndex}"
 AUTO_BUILD_GP_INDEX="${AUTO_BUILD_GP_INDEX:-1}"
 
 MODE="${MODE:-strong}"
@@ -27,15 +27,12 @@ ensure_build_gp_index() {
     return 1
   fi
 
-  if [[ "${distance_mode}" == "l2" ]]; then
-    build_dir="${ROOT}/gp-ann/release_l2"
-    echo "[build-bin] Building L2 BuildGPIndex at ${binary_path}"
-    cmake -S "${ROOT}/gp-ann" -B "${build_dir}" -DCMAKE_BUILD_TYPE=Release -DMIPS_DISTANCE=OFF
-  else
-    build_dir="${ROOT}/gp-ann/release_mips"
-    echo "[build-bin] Building MIPS BuildGPIndex at ${binary_path}"
-    cmake -S "${ROOT}/gp-ann" -B "${build_dir}" -DCMAKE_BUILD_TYPE=Release -DMIPS_DISTANCE=ON
-  fi
+  local mips=OFF
+  [[ "${distance_mode}" == "mips" ]] && mips=ON
+  build_dir="${ROOT_DIR}/build/gp-ann/${distance_mode}"
+  echo "[build-bin] Building ${distance_mode} BuildGPIndex at ${binary_path}"
+  cmake -S "${ROOT_DIR}/tools/gp_index" -B "${build_dir}" \
+    -DCMAKE_BUILD_TYPE=Release -DMIPS_DISTANCE="${mips}"
 
   cmake --build "${build_dir}" --target BuildGPIndex -j
 

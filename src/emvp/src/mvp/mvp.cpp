@@ -55,6 +55,12 @@ void MaterializeBlockRowMajorNoMask(const uint32_t* input,
     }
 }
 
+#ifdef HAVE_FFLAS
+// mvp_fflas.cpp; returns false when p is outside fflas's supported range.
+bool MatVecFFlas(const uint32_t* mat, const uint32_t* vec, uint32_t* result,
+                 uint32_t rows, uint32_t cols, uint32_t p);
+#endif
+
 namespace {
 
 // Decode-side transpose product: result[blk][col] = sum_i mat[blk*b+i][col] *
@@ -242,6 +248,12 @@ void MatVecProduct(
         std::memset(result, 0, sizeof(uint32_t) * static_cast<size_t>(rows));
         return;
     }
+
+#ifdef HAVE_FFLAS
+    if (MatVecFFlas(mat, vec, result, rows, cols, p)) {
+        return;
+    }
+#endif
 
     for (uint32_t row = 0; row < rows; ++row) {
         const uint32_t* row_ptr =
