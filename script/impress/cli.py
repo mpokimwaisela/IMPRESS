@@ -88,7 +88,7 @@ def build_parser():
                            description=pim_eval.__doc__)
     pim_eval.add_arguments(p)
     p.set_defaults(func=pim_eval.run_experiment)
-    p = run_sub.add_parser("cpu-threads", help="CPU Answer at 1-32 threads vs PIM",
+    p = run_sub.add_parser("cpu-threads", help="CPU Answer at 1-64 threads vs PIM",
                            description=cpu_threads.__doc__,
                            formatter_class=argparse.RawDescriptionHelpFormatter)
     cpu_threads.add_arguments(p)

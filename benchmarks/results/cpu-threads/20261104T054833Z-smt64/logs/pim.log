@@ -1,0 +1,93 @@
+2026-11-04T06:00:28+00:00
+Running /home/ubuntu/mpoki/IMPRESS/build/bench/emvp/slsn_mvp_bench
+Run on (64 X 3200 MHz CPU s)
+CPU Caches:
+  L1 Data 32 KiB (x32)
+  L1 Instruction 32 KiB (x32)
+  L2 Unified 1024 KiB (x32)
+  L3 Unified 22528 KiB (x2)
+Load Average: 5.85, 2.69, 2.47
+***WARNING*** CPU scaling is enabled, the benchmark real time measurements may be noisy and will incur extra overhead.
+--------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations UserCounters...
+--------------------------------------------------------------------------------------------------------------------
+BM_PimAnswerDbPreset/m_rows:16384/l_cols:16384_mean         25272337 ns       308208 ns            3 d2h_result_ms=0.647774 db_gib=1 db_mb=1.024k encoded_gib=1.26892 encoded_mb=1.29937k h2d_query_ms=2.19565 kernel_ms=22.2203 l_cols=16.384k m_rows=16.384k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0199809 query_kib=81.2109 response_mb=3.375 result_reconstruct_ms=0 s_blocks=54 transfer_ms=3.00807 unpack_ms=0.144669
+BM_PimAnswerDbPreset/m_rows:16384/l_cols:16384_median       25122249 ns       318714 ns            3 d2h_result_ms=0.618012 db_gib=1 db_mb=1.024k encoded_gib=1.26892 encoded_mb=1.29937k h2d_query_ms=2.0676 kernel_ms=22.2204 l_cols=16.384k m_rows=16.384k n_cols=20.79k nr_dpus=509 pack_query_ms=0.017681 query_kib=81.2109 response_mb=3.375 result_reconstruct_ms=0 s_blocks=54 transfer_ms=2.85424 unpack_ms=0.14288
+BM_PimAnswerDbPreset/m_rows:16384/l_cols:16384_stddev         378507 ns        18646 ns            3 d2h_result_ms=0.0790041 db_gib=0 db_mb=0 encoded_gib=0 encoded_mb=0 h2d_query_ms=0.291421 kernel_ms=2.97677m l_cols=0 m_rows=0 n_cols=0 nr_dpus=0 pack_query_ms=5.02528m query_kib=0 response_mb=0 result_reconstruct_ms=0 s_blocks=0 transfer_ms=0.372296 unpack_ms=3.27094m
+BM_PimAnswerDbPreset/m_rows:16384/l_cols:16384_cv               1.50 %          6.05 %             3 d2h_result_ms=12.20% db_gib=0.00% db_mb=0.00% encoded_gib=0.00% encoded_mb=0.00% h2d_query_ms=13.27% kernel_ms=0.01% l_cols=0.00% m_rows=0.00% n_cols=0.00% nr_dpus=0.00% pack_query_ms=25.15% query_kib=0.00% response_mb=0.00% result_reconstruct_ms=-nan% s_blocks=0.00% transfer_ms=12.38% unpack_ms=2.26%
+BM_PimAnswerDbPreset/m_rows:81920/l_cols:16384_mean        111886511 ns       678311 ns            3 d2h_result_ms=2.63212 db_gib=5 db_mb=5.12k encoded_gib=6.3446 encoded_mb=6.49688k h2d_query_ms=2.51427 kernel_ms=106.173 l_cols=16.384k m_rows=81.92k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0199124 query_kib=81.2109 response_mb=16.875 result_reconstruct_ms=0 s_blocks=54 transfer_ms=5.66321 unpack_ms=0.496905
+BM_PimAnswerDbPreset/m_rows:81920/l_cols:16384_median      111790875 ns       688024 ns            3 d2h_result_ms=2.56136 db_gib=5 db_mb=5.12k encoded_gib=6.3446 encoded_mb=6.49688k h2d_query_ms=2.47731 kernel_ms=106.171 l_cols=16.384k m_rows=81.92k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0198573 query_kib=81.2109 response_mb=16.875 result_reconstruct_ms=0 s_blocks=54 transfer_ms=5.56124 unpack_ms=0.502713
+BM_PimAnswerDbPreset/m_rows:81920/l_cols:16384_stddev         215890 ns        17674 ns            3 d2h_result_ms=0.159749 db_gib=0 db_mb=0 encoded_gib=0 encoded_mb=0 h2d_query_ms=0.0698891 kernel_ms=4.21174m l_cols=0 m_rows=0 n_cols=0 nr_dpus=0 pack_query_ms=305.166u query_kib=0 response_mb=0 result_reconstruct_ms=0 s_blocks=0 transfer_ms=0.218057 unpack_ms=0.0111747
+BM_PimAnswerDbPreset/m_rows:81920/l_cols:16384_cv               0.19 %          2.61 %             3 d2h_result_ms=6.07% db_gib=0.00% db_mb=0.00% encoded_gib=0.00% encoded_mb=0.00% h2d_query_ms=2.78% kernel_ms=0.00% l_cols=0.00% m_rows=0.00% n_cols=0.00% nr_dpus=0.00% pack_query_ms=1.53% query_kib=0.00% response_mb=0.00% result_reconstruct_ms=-nan% s_blocks=0.00% transfer_ms=3.85% unpack_ms=2.25%
+BM_PimAnswerDbPreset/m_rows:163840/l_cols:16384_mean       220341577 ns      1393927 ns            3 d2h_result_ms=5.07351 db_gib=10 db_mb=10.24k encoded_gib=12.6892 encoded_mb=12.9938k h2d_query_ms=2.5028 kernel_ms=211.497 l_cols=16.384k m_rows=163.84k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0228548 query_kib=81.2109 response_mb=33.75 result_reconstruct_ms=0 s_blocks=54 transfer_ms=8.78485 unpack_ms=1.18569
+BM_PimAnswerDbPreset/m_rows:163840/l_cols:16384_median     220182238 ns      1385699 ns            3 d2h_result_ms=4.94441 db_gib=10 db_mb=10.24k encoded_gib=12.6892 encoded_mb=12.9938k h2d_query_ms=2.48183 kernel_ms=211.497 l_cols=16.384k m_rows=163.84k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0228631 query_kib=81.2109 response_mb=33.75 result_reconstruct_ms=0 s_blocks=54 transfer_ms=8.62553 unpack_ms=1.1812
+BM_PimAnswerDbPreset/m_rows:163840/l_cols:16384_stddev        381317 ns        15571 ns            3 d2h_result_ms=0.305801 db_gib=0 db_mb=0 encoded_gib=0 encoded_mb=0 h2d_query_ms=0.0635096 kernel_ms=1.78223m l_cols=0 m_rows=0 n_cols=0 nr_dpus=0 pack_query_ms=342.54u query_kib=0 response_mb=0 result_reconstruct_ms=0 s_blocks=0 transfer_ms=0.380187 unpack_ms=0.0118096
+BM_PimAnswerDbPreset/m_rows:163840/l_cols:16384_cv              0.17 %          1.12 %             3 d2h_result_ms=6.03% db_gib=0.00% db_mb=0.00% encoded_gib=0.00% encoded_mb=0.00% h2d_query_ms=2.54% kernel_ms=0.00% l_cols=0.00% m_rows=0.00% n_cols=0.00% nr_dpus=0.00% pack_query_ms=1.50% query_kib=0.00% response_mb=0.00% result_reconstruct_ms=-nan% s_blocks=0.00% transfer_ms=4.33% unpack_ms=1.00%
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 16384 x 20790 = 340623360 elems
+[RNS] size: native(u32)=1299.38 MiB  rns(6 bytes/elem)=1949.06 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 4.84 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 16384 x 20790 = 340623360 elems
+[RNS] size: native(u32)=1299.38 MiB  rns(6 bytes/elem)=1949.06 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 4.84 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 16384 x 20790 = 340623360 elems
+[RNS] size: native(u32)=1299.38 MiB  rns(6 bytes/elem)=1949.06 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 4.84 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 16384 x 20790 = 340623360 elems
+[RNS] size: native(u32)=1299.38 MiB  rns(6 bytes/elem)=1949.06 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 4.84 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 16384 x 20790 = 340623360 elems
+[RNS] size: native(u32)=1299.38 MiB  rns(6 bytes/elem)=1949.06 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 4.84 MiB across 509 DPUs
+BM_PimAnswerDbPresetRns/m_rows:16384/l_cols:16384_mean      46383584 ns      3337359 ns            3 d2h_result_ms=0.989775 db_gib=1 db_mb=1.024k encoded_gib=1.26892 encoded_mb=1.29937k h2d_query_ms=3.72507 kernel_ms=38.417 l_cols=16.384k m_rows=16.384k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0822391 query_kib=81.2109 response_mb=3.375 result_reconstruct_ms=3.13507 s_blocks=54 transfer_ms=4.79708 unpack_ms=0
+BM_PimAnswerDbPresetRns/m_rows:16384/l_cols:16384_median    46342023 ns      3365432 ns            3 d2h_result_ms=0.980513 db_gib=1 db_mb=1.024k encoded_gib=1.26892 encoded_mb=1.29937k h2d_query_ms=3.67349 kernel_ms=38.4192 l_cols=16.384k m_rows=16.384k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0839988 query_kib=81.2109 response_mb=3.375 result_reconstruct_ms=3.13997 s_blocks=54 transfer_ms=4.738 unpack_ms=0
+BM_PimAnswerDbPresetRns/m_rows:16384/l_cols:16384_stddev      187046 ns        55938 ns            3 d2h_result_ms=0.0447817 db_gib=0 db_mb=0 encoded_gib=0 encoded_mb=0 h2d_query_ms=0.119137 kernel_ms=4.72058m l_cols=0 m_rows=0 n_cols=0 nr_dpus=0 pack_query_ms=3.88635m query_kib=0 response_mb=0 result_reconstruct_ms=0.0101589 s_blocks=0 transfer_ms=0.166153 unpack_ms=0
+BM_PimAnswerDbPresetRns/m_rows:16384/l_cols:16384_cv            0.40 %          1.68 %             3 d2h_result_ms=4.52% db_gib=0.00% db_mb=0.00% encoded_gib=0.00% encoded_mb=0.00% h2d_query_ms=3.20% kernel_ms=0.01% l_cols=0.00% m_rows=0.00% n_cols=0.00% nr_dpus=0.00% pack_query_ms=4.73% query_kib=0.00% response_mb=0.00% result_reconstruct_ms=0.32% s_blocks=0.00% transfer_ms=3.46% unpack_ms=-nan%
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 81920 x 20790 = 1703116800 elems
+[RNS] size: native(u32)=6496.88 MiB  rns(6 bytes/elem)=9745.31 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 20.35 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 81920 x 20790 = 1703116800 elems
+[RNS] size: native(u32)=6496.88 MiB  rns(6 bytes/elem)=9745.31 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 20.35 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 81920 x 20790 = 1703116800 elems
+[RNS] size: native(u32)=6496.88 MiB  rns(6 bytes/elem)=9745.31 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 20.35 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 81920 x 20790 = 1703116800 elems
+[RNS] size: native(u32)=6496.88 MiB  rns(6 bytes/elem)=9745.31 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 20.35 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 81920 x 20790 = 1703116800 elems
+[RNS] size: native(u32)=6496.88 MiB  rns(6 bytes/elem)=9745.31 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 20.35 MiB across 509 DPUs
+BM_PimAnswerDbPresetRns/m_rows:81920/l_cols:16384_mean     179661874 ns     10505970 ns            3 d2h_result_ms=3.57254 db_gib=5 db_mb=5.12k encoded_gib=6.3446 encoded_mb=6.49688k h2d_query_ms=3.06583 kernel_ms=159.945 l_cols=16.384k m_rows=81.92k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0772765 query_kib=81.2109 response_mb=16.875 result_reconstruct_ms=12.9712 s_blocks=54 transfer_ms=6.71564 unpack_ms=0
+BM_PimAnswerDbPresetRns/m_rows:81920/l_cols:16384_median   179703433 ns      9469094 ns            3 d2h_result_ms=3.55673 db_gib=5 db_mb=5.12k encoded_gib=6.3446 encoded_mb=6.49688k h2d_query_ms=3.09256 kernel_ms=159.945 l_cols=16.384k m_rows=81.92k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0765188 query_kib=81.2109 response_mb=16.875 result_reconstruct_ms=12.9396 s_blocks=54 transfer_ms=6.73626 unpack_ms=0
+BM_PimAnswerDbPresetRns/m_rows:81920/l_cols:16384_stddev      181668 ns      1854624 ns            3 d2h_result_ms=0.0501074 db_gib=0 db_mb=0 encoded_gib=0 encoded_mb=0 h2d_query_ms=0.0510401 kernel_ms=3.18686m l_cols=0 m_rows=0 n_cols=0 nr_dpus=0 pack_query_ms=3.97962m query_kib=0 response_mb=0 result_reconstruct_ms=0.103529 s_blocks=0 transfer_ms=0.0941007 unpack_ms=0
+BM_PimAnswerDbPresetRns/m_rows:81920/l_cols:16384_cv            0.10 %         17.65 %             3 d2h_result_ms=1.40% db_gib=0.00% db_mb=0.00% encoded_gib=0.00% encoded_mb=0.00% h2d_query_ms=1.66% kernel_ms=0.00% l_cols=0.00% m_rows=0.00% n_cols=0.00% nr_dpus=0.00% pack_query_ms=5.15% query_kib=0.00% response_mb=0.00% result_reconstruct_ms=0.80% s_blocks=0.00% transfer_ms=1.40% unpack_ms=-nan%
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 163840 x 20790 = 3406233600 elems
+[RNS] size: native(u32)=12993.75 MiB  rns(6 bytes/elem)=19490.62 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 39.73 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 163840 x 20790 = 3406233600 elems
+[RNS] size: native(u32)=12993.75 MiB  rns(6 bytes/elem)=19490.62 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 39.73 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 163840 x 20790 = 3406233600 elems
+[RNS] size: native(u32)=12993.75 MiB  rns(6 bytes/elem)=19490.62 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 39.73 MiB across 509 DPUs
+[RNS] p=65537 b=385 moduli=6: 255 254 253 251 247 241
+[RNS] encoded matrix: 163840 x 20790 = 3406233600 elems
+[RNS] size: native(u32)=12993.75 MiB  rns(6 bytes/elem)=19490.62 MiB  expansion=1.50x
+[RNS] per-DPU matrix (with padding): 39.73 MiB across 509 DPUs
+BM_PimAnswerDbPresetRns/m_rows:163840/l_cols:16384_mean    344252899 ns     20604261 ns            3 d2h_result_ms=7.62843 db_gib=10 db_mb=10.24k encoded_gib=12.6892 encoded_mb=12.9938k h2d_query_ms=2.10956 kernel_ms=311.817 l_cols=16.384k m_rows=163.84k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0807159 query_kib=81.2109 response_mb=33.75 result_reconstruct_ms=22.5553 s_blocks=54 transfer_ms=9.81871 unpack_ms=0
+BM_PimAnswerDbPresetRns/m_rows:163840/l_cols:16384_median  344255349 ns     22543080 ns            3 d2h_result_ms=7.61017 db_gib=10 db_mb=10.24k encoded_gib=12.6892 encoded_mb=12.9938k h2d_query_ms=2.05202 kernel_ms=311.811 l_cols=16.384k m_rows=163.84k n_cols=20.79k nr_dpus=509 pack_query_ms=0.0808725 query_kib=81.2109 response_mb=33.75 result_reconstruct_ms=22.4219 s_blocks=54 transfer_ms=9.92856 unpack_ms=0
+BM_PimAnswerDbPresetRns/m_rows:163840/l_cols:16384_stddev     147530 ns      3495034 ns            3 d2h_result_ms=0.181322 db_gib=0 db_mb=0 encoded_gib=0 encoded_mb=0 h2d_query_ms=0.109101 kernel_ms=0.0108644 l_cols=0 m_rows=0 n_cols=0 nr_dpus=0 pack_query_ms=2.36384m query_kib=0 response_mb=0 result_reconstruct_ms=0.365497 s_blocks=0 transfer_ms=0.210071 unpack_ms=0
+BM_PimAnswerDbPresetRns/m_rows:163840/l_cols:16384_cv           0.04 %         16.96 %             3 d2h_result_ms=2.38% db_gib=0.00% db_mb=0.00% encoded_gib=0.00% encoded_mb=0.00% h2d_query_ms=5.17% kernel_ms=0.00% l_cols=0.00% m_rows=0.00% n_cols=0.00% nr_dpus=0.00% pack_query_ms=2.93% query_kib=0.00% response_mb=0.00% result_reconstruct_ms=1.62% s_blocks=0.00% transfer_ms=2.14% unpack_ms=-nan%

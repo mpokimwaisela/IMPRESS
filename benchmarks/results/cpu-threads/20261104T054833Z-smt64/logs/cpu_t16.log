@@ -1,0 +1,25 @@
+2026-11-04T05:54:57+00:00
+Running /home/ubuntu/mpoki/IMPRESS/build/bench/emvp/slsn_mvp_bench
+Run on (64 X 3200 MHz CPU s)
+CPU Caches:
+  L1 Data 32 KiB (x32)
+  L1 Instruction 32 KiB (x32)
+  L2 Unified 1024 KiB (x32)
+  L3 Unified 22528 KiB (x2)
+Load Average: 1.27, 1.39, 2.22
+***WARNING*** CPU scaling is enabled, the benchmark real time measurements may be noisy and will incur extra overhead.
+--------------------------------------------------------------------------------------------------------------
+Benchmark                                                    Time             CPU   Iterations UserCounters...
+--------------------------------------------------------------------------------------------------------------
+BM_AnswerDbPreset/m_rows:16384/l_cols:16384_mean      36601729 ns     36575188 ns            3 db_gib=1 db_mb=1.024k encoded_gib=1.26892 encoded_mb=1.29937k l_cols=16.384k m_rows=16.384k n_cols=20.79k query_kib=81.2109 response_mb=3.375 s_blocks=54
+BM_AnswerDbPreset/m_rows:16384/l_cols:16384_median    36600793 ns     36583988 ns            3 db_gib=1 db_mb=1.024k encoded_gib=1.26892 encoded_mb=1.29937k l_cols=16.384k m_rows=16.384k n_cols=20.79k query_kib=81.2109 response_mb=3.375 s_blocks=54
+BM_AnswerDbPreset/m_rows:16384/l_cols:16384_stddev        6637 ns        30471 ns            3 db_gib=0 db_mb=0 encoded_gib=0 encoded_mb=0 l_cols=0 m_rows=0 n_cols=0 query_kib=0 response_mb=0 s_blocks=0
+BM_AnswerDbPreset/m_rows:16384/l_cols:16384_cv            0.02 %          0.08 %             3 db_gib=0.00% db_mb=0.00% encoded_gib=0.00% encoded_mb=0.00% l_cols=0.00% m_rows=0.00% n_cols=0.00% query_kib=0.00% response_mb=0.00% s_blocks=0.00%
+BM_AnswerDbPreset/m_rows:81920/l_cols:16384_mean     184387693 ns    183536165 ns            3 db_gib=5 db_mb=5.12k encoded_gib=6.3446 encoded_mb=6.49688k l_cols=16.384k m_rows=81.92k n_cols=20.79k query_kib=81.2109 response_mb=16.875 s_blocks=54
+BM_AnswerDbPreset/m_rows:81920/l_cols:16384_median   183975316 ns    183124332 ns            3 db_gib=5 db_mb=5.12k encoded_gib=6.3446 encoded_mb=6.49688k l_cols=16.384k m_rows=81.92k n_cols=20.79k query_kib=81.2109 response_mb=16.875 s_blocks=54
+BM_AnswerDbPreset/m_rows:81920/l_cols:16384_stddev      877094 ns      1658425 ns            3 db_gib=0 db_mb=0 encoded_gib=0 encoded_mb=0 l_cols=0 m_rows=0 n_cols=0 query_kib=0 response_mb=0 s_blocks=0
+BM_AnswerDbPreset/m_rows:81920/l_cols:16384_cv            0.48 %          0.90 %             3 db_gib=0.00% db_mb=0.00% encoded_gib=0.00% encoded_mb=0.00% l_cols=0.00% m_rows=0.00% n_cols=0.00% query_kib=0.00% response_mb=0.00% s_blocks=0.00%
+BM_AnswerDbPreset/m_rows:163840/l_cols:16384_mean    384947108 ns    381366542 ns            3 db_gib=10 db_mb=10.24k encoded_gib=12.6892 encoded_mb=12.9938k l_cols=16.384k m_rows=163.84k n_cols=20.79k query_kib=81.2109 response_mb=33.75 s_blocks=54
+BM_AnswerDbPreset/m_rows:163840/l_cols:16384_median  384192489 ns    380271372 ns            3 db_gib=10 db_mb=10.24k encoded_gib=12.6892 encoded_mb=12.9938k l_cols=16.384k m_rows=163.84k n_cols=20.79k query_kib=81.2109 response_mb=33.75 s_blocks=54
+BM_AnswerDbPreset/m_rows:163840/l_cols:16384_stddev    1985939 ns      2157665 ns            3 db_gib=0 db_mb=0 encoded_gib=0 encoded_mb=0 l_cols=0 m_rows=0 n_cols=0 query_kib=0 response_mb=0 s_blocks=0
+BM_AnswerDbPreset/m_rows:163840/l_cols:16384_cv           0.52 %          0.57 %             3 db_gib=0.00% db_mb=0.00% encoded_gib=0.00% encoded_mb=0.00% l_cols=0.00% m_rows=0.00% n_cols=0.00% query_kib=0.00% response_mb=0.00% s_blocks=0.00%

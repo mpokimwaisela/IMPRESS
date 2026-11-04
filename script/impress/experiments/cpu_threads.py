@@ -1,4 +1,4 @@
-"""EMVP Answer time on the CPU at 1-32 OpenMP threads vs PIM (all DPUs).
+"""EMVP Answer time on the CPU at 1-64 OpenMP threads vs PIM (all DPUs).
 
 Runs slsn_mvp_bench's BM_AnswerDbPreset once per thread count
 (OMP_NUM_THREADS) and BM_PimAnswerDbPreset{,Rns} once, on the same synthetic
@@ -12,7 +12,8 @@ from .gbench import run_gbench
 
 def add_arguments(p):
     p.add_argument("--db-gibs", default="1,5,10", help="plaintext database sizes (GiB)")
-    p.add_argument("--threads", default="1,2,4,8,16,32", help="CPU OpenMP thread counts")
+    p.add_argument("--threads", default="1,2,4,8,16,32,64",
+                   help="CPU OpenMP thread counts (above the core count = SMT)")
     p.add_argument("--pim-kernels", default="fermat,rns", help="fermat and/or rns")
     p.add_argument("--dpus", type=int, default=0, help="0 = all available DPUs")
     p.add_argument("--repetitions", type=int, default=3)

@@ -46,6 +46,9 @@ def main():
     parser.add_argument("--run", type=Path, default=latest("cpu-threads"))
     args = parser.parse_args()
     run = args.run.resolve()
+    # Logical CPUs of the machine that ran it; 2-way SMT -> half are cores.
+    logical = json.loads((run / "manifest.json").read_text())["host"]["cpus"]
+    physical_cores = logical // 2
 
     cpu = {}  # db -> {threads: ms}
     for f in run.glob("cpu_t*.json"):
@@ -74,15 +77,18 @@ def main():
         # How the best CPU point compares with PIM_FERMAT.
         fermat = pim.get((PIM_KERNELS[0][0], db))
         if fermat:
-            ratio = cpu[db][threads[-1]] / fermat[0]
+            best_t = min(threads, key=lambda t: cpu[db][t])
+            ratio = cpu[db][best_t] / fermat[0]
             ax.text(0.97, 0.95,
                     rf"PIM$_\mathrm{{FERMAT}}$ {ratio:.2f}× faster" "\n"
-                    f"than {threads[-1]} CPU threads",
+                    f"than best CPU ({best_t} threads)",
                     transform=ax.transAxes, ha="right", va="top", fontsize=6.5)
         ax.set_xscale("log", base=2)
         ax.xaxis.set_major_locator(FixedLocator(threads_all))
         ax.xaxis.set_minor_locator(NullLocator())
-        ax.set_xticklabels([str(t) for t in threads_all])
+        # Thread counts beyond the physical cores run on hyperthreads.
+        ax.set_xticklabels([f"{t}\n(SMT)" if t > physical_cores else str(t)
+                            for t in threads_all])
         ax.set_xlim(threads_all[0] / 1.3, threads_all[-1] * 1.3)
         ax.set_yscale("log")
         ax.set_xlabel("CPU threads")

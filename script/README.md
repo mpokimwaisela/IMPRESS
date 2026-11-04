@@ -15,7 +15,7 @@ script/impress.py prepare indexes|states|all [--datasets tripclick,ms_marco] [--
 script/impress.py run search [--backend cpu|pim|both] [--datasets ...] [--queries N]
                              [--n-probe 1,2,4,8,16] [--repeats N]
 script/impress.py run pim-eval [--dpu-counts 64,128,256,509] [--tasklets 1,2,4,8,12,16]
-script/impress.py run cpu-threads [--db-gibs 1,5,10] [--threads 1,2,4,8,16,32]
+script/impress.py run cpu-threads [--db-gibs 1,5,10] [--threads 1,2,4,8,16,32,64]
 script/impress.py serve --backend cpu|pim          # server for a remote `run search --host <ip>`
 script/impress.py plot roofline|speedup-breakdown|emvp-comp|mrr-vs-latency|dpu-tasklet-scaling|cpu-threads-vs-pim|all
 script/impress.py test                              # C++ correctness tests
