@@ -1,8 +1,9 @@
 """Figure: end-to-end speedup of PIM over CPU (a) and the per-stage latency
 breakdown (b) on DEEP1B, for 1M-50M documents.
 
-Reads the paper data in benchmarks/results/old_data/ by default, or a
-`impress.py run search` folder with --run (its client.csv and server.csv).
+Reads the paper data in benchmarks/results/old_data/ by default (measured
+with the client on a different CPU than the server; see the README there),
+or an `impress.py run search` folder with --run (client.csv and server.csv).
 """
 import argparse
 from pathlib import Path
