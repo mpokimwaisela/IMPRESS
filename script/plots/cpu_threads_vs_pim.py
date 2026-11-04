@@ -46,9 +46,6 @@ def main():
     parser.add_argument("--run", type=Path, default=latest("cpu-threads"))
     args = parser.parse_args()
     run = args.run.resolve()
-    # Logical CPUs of the machine that ran it; 2-way SMT -> half are cores.
-    logical = json.loads((run / "manifest.json").read_text())["host"]["cpus"]
-    physical_cores = logical // 2
 
     cpu = {}  # db -> {threads: ms}
     for f in run.glob("cpu_t*.json"):
@@ -86,9 +83,7 @@ def main():
         ax.set_xscale("log", base=2)
         ax.xaxis.set_major_locator(FixedLocator(threads_all))
         ax.xaxis.set_minor_locator(NullLocator())
-        # Thread counts beyond the physical cores run on hyperthreads.
-        ax.set_xticklabels([f"{t}\n(SMT)" if t > physical_cores else str(t)
-                            for t in threads_all])
+        ax.set_xticklabels([str(t) for t in threads_all])
         ax.set_xlim(threads_all[0] / 1.3, threads_all[-1] * 1.3)
         ax.set_yscale("log")
         ax.set_xlabel("CPU threads")
