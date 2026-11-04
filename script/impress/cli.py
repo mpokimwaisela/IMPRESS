@@ -4,7 +4,7 @@ import json
 import sys
 
 from . import build, paths
-from .experiments import pim_eval, prepare, search, tests
+from .experiments import cpu_threads, pim_eval, prepare, search, tests
 from .proc import CommandError, run
 
 PLOTS_DIR = paths.ROOT / "script" / "plots"
@@ -18,6 +18,8 @@ FIGURES = {
     "mrr-vs-latency": "mrr_vs_latency.py",
     # Reads the latest `run pim-eval` (benchmarks/results/pim-eval/latest).
     "dpu-tasklet-scaling": "pim_evaluation.py",
+    # Reads the latest `run cpu-threads`.
+    "cpu-threads-vs-pim": "cpu_threads_vs_pim.py",
 }
 
 
@@ -86,6 +88,11 @@ def build_parser():
                            description=pim_eval.__doc__)
     pim_eval.add_arguments(p)
     p.set_defaults(func=pim_eval.run_experiment)
+    p = run_sub.add_parser("cpu-threads", help="CPU Answer at 1-32 threads vs PIM",
+                           description=cpu_threads.__doc__,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
+    cpu_threads.add_arguments(p)
+    p.set_defaults(func=cpu_threads.run_experiment)
 
     p = sub.add_parser("serve", help="run a search server for a remote `run search --host`")
     search.add_serve_arguments(p)

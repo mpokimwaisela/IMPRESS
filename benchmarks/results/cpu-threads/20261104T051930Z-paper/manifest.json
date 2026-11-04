@@ -1,0 +1,40 @@
+{
+  "experiment": "cpu-threads",
+  "run_id": "20261104T051930Z-paper",
+  "status": "ok",
+  "started_utc": "2026-11-04T05:19:30.202902+00:00",
+  "command": [
+    "/home/ubuntu/mpoki/IMPRESS/script/impress.py",
+    "run",
+    "cpu-threads",
+    "--label",
+    "paper"
+  ],
+  "params": {
+    "command": "run",
+    "experiment": "cpu-threads",
+    "db_gibs": "1,5,10",
+    "threads": "1,2,4,8,16,32",
+    "pim_kernels": "fermat,rns",
+    "dpus": 0,
+    "repetitions": 3,
+    "min_time": "0.5s",
+    "label": "paper",
+    "extra": [],
+    "numa_policy": "interleave-all"
+  },
+  "git": {
+    "head": "11f94ce51f2469a6e94ca94f36906697c1cb2d63",
+    "dirty": true
+  },
+  "host": {
+    "name": "muveran-1",
+    "cpus": 64,
+    "platform": "Linux-5.15.0-161-generic-x86_64-with-glibc2.35"
+  },
+  "env": {},
+  "binaries": {
+    "build/bench/emvp/slsn_mvp_bench": "aa78419abbdd56e8e5e011454fcb3186d377513741f25c8cdd317086ff96d76a"
+  },
+  "finished_utc": "2026-11-04T05:40:39.715663+00:00"
+}

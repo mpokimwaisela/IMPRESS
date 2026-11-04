@@ -11,5 +11,6 @@ benchmarks/*
 benchmarks/results/*
 !benchmarks/results/old_data/
 !benchmarks/results/pim-eval/
+!benchmarks/results/cpu-threads/
 
 __pycache__/
