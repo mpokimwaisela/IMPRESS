@@ -602,6 +602,9 @@ int main(int argc, char** argv) {
               << ",\n  \"total_avg_ms\": " << avg_all.total_ms
               << ",\n  \"total_p95_ms\": " << p95_ms
               << ",\n  \"query_prep_avg_ms\": " << QueryPrepMs(avg_all)
+              << ",\n  \"routing_avg_ms\": " << avg_all.coarse_ms
+              << ",\n  \"quantize_avg_ms\": " << avg_all.quantize_ms
+              << ",\n  \"query_build_avg_ms\": " << avg_all.query_ms
               << ",\n  \"send_avg_ms\": " << avg_all.send_ms
               << ",\n  \"recv_avg_ms\": " << avg_all.recv_ms
               << ",\n  \"decode_avg_ms\": " << avg_all.decode_ms

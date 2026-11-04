@@ -1,5 +1,12 @@
 """Figure: end-to-end speedup of PIM over CPU (a) and the per-stage latency
-breakdown (b) on DEEP1B, for 1M-50M documents."""
+breakdown (b) on DEEP1B, for 1M-50M documents.
+
+Reads the paper data in benchmarks/results/old_data/ by default, or a
+`impress.py run search` folder with --run (its client.csv and server.csv).
+"""
+import argparse
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -8,8 +15,17 @@ from matplotlib.patches import Patch
 import style
 from common import PLOTS, OLD_DATA
 
-CLIENT_DATA_FILE = OLD_DATA / "latency_vs_docs_client.csv"
-SERVER_DATA_FILE = OLD_DATA / "latency_vs_docs_server.csv"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--run", type=Path,
+                    help="search run folder with client.csv and server.csv")
+parser.add_argument("--output-dir", type=Path, default=PLOTS)
+args = parser.parse_args()
+if args.run:
+    CLIENT_DATA_FILE = args.run / "client.csv"
+    SERVER_DATA_FILE = args.run / "server.csv"
+else:
+    CLIENT_DATA_FILE = OLD_DATA / "latency_vs_docs_client.csv"
+    SERVER_DATA_FILE = OLD_DATA / "latency_vs_docs_server.csv"
 
 style.apply()
 
@@ -116,4 +132,4 @@ fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.88),
 
 plt.tight_layout(rect=[0, 0, 1, 0.89])
 fig.subplots_adjust(wspace=0.3)
-style.save(fig, PLOTS, "deep1b_speedup_breakdown")
+style.save(fig, args.output_dir, "deep1b_speedup_breakdown")
