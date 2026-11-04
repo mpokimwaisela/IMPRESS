@@ -18,7 +18,7 @@ import numpy as np
 from matplotlib.ticker import FuncFormatter, LogLocator
 
 import style
-from common import PLOTS, latest
+from common import latest
 
 
 # ---------------------------------------------------------------------------
@@ -161,10 +161,6 @@ def plot_scaling(ax: plt.Axes, families: dict[str, list[Record]], family_index: 
     style.categorical_x(ax)
 
 
-def save_figure(fig: plt.Figure, output_dir: Path, stem: str) -> None:
-    style.save(fig, output_dir, stem)
-
-
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -173,8 +169,6 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="PIM evaluation figures")
     parser.add_argument("--results-dir", type=Path,
                         default=latest("pim-eval"))
-    parser.add_argument("--output-dir", type=Path,
-                        default=PLOTS)
     return parser.parse_args()
 
 
@@ -200,7 +194,7 @@ def main() -> None:
                ncol=len(labels), handlelength=2.0)
     plt.tight_layout(rect=[0, 0, 1, 0.89])
     fig.subplots_adjust(wspace=0.18)
-    save_figure(fig, args.output_dir, "pim_evaluation")
+    style.save(fig, "pim_evaluation")
 
 
 if __name__ == "__main__":

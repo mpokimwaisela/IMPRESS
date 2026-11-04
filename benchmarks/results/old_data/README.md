@@ -23,4 +23,7 @@ There, query preparation (encrypted query construction) is slower
 client runs on the server's CPU; EMVP Answer times and MRR@10 agree.
 Plot it with:
 
-    script/impress.py plot speedup-breakdown -- --run benchmarks/results/search/20261104T034051Z-deep1b-breakdown --output-dir <dir>
+    script/impress.py plot speedup-breakdown -- --run benchmarks/results/search/20261104T034051Z-deep1b-breakdown
+
+which writes `benchmarks/plots/deep1b_speedup_breakdown_<run>.{pdf,png}`
+next to the paper figure.

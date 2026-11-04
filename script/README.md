@@ -22,7 +22,7 @@ script/impress.py results [experiment]
 ```
 
 Every command takes `--help`; arguments after a bare `--` go to the figure
-script.
+script. All figures are written to `benchmarks/plots/` and nowhere else.
 
 **Search across two machines.** On the server machine run
 `script/impress.py serve --backend pim --datasets tripclick`, then on the

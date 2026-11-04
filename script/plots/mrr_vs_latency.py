@@ -6,7 +6,7 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import LogLocator, MultipleLocator
 
 import style
-from common import PLOTS, OLD_DATA
+from common import OLD_DATA
 
 DATA_FILE = OLD_DATA / "mrr_vs_latency.csv"
 
@@ -88,4 +88,4 @@ fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.88),
 
 plt.tight_layout(rect=[0, 0, 1, 0.89])
 fig.subplots_adjust(wspace=0.28)
-style.save(fig, PLOTS, "mrr_vs_latency")
+style.save(fig, "mrr_vs_latency")

@@ -3,7 +3,8 @@ breakdown (b) on DEEP1B, for 1M-50M documents.
 
 Reads the paper data in benchmarks/results/old_data/ by default (measured
 with the client on a different CPU than the server; see the README there),
-or an `impress.py run search` folder with --run (client.csv and server.csv).
+or an `impress.py run search` folder with --run (client.csv and server.csv),
+written as deep1b_speedup_breakdown_<run>.{pdf,png}.
 """
 import argparse
 from pathlib import Path
@@ -14,12 +15,11 @@ import pandas as pd
 from matplotlib.patches import Patch
 
 import style
-from common import PLOTS, OLD_DATA
+from common import OLD_DATA
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--run", type=Path,
                     help="search run folder with client.csv and server.csv")
-parser.add_argument("--output-dir", type=Path, default=PLOTS)
 args = parser.parse_args()
 if args.run:
     CLIENT_DATA_FILE = args.run / "client.csv"
@@ -133,4 +133,7 @@ fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.88),
 
 plt.tight_layout(rect=[0, 0, 1, 0.89])
 fig.subplots_adjust(wspace=0.3)
-style.save(fig, args.output_dir, "deep1b_speedup_breakdown")
+# A run other than the paper data gets its run name in the file name, so it
+# sits next to the paper figure in benchmarks/plots/ without replacing it.
+stem = "deep1b_speedup_breakdown"
+style.save(fig, f"{stem}_{args.run.name}" if args.run else stem)

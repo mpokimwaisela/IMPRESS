@@ -19,10 +19,9 @@ import numpy as np
 from matplotlib.patches import Patch
 
 import style
-from common import PLOTS, OLD_DATA
+from common import OLD_DATA
 
 DEFAULT_DATA_FILE = OLD_DATA / "emvp_comp.csv"
-DEFAULT_OUTPUT_DIR = PLOTS
 
 # (csv key, label, colour). The order is part of the colour-blind check:
 # every side-by-side pair in this order passes the palette validator.
@@ -93,8 +92,6 @@ def plot_emvp_comp(ax: plt.Axes, doc_labels: list[str],
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="EMVP variant comparison figure")
     parser.add_argument("--data-file", type=Path, default=DEFAULT_DATA_FILE)
-    parser.add_argument("--output-dir", type=Path,
-                        default=DEFAULT_OUTPUT_DIR)
     return parser.parse_args()
 
 
@@ -105,7 +102,7 @@ def main() -> None:
     fig, ax = plt.subplots(1, 1, figsize=(style.COLUMN, 2.2))
     plot_emvp_comp(ax, doc_labels, data)
     plt.tight_layout()
-    style.save(fig, args.output_dir, "emvp_comp")
+    style.save(fig, "emvp_comp")
 
 
 if __name__ == "__main__":

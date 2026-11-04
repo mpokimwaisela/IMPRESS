@@ -15,7 +15,7 @@ readable in grayscale print.
     style.apply()
     fig, ax = plt.subplots(figsize=(style.COLUMN, 2.2))
     ...
-    style.save(fig, out_dir, "figure_name")
+    style.save(fig, "figure_name")      # -> benchmarks/plots/figure_name.{pdf,png}
 """
 import glob
 from pathlib import Path
@@ -23,6 +23,8 @@ from pathlib import Path
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
+
+from common import PLOTS
 
 # IEEE figure widths (inches).
 COLUMN = 3.5
@@ -185,9 +187,10 @@ def line_kwargs(color, marker):
             "linewidth": LINE_WIDTH}
 
 
-def save(fig, out_dir, stem):
-    """Write <stem>.pdf (vector, no timestamp) and <stem>.png (600 dpi)."""
-    out_dir = Path(out_dir)
+def save(fig, stem):
+    """Write benchmarks/plots/<stem>.pdf (vector, no timestamp) and .png
+    (600 dpi). Every figure goes to that one folder."""
+    out_dir = PLOTS
     out_dir.mkdir(parents=True, exist_ok=True)
     pdf = out_dir / f"{stem}.pdf"
     png = out_dir / f"{stem}.png"

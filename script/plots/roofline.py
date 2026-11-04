@@ -7,7 +7,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 import style
-from common import PLOTS, OLD_DATA
+from common import OLD_DATA
 
 DATA_FILE = OLD_DATA / "roofline.csv"
 
@@ -159,4 +159,4 @@ ax2.text(xt, B_DRAM * xt * 1.6, f"DRAM {B_DRAM:g} GB/s", rotation=slope_angle,
          rotation_mode="anchor", ha="center", va="bottom", fontsize=7,
          color=style.INK_2)
 
-style.save(fig, PLOTS, "combined_execution_roofline")
+style.save(fig, "combined_execution_roofline")
