@@ -4,7 +4,7 @@ DEEP1B size (IVF states, server-side Answer, median of the run's queries: the
 first query after the database is loaded pays the page faults, up to 3 s at
 50M, which skews a 10-query mean).
 
-CPU points come from `impress.py run search --index ivf --backend cpu
+CPU points come from `impress.py run search --backend cpu
 --server-threads N --label cputhreads-t<N>` (newest run per N); the PIM
 reference (dashed, PIM_Fermat with all DPUs) from the newest search run
 labelled emvp-comp-q10; runs with LATENCY_QUERIES queries only. Writes cpu_thread_scaling.{pdf,png}.

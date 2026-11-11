@@ -1,4 +1,4 @@
-"""Plaintext IVF routing quality vs probes (candidate replacement for OGP).
+"""Plaintext IVF routing quality vs probes (faiss IndexIVFFlat).
 
 For each dataset: k-means into K = factor * sqrt(N) clusters (faiss
 IndexIVFFlat; L2 for DEEP1B, inner product for the text datasets), then for

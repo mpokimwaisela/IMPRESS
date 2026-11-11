@@ -4,8 +4,6 @@
 #include "protocol.h"
 #include "quantize.h"
 
-#include "graph_partitioner.h"
-#include "hnsw_router.h"
 #include "net_utils.h"
 #include "search_utils.h"
 
@@ -65,9 +63,7 @@ using IMPRESS::ComputeClusterStats;
 using IMPRESS::MatrixPathForState;
 using IMPRESS::LoadBuildState;
 using IMPRESS::LoadMatrixPayload;
-using IMPRESS::OgpArtifact;
 using IMPRESS::PercentileMs;
-using IMPRESS::ResolveOgpArtifact;
 using IMPRESS::PrintSizeExpansion;
 using IMPRESS::RecvResult;
 using IMPRESS::SaveBuildState;
@@ -104,19 +100,11 @@ int main(int argc, char** argv) {
   std::string qrels_path;
   std::string state_path = "impress_state.bin";
   std::string payload_path;
-  std::string gp_prefix;
-  std::string ogp_clusters_path;
   std::string ivf_index_dir;
-  std::string overlap_str;
 
-  int n_clusters = -1;
-  int n_probe = 1;
   int k = 10;
   int max_queries = -1;
   int max_corpus = -1;
-  int voting_neighbors = 60;
-  HnswMetric router_metric = HnswMetric::kInnerProduct;  // ip; pass l2 for deep1b
-  int chunk_B = 0;
   uint32_t prime = 65537;
   int threads = 0;
   int64_t seed = 42;
@@ -136,18 +124,10 @@ int main(int argc, char** argv) {
     else if (arg == "--state" && i + 1 < argc)            state_path = argv[++i];
     else if ((arg == "--payload" || arg == "--payload-path") && i + 1 < argc)
                                                           payload_path = argv[++i];
-    else if (arg == "--gp-prefix" && i + 1 < argc)        gp_prefix = argv[++i];
-    else if (arg == "--ogp-clusters" && i + 1 < argc)     ogp_clusters_path = argv[++i];
     else if (arg == "--ivf-index" && i + 1 < argc)        ivf_index_dir = argv[++i];
-    else if (arg == "--overlap" && i + 1 < argc)          overlap_str = argv[++i];
-    else if (arg == "--n-clusters" && i + 1 < argc)       n_clusters = std::stoi(argv[++i]);
     else if (arg == "--k" && i + 1 < argc)                k = std::stoi(argv[++i]);
     else if (arg == "--max-queries" && i + 1 < argc)      max_queries = std::stoi(argv[++i]);
     else if (arg == "--max-corpus" && i + 1 < argc)       max_corpus = std::stoi(argv[++i]);
-    else if (arg == "--voting-neighbors" && i + 1 < argc) voting_neighbors = std::stoi(argv[++i]);
-    else if (arg == "--n-probe" && i + 1 < argc)          n_probe = std::stoi(argv[++i]);
-    else if (arg == "--router-metric" && i + 1 < argc)    router_metric = ParseHnswMetric(argv[++i]);
-    else if (arg == "--chunk-B" && i + 1 < argc)          chunk_B = std::stoi(argv[++i]);
     else if (arg == "--prime" && i + 1 < argc)            prime = static_cast<uint32_t>(std::stoul(argv[++i]));
     else if (arg == "--threads" && i + 1 < argc)          threads = std::stoi(argv[++i]);
     else if (arg == "--seed" && i + 1 < argc)             seed = std::stoll(argv[++i]);
@@ -159,36 +139,21 @@ int main(int argc, char** argv) {
 
   try {
     ConfigureOpenMpThreads(threads);
-    if (prime < 3u || chunk_B < 0) {
-      throw std::runtime_error("--prime must be >= 3 and --chunk-B must be >= 0");
+    if (prime < 3u) {
+      throw std::runtime_error("--prime must be >= 3");
     }
 
     if (mode == "build") {
-      if (corpus_path.empty())
-        throw std::runtime_error("--mode build requires --corpus");
+      if (corpus_path.empty() || ivf_index_dir.empty())
+        throw std::runtime_error("--mode build requires --corpus and --ivf-index");
 
       // The partition comes from an IVF index (`impress.py prepare ivf`:
-      // clusters, centroids and chunk placement precomputed) or an OGP index.
-      std::unique_ptr<IMPRESS::IvfIndex> ivf;
-      OgpArtifact ogp_artifact;
-      int effective_max_corpus = 0;
-      if (!ivf_index_dir.empty()) {
-        ivf = std::make_unique<IMPRESS::IvfIndex>(
-            IMPRESS::LoadIvfIndex(ivf_index_dir));
-        effective_max_corpus = static_cast<int>(ivf->points);
-        std::cout << "Loaded IVF index: " << ivf_index_dir << " K=" << ivf->K
-                  << " rows=" << ivf->M << " chunks=" << ivf->chunks
-                  << " B=" << ivf->chunk_B << " N=" << ivf->points << "\n";
-      } else {
-        ogp_artifact = ResolveOgpArtifact(gp_prefix, ogp_clusters_path,
-                                          n_clusters, overlap_str, -1);
-        effective_max_corpus = ogp_artifact.num_points;
-        std::cout << "Resolved OGP artifact: " << ogp_artifact.clusters_path
-                  << " requested_k=" << ogp_artifact.requested_k
-                  << " overlap=" << ogp_artifact.overlap
-                  << " actual_shards=" << ogp_artifact.actual_shards
-                  << " N=" << ogp_artifact.num_points << "\n";
-      }
+      // clusters, centroids, chunk placement and router precomputed).
+      auto ivf = std::make_unique<IMPRESS::IvfIndex>(IMPRESS::LoadIvfIndex(ivf_index_dir));
+      const int effective_max_corpus = static_cast<int>(ivf->points);
+      std::cout << "Loaded IVF index: " << ivf_index_dir << " K=" << ivf->K
+                << " rows=" << ivf->M << " chunks=" << ivf->chunks
+                << " B=" << ivf->chunk_B << " N=" << ivf->points << "\n";
       if (max_corpus > 0 && max_corpus != effective_max_corpus) {
         throw std::runtime_error(
             "--max-corpus does not match the index; build a matching index "
@@ -201,38 +166,20 @@ int main(int argc, char** argv) {
                                   effective_max_corpus);
 
       {
-        std::vector<std::vector<int>> cluster_lists;
-        if (ivf) {
-          if (n_samples != ivf->points || static_cast<uint32_t>(dim) != ivf->D) {
-            throw std::runtime_error("Corpus does not match the IVF index");
-          }
-          cluster_lists = ivf->ClusterLists();
-        } else {
-          OverlappingClusters oc =
-              OverlappingClusters::LoadFromFile(ogp_artifact.clusters_path,
-                                                n_samples);
-          std::cout << "Loaded OGP clusters: requested_k="
-                    << ogp_artifact.requested_k
-                    << " actual_shards=" << oc.num_clusters()
-                    << " total_assignments=" << oc.total_assignments()
-                    << " duplication="
-                    << (static_cast<double>(oc.total_assignments()) /
-                        static_cast<double>(n_samples))
-                    << "\n";
-          cluster_lists = oc.clusters();
+        if (n_samples != ivf->points || static_cast<uint32_t>(dim) != ivf->D) {
+          throw std::runtime_error("Corpus does not match the IVF index");
         }
-        n_clusters = static_cast<int>(cluster_lists.size());
+        std::vector<std::vector<int>> cluster_lists = ivf->ClusterLists();
         std::cout << "Corpus: " << n_samples << " x " << dim
-                  << "  Partitioner: " << (ivf ? "ivf" : "ogp")
-                  << "  Clusters: " << n_clusters << "\n";
+                  << "  Clusters: " << cluster_lists.size() << "\n";
 
         Timer timer;
         IMPRESS::QuantParams qp{
             prime, IMPRESS::ComputeQueryScale(prime, dim)};
-        const double radius = ivf ? ivf->radius : 1.0;
+        const double radius = ivf->radius;
         IMPRESS::DatabaseQuant dq{
             prime, IMPRESS::ComputeDatabaseScale(prime, dim, qp.scale, radius),
-            ivf && !ivf->center.empty() ? ivf->center.data() : nullptr};
+            ivf->center.empty() ? nullptr : ivf->center.data()};
         std::cout << "Quantization: p=" << qp.p << " query S=" << qp.scale
                   << " database S=" << dq.scale << " (score-aware"
                   << (dq.center ? ", centred, radius " + std::to_string(radius) : std::string())
@@ -263,21 +210,13 @@ int main(int argc, char** argv) {
         const uint32_t D = matrix.D;
         const uint32_t M_max = matrix.M_max;
         const uint32_t KD = K * D;
-        if (ivf && chunk_B > 0 && static_cast<uint32_t>(chunk_B) != ivf->chunk_B) {
-          throw std::runtime_error("--chunk-B conflicts with the IVF index placement");
-        }
-        const uint32_t resolved_B = ivf ? ivf->chunk_B
-            : chunk_B > 0 ? static_cast<uint32_t>(chunk_B)
-            : IMPRESS::PickChunkB(qp.p, D, K, M_max);
-        if (!ivf && chunk_B == 0) {
-          std::cout << "Auto-picked chunk B=" << resolved_B << "\n";
-        }
+        const uint32_t resolved_B = ivf->chunk_B;
 
         IMPRESS::ChunkedRingConfig cfg;
         cfg.p = qp.p;
         cfg.B = resolved_B;
         IMPRESS::ChunkedRingMVP cmvp(cfg, M_max, K, D);
-        if (ivf && cmvp.NumChunks() != ivf->chunks) {
+        if (cmvp.NumChunks() != ivf->chunks) {
           throw std::runtime_error("IVF index chunk count does not match B");
         }
         const auto& chunk_params = cmvp.ChunkParams();
@@ -316,24 +255,19 @@ int main(int argc, char** argv) {
         bs.M_max = M_max;
         bs.cluster_sizes = std::move(cluster_sizes);
         bs.id_map_flat = std::move(id_map_flat);
-        if (ivf) {
-          bs.centroids = std::move(ivf->centroids);
-          bs.metric = ivf->metric;
-          bs.protocol = BuildState::Protocol::kChunkedIvf;
-          bs.router_R = ivf->router_R;
-          bs.router_shrink = ivf->router_shrink;
-          bs.rep_scales = std::move(ivf->rep_scales);
-          bs.rep_codes = std::move(ivf->rep_codes);
-          std::cout << "IVF router: "
-                    << (bs.router_R ? std::to_string(bs.router_R) +
-                                          " sub-centroids per cluster, shrink " +
-                                          std::to_string(bs.router_shrink)
-                                    : std::string("centroids"))
-                    << "\n";
-        } else {
-          bs.centroids.assign(static_cast<size_t>(K) * D, 0.0f);
-          bs.protocol = BuildState::Protocol::kChunked;
-        }
+        bs.centroids = std::move(ivf->centroids);
+        bs.metric = ivf->metric;
+        bs.protocol = BuildState::Protocol::kChunkedIvf;
+        bs.router_R = ivf->router_R;
+        bs.router_shrink = ivf->router_shrink;
+        bs.rep_scales = std::move(ivf->rep_scales);
+        bs.rep_codes = std::move(ivf->rep_codes);
+        std::cout << "IVF router: "
+                  << (bs.router_R ? std::to_string(bs.router_R) +
+                                        " sub-centroids per cluster, shrink " +
+                                        std::to_string(bs.router_shrink)
+                                  : std::string("centroids"))
+                  << "\n";
         bs.chunk_B = resolved_B;
         bs.chunk_l = chunk_params.l;
         bs.chunk_k_crypto = chunk_params.k;
@@ -393,35 +327,22 @@ int main(int argc, char** argv) {
 
       // 1. Load build state
       auto bs = LoadBuildState(state_path);
-      const bool ivf_state = bs.protocol == BuildState::Protocol::kChunkedIvf;
-      if (ivf_state) {
-        // One query fetches the nearest cluster of every chunk.
-        n_probe = static_cast<int>(bs.K / bs.chunk_B);
-      } else if (n_probe <= 0 || static_cast<uint32_t>(n_probe) > bs.K) {
+      if (bs.protocol != BuildState::Protocol::kChunkedIvf) {
         throw std::runtime_error(
-            "--n-probe must be between 1 and the number of shards (" +
-            std::to_string(bs.K) + ")");
+            "Only IVF states are supported; rebuild the state from an IVF index "
+            "(impress.py prepare states)");
       }
-      const bool chunked_state =
-          bs.protocol == BuildState::Protocol::kChunked || ivf_state;
+      if (bs.chunk_B == 0) {
+        throw std::runtime_error("IVF state is missing chunk_B");
+      }
+      // One query fetches the routed cluster of every chunk.
+      const int n_probe = static_cast<int>(bs.K / bs.chunk_B);
       std::cout << "Loaded state: K=" << bs.K << " D=" << bs.D
                 << " M_max=" << bs.M_max << " l=" << bs.l
                 << " n=" << bs.n << " s=" << bs.s
-                << " n_probe=" << n_probe
-                << " protocol="
-                << (ivf_state ? "ivf" : chunked_state ? "chunked" : "unchunked")
-                << "\n";
+                << " n_probe=" << n_probe << " protocol=ivf\n";
 
       // 2. Reconstruct the client-side cryptographic helper + SecretKey.
-      //    Only chunked (OGP) states are supported.
-      if (!chunked_state) {
-        throw std::runtime_error(
-            "Only chunked (OGP) states are supported; rebuild the index with "
-            "OGP");
-      }
-      if (bs.chunk_B == 0) {
-        throw std::runtime_error("Chunked state is missing chunk_B");
-      }
       std::unique_ptr<IMPRESS::ChunkedRingMVP> cmvp;
       emvp::SecretKey sk;
       {
@@ -455,15 +376,13 @@ int main(int argc, char** argv) {
       if (max_queries > 0 && max_queries < n_queries_total)
         n_queries_total = max_queries;
 
-      // 4. Setup the router: stored centroids (IVF) or the OGP HNSW router.
-      std::unique_ptr<HnswRouter> ogp_router;
-      // IVF sub-centroid router (BuildState::router_R > 0) on the int8 codes
+      // 4. Setup the router: the stored centroids, or the IVF sub-centroid router (BuildState::router_R > 0) on the int8 codes
       // (4x less memory traffic than floats), accumulated in double so the
       // plaintext simulation (ivf_index.Router) picks the same clusters. For
       // L2, the squared norms of the sub-centroids and centroids.
       const bool l2 = bs.metric == BuildState::Metric::kL2;
       std::vector<double> rep_norms, centroid_norms;
-      if (ivf_state && bs.router_R > 0) {
+      if (bs.router_R > 0) {
         if (l2) {
           rep_norms.resize(static_cast<size_t>(bs.K) * bs.router_R);
           for (size_t r = 0; r < rep_norms.size(); ++r) {
@@ -536,26 +455,6 @@ int main(int argc, char** argv) {
         }
         return slots;
       };
-      if (!ivf_state) {
-        OgpArtifact ogp_artifact =
-            ResolveOgpArtifact(gp_prefix, ogp_clusters_path, n_clusters,
-                               overlap_str, static_cast<int>(bs.K));
-        std::cout << "Resolved OGP router artifact: "
-                  << ogp_artifact.clusters_path
-                  << " actual_shards=" << ogp_artifact.actual_shards
-                  << " N=" << ogp_artifact.num_points << "\n";
-        ogp_router = std::make_unique<HnswRouter>(
-            ogp_artifact.hnsw_path(),
-            ogp_artifact.routing_partition_path(),
-            static_cast<int>(bs.D),
-            voting_neighbors,
-            /*ef_search=*/200,
-            router_metric);
-        if (static_cast<uint32_t>(ogp_router->num_clusters()) != bs.K) {
-          throw std::runtime_error("OGP router shard count does not match state");
-        }
-      }
-
       // 5. Optional: load truth for recall measurement
       std::vector<std::vector<int>> qrels;
       const bool use_qrels = measure_recall;
@@ -603,17 +502,12 @@ int main(int argc, char** argv) {
                              queries.begin() + static_cast<size_t>(qi + 1) * q_dim);
         const double copy_ms = stage_timer.ElapsedMs();
 
-        // (b) Find probe clusters (IVF: one per chunk, in chunk order)
+        // (b) Find probe clusters (one per chunk, in chunk order)
         stage_timer.Reset();
         std::vector<int> probe_clusters;
-        std::vector<int> ivf_slots;
-        if (ivf_state) {
-          ivf_slots = route_ivf(q);
-          for (uint32_t c = 0; c < ivf_slots.size(); ++c) {
-            probe_clusters.push_back(static_cast<int>(c * bs.chunk_B) + ivf_slots[c]);
-          }
-        } else {
-          probe_clusters = ogp_router->Search(q, n_probe);
+        const std::vector<int> ivf_slots = route_ivf(q);
+        for (uint32_t c = 0; c < ivf_slots.size(); ++c) {
+          probe_clusters.push_back(static_cast<int>(c * bs.chunk_B) + ivf_slots[c]);
         }
         int actual_probes = static_cast<int>(probe_clusters.size());
         const double coarse_ms = stage_timer.ElapsedMs();
@@ -623,28 +517,19 @@ int main(int argc, char** argv) {
         auto q_fp = IMPRESS::QuantizeVec(q.data(), q_dim, qp);
         const double quantize_ms = stage_timer.ElapsedMs();
 
-        // (d) Build queries for each probed cluster
+        // (d) Build the one query that covers the probed cluster of every chunk
         std::vector<emvp::SlsnQuery> search_queries;
         std::vector<emvp::SlsnAux>   aux_list;
-        search_queries.reserve(actual_probes);
-        aux_list.reserve(actual_probes);
-        const double extend_ms = 0.0;  // OGP/chunked path does no query extend
-        double query_build_ms = 0.0;
+        const double extend_ms = 0.0;  // no query extend on the chunked path
 
         stage_timer.Reset();
-        if (ivf_state) {
+        {
           auto [query, aux_per_chunk] =
               cmvp->CombinedQueryPerChunk(q_fp, ivf_slots, q_dim, sk);
           search_queries.push_back(std::move(query));
           aux_list = std::move(aux_per_chunk);
-        } else {
-          for (int c : probe_clusters) {
-            auto [query, aux] = cmvp->CombinedQuery(q_fp, c, q_dim, sk);
-            search_queries.push_back(std::move(query));
-            aux_list.push_back(std::move(aux));
-          }
         }
-        query_build_ms += stage_timer.ElapsedMs();
+        const double query_build_ms = stage_timer.ElapsedMs();
         const int sent = static_cast<int>(search_queries.size());
 
         // (e) Send queries
@@ -677,15 +562,9 @@ int main(int argc, char** argv) {
         for (int pi = 0; pi < actual_probes; ++pi) {
           try {
             const int c = probe_clusters[pi];
-            // IVF: one shared response, decoded per chunk in place.
-            const std::vector<uint32_t> decoded =
-                ivf_state
-                    ? cmvp->DecodeChunk(result.responses, static_cast<uint32_t>(pi),
-                                        aux_list[pi], sk)
-                    : cmvp->Decode(std::vector<uint32_t>(
-                                       result.ResponseData(pi),
-                                       result.ResponseData(pi) + result.resp_size),
-                                   c, aux_list[pi], sk);
+            // One shared response, decoded per chunk in place.
+            const std::vector<uint32_t> decoded = cmvp->DecodeChunk(
+                result.responses, static_cast<uint32_t>(pi), aux_list[pi], sk);
             const uint32_t sz = bs.cluster_sizes[c];
             const int32_t* ids = bs.id_map_flat.data() + static_cast<size_t>(c) * bs.M_max;
             const size_t o = cand_offset[pi];

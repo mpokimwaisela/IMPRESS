@@ -14,10 +14,10 @@ namespace IMPRESS {
 
 struct BuildState {
   enum class Protocol : uint32_t {
-    kUnchunked = 0,
-    kChunked = 1,     // OGP: one cluster per query, routed by the HNSW router
+    kUnchunked = 0,   // legacy states, rejected by the client
+    kChunked = 1,     // legacy OGP states (index removed), rejected by the client
     kChunkedIvf = 2,  // IVF: one cluster per chunk in a single query, routed
-                      // by the stored centroids
+                      // by the stored centroids or the sub-centroid router
   };
   enum class Metric : uint32_t { kL2 = 0, kInnerProduct = 1 };
 
@@ -97,33 +97,5 @@ emvp::Matrix LoadMatrixPayload(const std::string& path,
                                uint32_t expected_cols);
 
 Meta BuildMetaFromState(const BuildState& state);
-
-// A resolved OGP index on disk: the overlapping-clusters file plus the routing
-// artifacts that share its base name (<prefix>.k=<k>.OGP.o=<overlap>).
-struct OgpArtifact {
-  std::string base_path;     // clusters_path with the ".clusters" suffix removed
-  std::string clusters_path;
-  int requested_k = -1;
-  std::string overlap;
-  int actual_shards = -1;
-  int num_points = -1;
-
-  std::string hnsw_path() const { return base_path + ".routing.hnsw"; }
-  std::string routing_partition_path() const {
-    return base_path + ".routing.hnsw.routing_index_partition";
-  }
-};
-
-// Resolve an OGP artifact, either from an explicit `clusters_path`, or by
-// scanning the directory of `gp_prefix` for files named
-// <prefix>.k=<int>.OGP.o=<overlap>.clusters. When scanning, candidates are
-// filtered by requested_k (when > 0), overlap (when non-empty), and
-// actual_shards (when > 0). Throws std::runtime_error on a missing/ambiguous
-// match or a malformed clusters header.
-OgpArtifact ResolveOgpArtifact(const std::string& gp_prefix,
-                               const std::string& clusters_path,
-                               int requested_k_filter,
-                               const std::string& overlap_filter,
-                               int actual_shards_filter);
 
 }  // namespace IMPRESS

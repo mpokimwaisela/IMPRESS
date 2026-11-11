@@ -42,11 +42,7 @@ FIGURES = {
 
 def cmd_build(args):
     for variant in args.variants or ["default"]:
-        if variant == "gp-ann":
-            build.ensure("gp-ann-l2")
-            build.ensure("gp-ann-mips")
-        else:
-            build.ensure(variant)
+        build.ensure(variant)
         print(f"[built] {variant}")
 
 
@@ -87,10 +83,10 @@ def build_parser():
 
     p = sub.add_parser("build", help="build a CMake variant")
     p.add_argument("variants", nargs="*",
-                   help="default | bench | fflas | gp-ann (default: default)")
+                   help="default | bench | fflas (default: default)")
     p.set_defaults(func=cmd_build)
 
-    p = sub.add_parser("prepare", help="build IVF/OGP indexes and encrypted states in datasets/",
+    p = sub.add_parser("prepare", help="build IVF indexes and encrypted states in datasets/",
                        description=prepare.__doc__,
                        formatter_class=argparse.RawDescriptionHelpFormatter)
     prepare.add_arguments(p)

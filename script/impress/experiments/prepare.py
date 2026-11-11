@@ -5,11 +5,11 @@
            with --prime P (not 65537) the chunk count is chosen for P's
            quantization and the index goes to K=..C=..bal=...p=P/, reusing
            the clusters of an existing index when there is one
-  indexes  OGP indexes (BuildGPIndex) in datasets/<name>/gp_index_ogp/
-  states   encrypted states (client --mode build) for every IVF and OGP index
+  states   encrypted states (client --mode build) for every IVF index
   compass  Compass and HE-cluster inputs from scratch in datasets/<name>/compass/
            (see impress/compass.py; needs `make compass`); DEEP1B above 10M:
            HE-cluster only (its cost is extrapolated, Compass's ORAM does not fit)
+  all      ivf, then states
 
 Existing artifacts are kept unless --force."""
 import shutil
@@ -18,13 +18,12 @@ import sys
 import numpy as np
 
 from .. import build, paths
-from ..datasets import (DEFAULT_SEARCH, OGP_INDEXES, Dataset, default_query_cap, distance,
-                        ivf_prime)
+from ..datasets import DEFAULT_SEARCH, Dataset, default_query_cap, distance, ivf_prime
 from ..proc import run
 
 
 def add_arguments(p):
-    p.add_argument("what", choices=["ivf", "indexes", "states", "compass", "all"])
+    p.add_argument("what", choices=["ivf", "states", "compass", "all"])
     p.add_argument("--datasets", default="", help="comma-separated (default: all known)")
     p.add_argument("--force", action="store_true", help="rebuild existing artifacts")
     p.add_argument("--seed", type=int, default=42)
@@ -44,16 +43,11 @@ def add_arguments(p):
     g.add_argument("--router-reps", type=int, default=None,
                    help="sub-centroids per cluster for the client's router "
                         "(default: ivf_index.ROUTER_REPS; 0 = route by centroids)")
-    g = p.add_argument_group("OGP indexes")
-    g.add_argument("--mode", default="strong", choices=["default", "strong"],
-                   help="BuildGPIndex partitioning mode")
-    g.add_argument("--overlap", default="0.1")
     g = p.add_argument_group("states")
     g.add_argument("--threads", type=int, default=0, help="client threads (0 = all)")
-    g.add_argument("--chunk-b", type=int, default=None, help="OGP states only")
     g.add_argument("--prime", type=int, default=None,
-                   help="field prime: IVF indexes are tuned for it (ivf); OGP states "
-                        "are encrypted with it (IVF states use their index's prime)")
+                   help="field prime the IVF index is tuned for (ivf), or the only "
+                        "prime whose states are built (states)")
 
 
 def _selected(args, known):
@@ -74,7 +68,7 @@ def build_ivf(args):
         xq = np.ascontiguousarray(ivf_index.read_bin(ds.queries, np.float32, cap))
         metric = "l2" if distance(name) == "l2" else "ip"
         # Exhaustive top-10 of the evaluation queries: `run search` reports
-        # recall_exact against it (for IVF and OGP alike).
+        # recall_exact against it.
         truth = ivf_index.query_truth(
             ds.truth, xq, xb, faiss_metric(metric))
         # Tuning queries (script/download/<dataset>.py tune) choose the chunk
@@ -132,26 +126,6 @@ def faiss_metric(name):
     return faiss.METRIC_L2 if name == "l2" else faiss.METRIC_INNER_PRODUCT
 
 
-def build_indexes(args):
-    for name, prefix, k, max_corpus, expected in [
-            c for c in OGP_INDEXES if c[0] in _selected(args, [c[0] for c in OGP_INDEXES])]:
-        ds = Dataset(name)
-        ds.require(ds.corpus)
-        base = ds.ogp_dir / f"{prefix}.k={k}.OGP.o={args.overlap}"
-        outputs = [base.with_name(base.name + s) for s in
-                   (".clusters", ".routing.hnsw", ".routing.hnsw.routing_index_partition")]
-        if not args.force and all(o.is_file() and o.stat().st_size for o in outputs):
-            print(f"[skip] {name}: OGP artifacts exist at {base}.*", file=sys.stderr)
-            continue
-        tool = build.ensure(f"gp-ann-{distance(name)}", rebuild=False) / "BuildGPIndex"
-        ds.ogp_dir.mkdir(parents=True, exist_ok=True)
-        run([tool, ds.corpus, ds.ogp_dir / prefix, k, args.mode,
-             "--max-corpus", max_corpus, "--overlap", args.overlap])
-        shards, _ = Dataset.clusters_header(outputs[0])
-        if shards != expected:
-            print(f"[warn] {name}: expected {expected} shards, got {shards}", file=sys.stderr)
-
-
 def build_states(args):
     client = build.ensure("default", ["client"]) / "search/client"
     names = _selected(args, sorted(p.name for p in paths.DATASETS.iterdir() if p.is_dir()))
@@ -161,20 +135,12 @@ def build_states(args):
         if not ds.corpus.is_file():
             continue
         jobs = []  # (state, payload, index arguments)
-        # --prime / --chunks restrict the IVF states to those indexes.
+        # --prime / --chunks restrict the states to those indexes.
         for folder in ds.ivf_indexes(args.prime, args.chunks):
             state, payload = Dataset.ivf_state(folder)
             jobs.append((state, payload, ["--ivf-index", folder, "--prime", ivf_prime(folder)]))
-        for clusters in ds.clusters_files():
-            state, payload = ds.state_for(clusters)
-            extra = ["--ogp-clusters", clusters]
-            if args.chunk_b:
-                extra += ["--chunk-B", args.chunk_b]
-            if args.prime:
-                extra += ["--prime", args.prime]
-            jobs.append((state, payload, extra))
         if not jobs:
-            print(f"[skip] {name}: no IVF or OGP index", file=sys.stderr)
+            print(f"[skip] {name}: no IVF index", file=sys.stderr)
         for state, payload, extra in jobs:
             if not args.force and state.is_file() and payload.is_file():
                 print(f"[skip] {name}: state exists {state}", file=sys.stderr)
@@ -196,11 +162,9 @@ def build_compass(args):
 
 
 def run_prepare(args):
-    if args.what == "ivf":
+    if args.what in ("ivf", "all"):
         build_ivf(args)
     if args.what == "compass":
         build_compass(args)
-    if args.what in ("indexes", "all"):
-        build_indexes(args)
     if args.what in ("states", "all"):
         build_states(args)

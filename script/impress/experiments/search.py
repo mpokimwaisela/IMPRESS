@@ -1,12 +1,13 @@
 """End-to-end encrypted search (client + server).
 
 Local mode (default) starts the server for each backend, uploads every dataset
-once and runs one client search per (n_probe, repeat). Remote mode
+once and runs one client search per repeat on its IVF index (one query fetches
+the routed cluster of every chunk; n_probe = the chunk count). Remote mode
 (--host <ip> or --external-server) only drives the client; start the server on
 the other machine with `impress.py serve`.
 
 Outputs in the run folder:
-  client.csv   one row per (backend, dataset, n_probe, repeat)
+  client.csv   one row per (backend, dataset, repeat)
   server.csv   matching server-side averages (local mode only)
   logs/        raw client/server logs and per-search metrics JSON
 """
@@ -20,7 +21,7 @@ import time
 
 from .. import build, paths, runs
 from ..datasets import DEFAULT_SEARCH, Dataset, default_query_cap
-from ..proc import CommandError, int_list, parse_kv_line, run
+from ..proc import CommandError, parse_kv_line, run
 
 PORT = 9091
 CLIENT_FIELDS = ["backend", "build", "kernel", "dataset", "n_docs", "dim", "clusters", "n_probe", "repeat",
@@ -44,14 +45,10 @@ def add_arguments(p):
                    help="comma-separated dataset names (default: all)")
     p.add_argument("--queries", type=int, default=None,
                    help="queries per dataset; 0 = all (default: 1000 for deep1b, all otherwise)")
-    p.add_argument("--index", choices=["ogp", "ivf"], default="ogp",
-                   help="ivf: the `prepare ivf` index (one query fetches a cluster "
-                        "per chunk; --n-probe is ignored)")
-    p.add_argument("--n-probe", default="1", help="probe counts, e.g. 1,2,4,8,16 (OGP)")
     p.add_argument("--prime", type=int, default=65537,
-                   help="IVF: use the index (and state) tuned for this field prime")
+                   help="use the IVF index (and state) tuned for this field prime")
     p.add_argument("--chunks", type=int, default=None,
-                   help="IVF: use the `prepare ivf --chunks` index with this many chunks")
+                   help="use the `prepare ivf --chunks` index with this many chunks")
     p.add_argument("--repeats", type=int, default=1)
     p.add_argument("--k", type=int, default=10)
     p.add_argument("--host", default="127.0.0.1")
@@ -188,7 +185,6 @@ def _upload(client, ds_state, host, port, threads, log):
 def run_search(args):
     backends = ["cpu", "pim"] if args.backend == "both" else [args.backend]
     names = [d for d in args.datasets.replace(",", " ").split() if d]
-    probes = int_list(args.n_probe)
     local = not args.external_server and args.host in LOCAL_HOSTS
     build_dir = build.ensure(args.build, ["client", "server"])
     client = build_dir / "search/client"
@@ -198,20 +194,13 @@ def run_search(args):
     datasets = []
     for name in names:
         ds = Dataset(name)
-        if args.index == "ivf":
-            folder = ds.single_ivf(args.prime, args.chunks)
-            state, payload = Dataset.ivf_state(folder)
-            layout = dict(line.split() for line in (folder / "index.txt").read_text().splitlines())
-            shards, n_docs, clusters = int(layout["clusters"]), int(layout["points"]), None
-            ds_probes = [int(layout["chunks"])]
-        else:
-            clusters = ds.single_clusters()
-            state, payload = ds.state_for(clusters)
-            shards, n_docs = ds.clusters_header(clusters)
-            ds_probes = probes
+        folder = ds.single_ivf(args.prime, args.chunks)
+        state, payload = Dataset.ivf_state(folder)
+        layout = dict(line.split() for line in (folder / "index.txt").read_text().splitlines())
+        shards, n_docs, probe = int(layout["clusters"]), int(layout["points"]), int(layout["chunks"])
         ds.require(ds.corpus, ds.queries, ds.qrels, state, payload)
         cap = args.queries if args.queries is not None else default_query_cap(name)
-        datasets.append((ds, clusters, state, shards, n_docs, cap, ds_probes))
+        datasets.append((ds, state, shards, n_docs, cap, probe))
 
     params = {k: v for k, v in vars(args).items() if k != "func"}
     with runs.start("search", params, args.label) as rec:
@@ -223,7 +212,7 @@ def run_search(args):
             server = None
             label = f"{backend}-{kernel}" if kernel else backend
             ids = {"backend": backend, "build": args.build, "kernel": kernel,
-                   "prime": args.prime if args.index == "ivf" else ""}
+                   "prime": args.prime}
             if local:
                 server = LocalServer(
                     _server_cmd(build_dir, backend, args.port, "127.0.0.1",
@@ -232,51 +221,48 @@ def run_search(args):
                                 pim_skip_dpus=args.pim_skip_dpus),
                     rec.path("logs", f"server_{label}.log"))
             try:
-                for ds, clusters, state, shards, n_docs, cap, ds_probes in datasets:
+                for ds, state, shards, n_docs, cap, probe in datasets:
                     tag = f"{label}_{ds.name}"
                     print(f"[upload] {tag}", file=sys.stderr)
                     _upload(client, state, args.host, args.port, args.client_threads,
                             rec.path("logs", f"{tag}_upload.log"))
                     if server:
                         server.new_lines()
-                    for probe in ds_probes:
-                        for rep in range(1, args.repeats + 1):
-                            stem = f"{tag}_np{probe}_r{rep}"
-                            metrics = rec.path("logs", f"{stem}.json")
-                            ids_out = rec.path("logs", f"{stem}_ids.ibin")
-                            cmd = [client, "--mode", "search", "--host", args.host,
-                                   "--port", args.port, "--threads", args.client_threads,
-                                   "--state", state, "--queries", ds.queries,
-                                   "--qrels", ds.qrels, "--measure-recall",
-                                   "--k", args.k, "--metrics-json", metrics,
-                                   "--results-out", ids_out]
-                            if clusters is not None:
-                                cmd += ["--ogp-clusters", clusters, "--n-probe", probe]
-                            if cap > 0:
-                                cmd += ["--max-queries", cap]
-                            print(f"[search] {stem} max_queries={cap or 'all'}",
-                                  file=sys.stderr)
-                            run(cmd, log=rec.path("logs", f"{stem}_client.log"), quiet=True)
-                            m = json.loads(metrics.read_text())
-                            client_rows.append({
-                                **ids, "dataset": ds.name, "n_docs": n_docs,
-                                "dim": m["dim"], "clusters": shards, "n_probe": probe,
-                                "repeat": rep, "num_queries": m["num_queries"],
-                                **{k: m[k] for k in CLIENT_FIELDS[10:17]},
-                                "mrr_at10": m["mrr_at_k"], "recall_at10": m["recall_at_k"],
-                                "recall_exact": _recall_exact(ids_out, ds.truth),
-                                "upload_bytes_avg": m.get("upload_bytes_avg", ""),
-                                "download_bytes_avg": m.get("download_bytes_avg", "")})
-                            print(f"[done] {stem} total_avg_ms={m['total_avg_ms']:.2f} "
-                                  f"mrr={m['mrr_at_k']:.4f}", file=sys.stderr)
-                            if server:
-                                avg = _average(server.new_lines())
-                                if avg:
-                                    server_rows.append({**ids, "dataset": ds.name,
-                                                        "repeat": rep, **avg})
-                            _write_csv(rec.path("client.csv"), CLIENT_FIELDS, client_rows)
-                            if server_rows:
-                                _write_csv(rec.path("server.csv"), SERVER_FIELDS, server_rows)
+                    for rep in range(1, args.repeats + 1):
+                        stem = f"{tag}_np{probe}_r{rep}"
+                        metrics = rec.path("logs", f"{stem}.json")
+                        ids_out = rec.path("logs", f"{stem}_ids.ibin")
+                        cmd = [client, "--mode", "search", "--host", args.host,
+                               "--port", args.port, "--threads", args.client_threads,
+                               "--state", state, "--queries", ds.queries,
+                               "--qrels", ds.qrels, "--measure-recall",
+                               "--k", args.k, "--metrics-json", metrics,
+                               "--results-out", ids_out]
+                        if cap > 0:
+                            cmd += ["--max-queries", cap]
+                        print(f"[search] {stem} max_queries={cap or 'all'}",
+                              file=sys.stderr)
+                        run(cmd, log=rec.path("logs", f"{stem}_client.log"), quiet=True)
+                        m = json.loads(metrics.read_text())
+                        client_rows.append({
+                            **ids, "dataset": ds.name, "n_docs": n_docs,
+                            "dim": m["dim"], "clusters": shards, "n_probe": probe,
+                            "repeat": rep, "num_queries": m["num_queries"],
+                            **{k: m[k] for k in CLIENT_FIELDS[10:17]},
+                            "mrr_at10": m["mrr_at_k"], "recall_at10": m["recall_at_k"],
+                            "recall_exact": _recall_exact(ids_out, ds.truth),
+                            "upload_bytes_avg": m.get("upload_bytes_avg", ""),
+                            "download_bytes_avg": m.get("download_bytes_avg", "")})
+                        print(f"[done] {stem} total_avg_ms={m['total_avg_ms']:.2f} "
+                              f"mrr={m['mrr_at_k']:.4f}", file=sys.stderr)
+                        if server:
+                            avg = _average(server.new_lines())
+                            if avg:
+                                server_rows.append({**ids, "dataset": ds.name,
+                                                    "repeat": rep, **avg})
+                        _write_csv(rec.path("client.csv"), CLIENT_FIELDS, client_rows)
+                        if server_rows:
+                            _write_csv(rec.path("server.csv"), SERVER_FIELDS, server_rows)
             finally:
                 if server:
                     server.stop()

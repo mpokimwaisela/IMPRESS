@@ -10,10 +10,10 @@ script/
 ## Commands
 
 ```sh
-script/impress.py build [default|bench|fflas|gp-ann]   # CMake variants under build/
-script/impress.py prepare indexes|states|all [--datasets tripclick,ms_marco] [--force]
+script/impress.py build [default|bench|fflas]          # CMake variants under build/
+script/impress.py prepare ivf|states|compass|all [--datasets tripclick,ms_marco] [--force]
 script/impress.py run search [--backend cpu|pim|both] [--datasets ...] [--queries N]
-                             [--n-probe 1,2,4,8,16] [--repeats N] [--index ogp|ivf]
+                             [--prime 65537] [--chunks C] [--repeats N]
                              [--pim-kernel dpu_gemv_fermat16,dpu_gemv_p24,...] [--build fflas]
 script/impress.py run pim-kernels [--primes ...] [--dpus 128,256,0] [--kernels ...] [--label L]
 script/impress.py serve --backend cpu|pim          # server for a remote `run search --host <ip>`

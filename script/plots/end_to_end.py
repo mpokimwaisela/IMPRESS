@@ -3,8 +3,8 @@
 on DEEP1B, for two configurations at 0.9 recall, each with its own IVF index:
 PIM_Fermat at p = 65537 and PIM_Limb at p = 7340033 (Limb fits up to 50M).
 
-Per query (client.csv + server.csv of `impress.py run search --index ivf
---backend both`, runs labelled e2e-p<prime>*; later runs override earlier):
+Per query (client.csv + server.csv of `impress.py run search --backend both`,
+runs labelled e2e-p<prime>*; later runs override earlier):
   query prep  client query building and encryption (query_prep_avg_ms)
   network     local transfer cost (send + recv - server Answer, i.e. encoding
               and copies) + modelled network time on Compass's fast (default)
