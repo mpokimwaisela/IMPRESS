@@ -7,6 +7,7 @@ set(SEARCH_UTILS_SRCS
   utils/io_utils.cpp
   utils/search_utils.cpp
   utils/timing_utils.cpp
+  utils/wire_codec.cpp
 )
 
 set(SEARCH_SUPPORT_SRCS
@@ -54,6 +55,9 @@ target_link_libraries(eval_ogp PRIVATE search_support)
 add_executable(eval_approximations eval_approximations.cpp)
 target_link_libraries(eval_approximations PRIVATE search_support)
 
+add_executable(wire_codec_test wire_codec_test.cpp)
+target_link_libraries(wire_codec_test PRIVATE search_support)
+
 add_executable(chunked_correctness_test chunked_correctness_test.cpp)
 target_link_libraries(chunked_correctness_test PRIVATE search_support)
 
@@ -78,6 +82,7 @@ foreach(target
     verify
     eval_ogp
     eval_approximations
+    wire_codec_test
     chunked_correctness_test)
   configure_search_target(${target})
 endforeach()

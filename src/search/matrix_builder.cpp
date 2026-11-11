@@ -39,7 +39,7 @@ ClusterStats ComputeClusterStats(const std::vector<uint32_t>& cluster_sizes,
 MatrixData BuildMatrixFromClusters(
     const float* corpus, int n_vectors, int dim,
     const std::vector<std::vector<int>>& clusters,
-    const QuantParams& qp) {
+    const DatabaseQuant& dq) {
 
   MatrixData result;
   const int n_clusters = static_cast<int>(clusters.size());
@@ -72,9 +72,7 @@ MatrixData BuildMatrixFromClusters(
       const float* v = corpus + static_cast<size_t>(vec_id) * dim;
       uint32_t* dst = result.matrix_data.data() + row * KD +
                       static_cast<size_t>(c) * dim;
-      for (int j = 0; j < dim; ++j) {
-        dst[j] = QuantizeScalar(v[j], qp);
-      }
+      QuantizeDatabaseVec(v, dim, dq, dst);
     }
   }
 

@@ -41,9 +41,11 @@ struct SearchResponse {
   }
 };
 
+// Field-element buffers (payload, queries, responses) use the wire format of
+// wire_codec.h, chosen from the prime p (meta.p for the upload).
 void SendUpload(int fd, const Meta &meta, const emvp::Matrix &payload);
 void SendSearch(int fd, int n_probe,
-                const std::vector<emvp::SlsnQuery> &queries);
-SearchResponse RecvResult(int fd, uint32_t resp_size);
+                const std::vector<emvp::SlsnQuery> &queries, uint32_t p);
+SearchResponse RecvResult(int fd, uint32_t resp_size, uint32_t p);
 
 } // namespace IMPRESS

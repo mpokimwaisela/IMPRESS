@@ -163,10 +163,11 @@ int main(int argc, char** argv) {
 
   // 4. Build IMPRESS matrix
   timer.Reset();
-  IMPRESS::QuantParams qp{prime, IMPRESS::ComputeSafeScale(prime, dim)};
+  IMPRESS::QuantParams qp{prime, IMPRESS::ComputeQueryScale(prime, dim)};
+  IMPRESS::DatabaseQuant dq{prime, IMPRESS::ComputeDatabaseScale(prime, dim, qp.scale)};
 
   IMPRESS::MatrixData matrix = IMPRESS::BuildMatrixFromClusters(
-      corpus.data(), n_samples, dim, ogp_clusters, qp);
+      corpus.data(), n_samples, dim, ogp_clusters, dq);
   const double build_ms = timer.ElapsedMs();
 
   const IMPRESS::ClusterStats stats =

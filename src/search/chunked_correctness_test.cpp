@@ -7,6 +7,7 @@
 #include "emvp_adapter.h"
 #include "matrix_builder.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -100,6 +101,33 @@ bool RunCase(const Shape& sh, const std::string& label) {
         std::cerr << "[FAIL " << label << "] cluster=" << c
                   << " row=" << row << " expected=" << expected[row]
                   << " got=" << decoded[row] << "\n";
+        return false;
+      }
+    }
+  }
+  // One query selecting a cluster in every chunk (IVF placement), with some
+  // chunks left as zero segments: each chunk's slice must decode to its own
+  // cluster's scores.
+  std::mt19937_64 rng(sh.seed ^ 0x5EED);
+  for (int round = 0; round < 4; ++round) {
+    std::vector<int> slots(cmvp.NumChunks(), -1);
+    for (uint32_t chunk = 0; chunk < cmvp.NumChunks(); ++chunk) {
+      const uint32_t in_chunk = std::min(sh.B, sh.K - chunk * sh.B);
+      if (round == 0 || rng() % 4 != 0) {
+        slots[chunk] = static_cast<int>(rng() % in_chunk);
+      }
+    }
+    auto q_fp = RandomQueryFp(sh.D, sh.seed * 97u + round);
+    auto [cq, aux] = cmvp.CombinedQueryPerChunk(q_fp, slots,
+                                                static_cast<int>(sh.D), sk);
+    auto response = cmvp.Answer(cq);
+    for (uint32_t chunk = 0; chunk < cmvp.NumChunks(); ++chunk) {
+      if (slots[chunk] < 0) continue;
+      const uint32_t cluster = chunk * sh.B + static_cast<uint32_t>(slots[chunk]);
+      auto decoded = cmvp.DecodeChunk(response, chunk, aux[chunk], sk);
+      if (decoded != CleartextMatVec(ref, q_fp, cluster)) {
+        std::cerr << "[FAIL " << label << "] per-chunk query, chunk=" << chunk
+                  << " cluster=" << cluster << "\n";
         return false;
       }
     }

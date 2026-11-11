@@ -17,20 +17,44 @@
 #include "io_utils.h"
 #include "cli_utils.h"
 #include "timing_utils.h"
+#include "wire_codec.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
-
 namespace {
+
+// Router dot products, accumulated in double (SIMD via OpenMP).
+inline double DotF(const float* a, const float* b, uint32_t n) {
+  double acc = 0.0;
+#pragma omp simd reduction(+ : acc)
+  for (uint32_t j = 0; j < n; ++j) acc += static_cast<double>(a[j]) * b[j];
+  return acc;
+}
+
+inline double DotQI8(const float* q, const int8_t* code, uint32_t n) {
+  double acc = 0.0;
+#pragma omp simd reduction(+ : acc)
+  for (uint32_t j = 0; j < n; ++j) acc += static_cast<double>(q[j]) * code[j];
+  return acc;
+}
+
+inline double DotI8(const int8_t* a, const int8_t* b, uint32_t n) {
+  int64_t acc = 0;
+#pragma omp simd reduction(+ : acc)
+  for (uint32_t j = 0; j < n; ++j) acc += static_cast<int32_t>(a[j]) * b[j];
+  return static_cast<double>(acc);
+}
 
 using IMPRESS::ConfigureOpenMpThreads;
 
@@ -82,6 +106,7 @@ int main(int argc, char** argv) {
   std::string payload_path;
   std::string gp_prefix;
   std::string ogp_clusters_path;
+  std::string ivf_index_dir;
   std::string overlap_str;
 
   int n_clusters = -1;
@@ -98,6 +123,7 @@ int main(int argc, char** argv) {
   bool measure_recall = false;
   bool upload_after_build = true;
   std::string metrics_json_path;
+  std::string results_out_path;  // ranked top-k ids per query (int32 bin)
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -112,6 +138,7 @@ int main(int argc, char** argv) {
                                                           payload_path = argv[++i];
     else if (arg == "--gp-prefix" && i + 1 < argc)        gp_prefix = argv[++i];
     else if (arg == "--ogp-clusters" && i + 1 < argc)     ogp_clusters_path = argv[++i];
+    else if (arg == "--ivf-index" && i + 1 < argc)        ivf_index_dir = argv[++i];
     else if (arg == "--overlap" && i + 1 < argc)          overlap_str = argv[++i];
     else if (arg == "--n-clusters" && i + 1 < argc)       n_clusters = std::stoi(argv[++i]);
     else if (arg == "--k" && i + 1 < argc)                k = std::stoi(argv[++i]);
@@ -126,6 +153,7 @@ int main(int argc, char** argv) {
     else if (arg == "--seed" && i + 1 < argc)             seed = std::stoll(argv[++i]);
     else if (arg == "--measure-recall")                    measure_recall = true;
     else if (arg == "--metrics-json" && i + 1 < argc)     metrics_json_path = argv[++i];
+    else if (arg == "--results-out" && i + 1 < argc)      results_out_path = argv[++i];
     else if (arg == "--no-upload" || arg == "--build-only") upload_after_build = false;
   }
 
@@ -139,20 +167,33 @@ int main(int argc, char** argv) {
       if (corpus_path.empty())
         throw std::runtime_error("--mode build requires --corpus");
 
-      OgpArtifact ogp_artifact =
-          ResolveOgpArtifact(gp_prefix, ogp_clusters_path,
-                             n_clusters, overlap_str, -1);
-      if (max_corpus > 0 && max_corpus != ogp_artifact.num_points) {
-        throw std::runtime_error(
-            "--max-corpus does not match the OGP clusters header; build a "
-            "matching partition for that corpus size");
+      // The partition comes from an IVF index (`impress.py prepare ivf`:
+      // clusters, centroids and chunk placement precomputed) or an OGP index.
+      std::unique_ptr<IMPRESS::IvfIndex> ivf;
+      OgpArtifact ogp_artifact;
+      int effective_max_corpus = 0;
+      if (!ivf_index_dir.empty()) {
+        ivf = std::make_unique<IMPRESS::IvfIndex>(
+            IMPRESS::LoadIvfIndex(ivf_index_dir));
+        effective_max_corpus = static_cast<int>(ivf->points);
+        std::cout << "Loaded IVF index: " << ivf_index_dir << " K=" << ivf->K
+                  << " rows=" << ivf->M << " chunks=" << ivf->chunks
+                  << " B=" << ivf->chunk_B << " N=" << ivf->points << "\n";
+      } else {
+        ogp_artifact = ResolveOgpArtifact(gp_prefix, ogp_clusters_path,
+                                          n_clusters, overlap_str, -1);
+        effective_max_corpus = ogp_artifact.num_points;
+        std::cout << "Resolved OGP artifact: " << ogp_artifact.clusters_path
+                  << " requested_k=" << ogp_artifact.requested_k
+                  << " overlap=" << ogp_artifact.overlap
+                  << " actual_shards=" << ogp_artifact.actual_shards
+                  << " N=" << ogp_artifact.num_points << "\n";
       }
-      const int effective_max_corpus = ogp_artifact.num_points;
-      std::cout << "Resolved OGP artifact: " << ogp_artifact.clusters_path
-                << " requested_k=" << ogp_artifact.requested_k
-                << " overlap=" << ogp_artifact.overlap
-                << " actual_shards=" << ogp_artifact.actual_shards
-                << " N=" << ogp_artifact.num_points << "\n";
+      if (max_corpus > 0 && max_corpus != effective_max_corpus) {
+        throw std::runtime_error(
+            "--max-corpus does not match the index; build a matching index "
+            "for that corpus size");
+      }
 
       // 1. Load corpus
       int n_samples = 0, dim = 0;
@@ -160,32 +201,47 @@ int main(int argc, char** argv) {
                                   effective_max_corpus);
 
       {
-        OverlappingClusters oc =
-            OverlappingClusters::LoadFromFile(ogp_artifact.clusters_path,
-                                              n_samples);
-        n_clusters = oc.num_clusters();
-
-        std::cout << "Loaded OGP clusters: requested_k="
-                  << ogp_artifact.requested_k
-                  << " actual_shards=" << n_clusters
-                  << " total_assignments=" << oc.total_assignments()
-                  << " duplication="
-                  << (static_cast<double>(oc.total_assignments()) /
-                      static_cast<double>(n_samples))
-                  << "\n";
+        std::vector<std::vector<int>> cluster_lists;
+        if (ivf) {
+          if (n_samples != ivf->points || static_cast<uint32_t>(dim) != ivf->D) {
+            throw std::runtime_error("Corpus does not match the IVF index");
+          }
+          cluster_lists = ivf->ClusterLists();
+        } else {
+          OverlappingClusters oc =
+              OverlappingClusters::LoadFromFile(ogp_artifact.clusters_path,
+                                                n_samples);
+          std::cout << "Loaded OGP clusters: requested_k="
+                    << ogp_artifact.requested_k
+                    << " actual_shards=" << oc.num_clusters()
+                    << " total_assignments=" << oc.total_assignments()
+                    << " duplication="
+                    << (static_cast<double>(oc.total_assignments()) /
+                        static_cast<double>(n_samples))
+                    << "\n";
+          cluster_lists = oc.clusters();
+        }
+        n_clusters = static_cast<int>(cluster_lists.size());
         std::cout << "Corpus: " << n_samples << " x " << dim
-                  << "  Partitioner: ogp"
+                  << "  Partitioner: " << (ivf ? "ivf" : "ogp")
                   << "  Clusters: " << n_clusters << "\n";
 
         Timer timer;
         IMPRESS::QuantParams qp{
-            prime, IMPRESS::ComputeSafeScale(prime, dim)};
-        std::cout << "Quantization: p=" << qp.p << " S=" << qp.scale << "\n";
+            prime, IMPRESS::ComputeQueryScale(prime, dim)};
+        const double radius = ivf ? ivf->radius : 1.0;
+        IMPRESS::DatabaseQuant dq{
+            prime, IMPRESS::ComputeDatabaseScale(prime, dim, qp.scale, radius),
+            ivf && !ivf->center.empty() ? ivf->center.data() : nullptr};
+        std::cout << "Quantization: p=" << qp.p << " query S=" << qp.scale
+                  << " database S=" << dq.scale << " (score-aware"
+                  << (dq.center ? ", centred, radius " + std::to_string(radius) : std::string())
+                  << ")\n";
 
         auto matrix = IMPRESS::BuildMatrixFromClusters(
-            corpus.data(), n_samples, dim, oc.clusters(), qp);
+            corpus.data(), n_samples, dim, cluster_lists, dq);
         std::vector<float>().swap(corpus);
-        oc = OverlappingClusters{};
+        std::vector<std::vector<int>>().swap(cluster_lists);
         std::cout << "IMPRESS matrix: " << matrix.M_max << " x ("
                   << matrix.K << " * " << matrix.D << " = "
                   << matrix.K * matrix.D << ")\n";
@@ -207,10 +263,13 @@ int main(int argc, char** argv) {
         const uint32_t D = matrix.D;
         const uint32_t M_max = matrix.M_max;
         const uint32_t KD = K * D;
-        const uint32_t resolved_B = chunk_B > 0
-            ? static_cast<uint32_t>(chunk_B)
+        if (ivf && chunk_B > 0 && static_cast<uint32_t>(chunk_B) != ivf->chunk_B) {
+          throw std::runtime_error("--chunk-B conflicts with the IVF index placement");
+        }
+        const uint32_t resolved_B = ivf ? ivf->chunk_B
+            : chunk_B > 0 ? static_cast<uint32_t>(chunk_B)
             : IMPRESS::PickChunkB(qp.p, D, K, M_max);
-        if (chunk_B == 0) {
+        if (!ivf && chunk_B == 0) {
           std::cout << "Auto-picked chunk B=" << resolved_B << "\n";
         }
 
@@ -218,6 +277,9 @@ int main(int argc, char** argv) {
         cfg.p = qp.p;
         cfg.B = resolved_B;
         IMPRESS::ChunkedRingMVP cmvp(cfg, M_max, K, D);
+        if (ivf && cmvp.NumChunks() != ivf->chunks) {
+          throw std::runtime_error("IVF index chunk count does not match B");
+        }
         const auto& chunk_params = cmvp.ChunkParams();
         std::cout << "Chunked EMVP: num_chunks=" << cmvp.NumChunks()
                   << " B=" << resolved_B
@@ -254,8 +316,24 @@ int main(int argc, char** argv) {
         bs.M_max = M_max;
         bs.cluster_sizes = std::move(cluster_sizes);
         bs.id_map_flat = std::move(id_map_flat);
-        bs.centroids.assign(static_cast<size_t>(K) * D, 0.0f);
-        bs.protocol = BuildState::Protocol::kChunked;
+        if (ivf) {
+          bs.centroids = std::move(ivf->centroids);
+          bs.metric = ivf->metric;
+          bs.protocol = BuildState::Protocol::kChunkedIvf;
+          bs.router_R = ivf->router_R;
+          bs.router_shrink = ivf->router_shrink;
+          bs.rep_scales = std::move(ivf->rep_scales);
+          bs.rep_codes = std::move(ivf->rep_codes);
+          std::cout << "IVF router: "
+                    << (bs.router_R ? std::to_string(bs.router_R) +
+                                          " sub-centroids per cluster, shrink " +
+                                          std::to_string(bs.router_shrink)
+                                    : std::string("centroids"))
+                    << "\n";
+        } else {
+          bs.centroids.assign(static_cast<size_t>(K) * D, 0.0f);
+          bs.protocol = BuildState::Protocol::kChunked;
+        }
         bs.chunk_B = resolved_B;
         bs.chunk_l = chunk_params.l;
         bs.chunk_k_crypto = chunk_params.k;
@@ -315,18 +393,23 @@ int main(int argc, char** argv) {
 
       // 1. Load build state
       auto bs = LoadBuildState(state_path);
-      if (n_probe <= 0 || static_cast<uint32_t>(n_probe) > bs.K) {
+      const bool ivf_state = bs.protocol == BuildState::Protocol::kChunkedIvf;
+      if (ivf_state) {
+        // One query fetches the nearest cluster of every chunk.
+        n_probe = static_cast<int>(bs.K / bs.chunk_B);
+      } else if (n_probe <= 0 || static_cast<uint32_t>(n_probe) > bs.K) {
         throw std::runtime_error(
             "--n-probe must be between 1 and the number of shards (" +
             std::to_string(bs.K) + ")");
       }
       const bool chunked_state =
-          bs.protocol == BuildState::Protocol::kChunked;
+          bs.protocol == BuildState::Protocol::kChunked || ivf_state;
       std::cout << "Loaded state: K=" << bs.K << " D=" << bs.D
                 << " M_max=" << bs.M_max << " l=" << bs.l
                 << " n=" << bs.n << " s=" << bs.s
                 << " n_probe=" << n_probe
-                << " protocol=" << (chunked_state ? "chunked" : "unchunked")
+                << " protocol="
+                << (ivf_state ? "ivf" : chunked_state ? "chunked" : "unchunked")
                 << "\n";
 
       // 2. Reconstruct the client-side cryptographic helper + SecretKey.
@@ -362,7 +445,7 @@ int main(int argc, char** argv) {
       }
 
       IMPRESS::QuantParams qp{
-          bs.p, IMPRESS::ComputeSafeScale(bs.p, static_cast<int>(bs.D))};
+          bs.p, IMPRESS::ComputeQueryScale(bs.p, static_cast<int>(bs.D))};
 
       // 3. Load queries
       int n_queries_total = 0, q_dim = 0;
@@ -372,9 +455,88 @@ int main(int argc, char** argv) {
       if (max_queries > 0 && max_queries < n_queries_total)
         n_queries_total = max_queries;
 
-      // 4. Setup OGP router.
+      // 4. Setup the router: stored centroids (IVF) or the OGP HNSW router.
       std::unique_ptr<HnswRouter> ogp_router;
-      {
+      // IVF sub-centroid router (BuildState::router_R > 0) on the int8 codes
+      // (4x less memory traffic than floats), accumulated in double so the
+      // plaintext simulation (ivf_index.Router) picks the same clusters. For
+      // L2, the squared norms of the sub-centroids and centroids.
+      const bool l2 = bs.metric == BuildState::Metric::kL2;
+      std::vector<double> rep_norms, centroid_norms;
+      if (ivf_state && bs.router_R > 0) {
+        if (l2) {
+          rep_norms.resize(static_cast<size_t>(bs.K) * bs.router_R);
+          for (size_t r = 0; r < rep_norms.size(); ++r) {
+            const double scale = bs.rep_scales[r / bs.router_R];
+            rep_norms[r] = scale * scale *
+                           DotI8(bs.rep_codes.data() + r * bs.D, bs.rep_codes.data() + r * bs.D,
+                                 bs.D);
+          }
+          centroid_norms.resize(bs.K);
+          for (uint32_t k = 0; k < bs.K; ++k) {
+            const float* c = bs.centroids.data() + static_cast<size_t>(k) * bs.D;
+            centroid_norms[k] = DotF(c, c, bs.D);
+          }
+        }
+        std::cout << "IVF router: " << bs.router_R << " sub-centroids per cluster, "
+                  << "shrink " << bs.router_shrink << "\n";
+      }
+      // Sub-centroid router score of cluster k (higher is better).
+      auto router_score = [&](const float* q, uint32_t k) {
+        double sim_c = DotF(q, bs.centroids.data() + static_cast<size_t>(k) * bs.D, bs.D);
+        if (l2) sim_c = 2.0 * sim_c - centroid_norms[k];
+        const double scale = bs.rep_scales[k];
+        double best_rep = -std::numeric_limits<double>::infinity();
+        for (uint32_t r = 0; r < bs.router_R; ++r) {
+          const size_t idx = static_cast<size_t>(k) * bs.router_R + r;
+          double sim = scale * DotQI8(q, bs.rep_codes.data() + idx * bs.D, bs.D);
+          if (l2) sim = 2.0 * sim - rep_norms[idx];
+          best_rep = std::max(best_rep, sim);
+        }
+        return (1.0 - bs.router_shrink) * best_rep + bs.router_shrink * sim_c;
+      };
+      // IVF: best cluster of every chunk; returns the local slot per chunk.
+      auto route_ivf = [&](const std::vector<float>& q) {
+        const uint32_t B = bs.chunk_B;
+        std::vector<int> slots((bs.K + B - 1) / B, -1);  // last chunk may be short
+        if (bs.router_R > 0) {
+          const int n_chunks = static_cast<int>(slots.size());
+#pragma omp parallel for schedule(static)
+          for (int c = 0; c < n_chunks; ++c) {  // chunks are independent
+            double best = -std::numeric_limits<double>::infinity();
+            for (uint32_t s = 0; s < std::min(B, bs.K - c * B); ++s) {
+              const double score = router_score(q.data(), c * B + s);
+              if (score > best) {
+                best = score;
+                slots[c] = static_cast<int>(s);
+              }
+            }
+          }
+          return slots;
+        }
+        for (uint32_t c = 0; c < slots.size(); ++c) {
+          float best = std::numeric_limits<float>::infinity();
+          for (uint32_t s = 0; s < std::min(B, bs.K - c * B); ++s) {
+            const float* cen =
+                bs.centroids.data() + static_cast<size_t>(c * B + s) * bs.D;
+            float score = 0.0f;  // lower is nearer
+            if (bs.metric == BuildState::Metric::kL2) {
+              for (uint32_t j = 0; j < bs.D; ++j) {
+                const float d = q[j] - cen[j];
+                score += d * d;
+              }
+            } else {
+              for (uint32_t j = 0; j < bs.D; ++j) score -= q[j] * cen[j];
+            }
+            if (score < best) {
+              best = score;
+              slots[c] = static_cast<int>(s);
+            }
+          }
+        }
+        return slots;
+      };
+      if (!ivf_state) {
         OgpArtifact ogp_artifact =
             ResolveOgpArtifact(gp_prefix, ogp_clusters_path, n_clusters,
                                overlap_str, static_cast<int>(bs.K));
@@ -424,8 +586,13 @@ int main(int argc, char** argv) {
       double avg_decode_ms = 0.0;
       double avg_rank_ms = 0.0;
       double avg_total_ms = 0.0;
+      // Wire bytes per query (query upload, response download), for modelled
+      // network time; computed outside the timed stages.
+      double sum_upload_bytes = 0.0;
+      double sum_download_bytes = 0.0;
       std::vector<StageTotals> query_stage_totals;
       query_stage_totals.reserve(n_queries_total);
+      std::vector<int32_t> result_ids;  // n_queries x k, for --results-out
 
       for (int qi = 0; qi < n_queries_total; ++qi) {
         Timer query_timer;
@@ -436,9 +603,18 @@ int main(int argc, char** argv) {
                              queries.begin() + static_cast<size_t>(qi + 1) * q_dim);
         const double copy_ms = stage_timer.ElapsedMs();
 
-        // (b) Find probe clusters
+        // (b) Find probe clusters (IVF: one per chunk, in chunk order)
         stage_timer.Reset();
-        std::vector<int> probe_clusters = ogp_router->Search(q, n_probe);
+        std::vector<int> probe_clusters;
+        std::vector<int> ivf_slots;
+        if (ivf_state) {
+          ivf_slots = route_ivf(q);
+          for (uint32_t c = 0; c < ivf_slots.size(); ++c) {
+            probe_clusters.push_back(static_cast<int>(c * bs.chunk_B) + ivf_slots[c]);
+          }
+        } else {
+          probe_clusters = ogp_router->Search(q, n_probe);
+        }
         int actual_probes = static_cast<int>(probe_clusters.size());
         const double coarse_ms = stage_timer.ElapsedMs();
 
@@ -456,61 +632,95 @@ int main(int argc, char** argv) {
         double query_build_ms = 0.0;
 
         stage_timer.Reset();
-        for (int c : probe_clusters) {
-          auto [query, aux] = cmvp->CombinedQuery(q_fp, c, q_dim, sk);
+        if (ivf_state) {
+          auto [query, aux_per_chunk] =
+              cmvp->CombinedQueryPerChunk(q_fp, ivf_slots, q_dim, sk);
           search_queries.push_back(std::move(query));
-          aux_list.push_back(std::move(aux));
+          aux_list = std::move(aux_per_chunk);
+        } else {
+          for (int c : probe_clusters) {
+            auto [query, aux] = cmvp->CombinedQuery(q_fp, c, q_dim, sk);
+            search_queries.push_back(std::move(query));
+            aux_list.push_back(std::move(aux));
+          }
         }
         query_build_ms += stage_timer.ElapsedMs();
+        const int sent = static_cast<int>(search_queries.size());
 
         // (e) Send queries
         stage_timer.Reset();
-        SendSearch(fd, actual_probes, search_queries);
+        SendSearch(fd, sent, search_queries, bs.p);
         const double send_ms = stage_timer.ElapsedMs();
 
         // (f) Receive responses
         stage_timer.Reset();
-        auto result = RecvResult(fd, resp_size);
+        auto result = RecvResult(fd, resp_size, bs.p);
         const double recv_ms = stage_timer.ElapsedMs();
-        if (result.n_probe != actual_probes) {
+        if (result.n_probe != sent) {
           throw std::runtime_error(
               "Server returned a different number of probe responses");
         }
 
-        // (g) Decode and extract scores — one Decode per probe
+        // (g) Decode and extract scores: probes in parallel, each into its
+        // own slice of the candidate arrays (the order of a serial loop).
         stage_timer.Reset();
-        std::vector<int32_t> candidate_ids;
-        std::vector<int32_t> candidate_scores;
-        const size_t candidate_reserve =
-            static_cast<size_t>(actual_probes) * bs.M_max;
-        candidate_ids.reserve(candidate_reserve);
-        candidate_scores.reserve(candidate_reserve);
+        std::vector<size_t> cand_offset(static_cast<size_t>(actual_probes) + 1, 0);
         for (int pi = 0; pi < actual_probes; ++pi) {
-          const uint32_t* resp_ptr = result.ResponseData(pi);
-          std::vector<uint32_t> response_pi(resp_ptr,
-                                            resp_ptr + result.resp_size);
-          const int c = probe_clusters[pi];
-          std::vector<uint32_t> decoded =
-              cmvp->Decode(response_pi, c, aux_list[pi], sk);
-
-          const uint32_t sz = bs.cluster_sizes[c];
-          for (uint32_t row = 0; row < sz; ++row) {
-            int32_t orig_id =
-                bs.id_map_flat[static_cast<size_t>(c) * bs.M_max + row];
-            candidate_ids.push_back(orig_id);
-            candidate_scores.push_back(
-                IMPRESS::FpToSignedScore(decoded[row], bs.p));
+          cand_offset[pi + 1] = cand_offset[pi] + bs.cluster_sizes[probe_clusters[pi]];
+        }
+        std::vector<int32_t> candidate_ids(cand_offset[actual_probes]);
+        std::vector<int32_t> candidate_scores(cand_offset[actual_probes]);
+        std::exception_ptr decode_error;
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(dynamic, 1)
+#endif
+        for (int pi = 0; pi < actual_probes; ++pi) {
+          try {
+            const int c = probe_clusters[pi];
+            // IVF: one shared response, decoded per chunk in place.
+            const std::vector<uint32_t> decoded =
+                ivf_state
+                    ? cmvp->DecodeChunk(result.responses, static_cast<uint32_t>(pi),
+                                        aux_list[pi], sk)
+                    : cmvp->Decode(std::vector<uint32_t>(
+                                       result.ResponseData(pi),
+                                       result.ResponseData(pi) + result.resp_size),
+                                   c, aux_list[pi], sk);
+            const uint32_t sz = bs.cluster_sizes[c];
+            const int32_t* ids = bs.id_map_flat.data() + static_cast<size_t>(c) * bs.M_max;
+            const size_t o = cand_offset[pi];
+            for (uint32_t row = 0; row < sz; ++row) {
+              candidate_ids[o + row] = ids[row];
+              candidate_scores[o + row] = IMPRESS::FpToSignedScore(decoded[row], bs.p);
+            }
+          } catch (...) {
+#if defined(_OPENMP)
+#pragma omp critical(decode_error)
+#endif
+            if (!decode_error) decode_error = std::current_exception();
           }
         }
+        if (decode_error) std::rethrow_exception(decode_error);
         const double decode_ms = stage_timer.ElapsedMs();
 
         // (h) Top-k ranking
         stage_timer.Reset();
         auto ranked = TopKUniqueIdsByScore(candidate_ids, candidate_scores, k,
                                            ScoreOrder::HigherIsBetter);
+        if (!results_out_path.empty()) {
+          for (int r = 0; r < k; ++r) {
+            result_ids.push_back(r < static_cast<int>(ranked.size()) ? ranked[r] : -1);
+          }
+        }
         const double rank_ms = stage_timer.ElapsedMs();
 
         double query_ms = query_timer.ElapsedMs();
+        for (const auto& sq : search_queries) {
+          sum_upload_bytes += static_cast<double>(
+              IMPRESS::WireBytes(sq.vec.data(), sq.vec.size(), bs.p));
+        }
+        sum_download_bytes += static_cast<double>(IMPRESS::WireBytes(
+            result.responses.data(), result.responses.size(), bs.p));
         avg_copy_ms += copy_ms;
         avg_coarse_ms += coarse_ms;
         avg_quantize_ms += quantize_ms;
@@ -554,6 +764,15 @@ int main(int argc, char** argv) {
       }
 
       close(fd);
+
+      if (!results_out_path.empty()) {
+        std::ofstream out(results_out_path, std::ios::binary);
+        const int32_t header[2] = {n_queries_total, k};
+        out.write(reinterpret_cast<const char*>(header), sizeof(header));
+        out.write(reinterpret_cast<const char*>(result_ids.data()),
+                  static_cast<std::streamsize>(result_ids.size() * sizeof(int32_t)));
+        if (!out) throw std::runtime_error("Failed writing " + results_out_path);
+      }
 
       if (n_queries_total > 0) {
         const double denom = static_cast<double>(n_queries_total);
@@ -609,6 +828,10 @@ int main(int argc, char** argv) {
               << ",\n  \"recv_avg_ms\": " << avg_all.recv_ms
               << ",\n  \"decode_avg_ms\": " << avg_all.decode_ms
               << ",\n  \"ranking_avg_ms\": " << avg_all.rank_ms
+              << ",\n  \"upload_bytes_avg\": "
+              << sum_upload_bytes / static_cast<double>(n_queries_total)
+              << ",\n  \"download_bytes_avg\": "
+              << sum_download_bytes / static_cast<double>(n_queries_total)
               << ",\n  \"mrr_at_k\": " << mrr
               << ",\n  \"recall_at_k\": " << recall << "\n}\n";
         }

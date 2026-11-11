@@ -15,8 +15,11 @@ namespace IMPRESS {
 struct BuildState {
   enum class Protocol : uint32_t {
     kUnchunked = 0,
-    kChunked = 1,
+    kChunked = 1,     // OGP: one cluster per query, routed by the HNSW router
+    kChunkedIvf = 2,  // IVF: one cluster per chunk in a single query, routed
+                      // by the stored centroids
   };
+  enum class Metric : uint32_t { kL2 = 0, kInnerProduct = 1 };
 
   int64_t seed = 0;
   uint32_t p = 0;
@@ -40,7 +43,48 @@ struct BuildState {
   uint32_t chunk_n = 0;
   uint32_t chunk_s = 0;
   uint32_t chunk_b = 0;
+  Metric metric = Metric::kL2;  // centroid routing (IVF states only)
+
+  // IVF sub-centroid router (optional; router_R = 0 routes by centroids alone).
+  // Per chunk the client probes the cluster k maximising
+  //   (1 - router_shrink) max_r sim(q, u_kr) + router_shrink sim(q, c_k),
+  // sim(q, x) = q.x (inner product) or 2 q.x - |x|^2 (L2, |q|^2 dropped),
+  // u_kr = rep_scales[k] * rep_codes[(k R + r) D ...] (int8, per-cluster scale).
+  uint32_t router_R = 0;
+  float router_shrink = 0.0f;
+  std::vector<float> rep_scales;  // K
+  std::vector<int8_t> rep_codes;  // K x R x D
 };
+
+// IVF index written by `impress.py prepare ivf` (script/impress/ivf_index.py):
+// <dir>/clusters.ibin  int32 (K, M) + K x M document ids (-1 = empty row)
+// <dir>/centroids.fbin int32 (K, D) + K x D float32, same cluster order
+// <dir>/index.txt      "key value" lines: metric, chunks, chunk_B, points,
+//                      radius (max |x - centre|, 1 without a centre), ...
+// <dir>/center.fbin    optional int32 (1, D) + D float32: database centre
+// <dir>/subcentroids.i8bin, subcentroid_scales.fbin  with index.txt
+//                      "router_reps R" (> 0) and "router_shrink s": int32
+//                      (K*R, D) + int8 codes and int32 (K, 1) + float32 scales,
+//                      the sub-centroid router (see BuildState)
+// Cluster s lies in chunk s / chunk_B; the last chunk may hold fewer clusters.
+struct IvfIndex {
+  uint32_t K = 0, M = 0, D = 0, chunks = 0, chunk_B = 0;
+  int64_t points = 0;
+  double radius = 1.0;
+  std::vector<float> center;     // D floats, or empty (no centring)
+  BuildState::Metric metric = BuildState::Metric::kL2;
+  std::vector<int32_t> rows;     // K x M
+  std::vector<float> centroids;  // K x D
+  uint32_t router_R = 0;         // 0: centroid routing
+  float router_shrink = 0.0f;
+  std::vector<float> rep_scales;  // K
+  std::vector<int8_t> rep_codes;  // K x R x D
+
+  // Document ids of each cluster, empty rows dropped.
+  std::vector<std::vector<int>> ClusterLists() const;
+};
+
+IvfIndex LoadIvfIndex(const std::string& dir);
 
 std::string MatrixPathForState(const std::string& state_path);
 

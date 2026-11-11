@@ -6,10 +6,12 @@
 #include "mvp/matrix.h"
 
 #include "net_utils.h"
+#include "wire_codec.h"
 #include "cli_utils.h"
 #include "timing_utils.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -35,6 +37,7 @@ struct ServerOptions {
   AnswerBackend backend = AnswerBackend::kCpu;
   uint32_t pim_dpus = 0;
   std::string pim_binary;
+  std::string pim_skip_dpus;  // logical DPU indices given no rows (faulty devices)
   int exit_after_searches = 0;
 };
 
@@ -61,7 +64,8 @@ AnswerBackend ParseAnswerBackend(const std::string& value) {
 std::string ResolveDefaultPimBinary(const std::string& argv0) {
   const auto exe_path = std::filesystem::absolute(argv0);
   const auto build_dir = exe_path.parent_path().parent_path();
-  return (build_dir / "dpu_gemv_fermat.bin").string();
+  // uint16-matrix Fermat kernel: half the MRAM of dpu_gemv_fermat, ~20% faster.
+  return (build_dir / "dpu_gemv_fermat16.bin").string();
 }
 
 struct ServerState {
@@ -123,7 +127,8 @@ bool HandleUpload(int fd, const ServerOptions& options, ServerState* state) {
             << next_state.meta.n << " (" << (total * 4.0) / (1024.0 * 1024.0)
             << " MiB)...\n";
 
-  if (!IMPRESS::RecvU32Buffer(fd, next_state.matrix_payload.data.data(), total)) {
+  if (!IMPRESS::RecvFieldBuffer(fd, next_state.matrix_payload.data.data(), total,
+                                next_state.meta.p)) {
     std::cerr << "Failed to receive payload matrix data\n";
     return false;
   }
@@ -202,7 +207,8 @@ bool HandleSearch(int fd, ServerState* state) {
 
   Timer phase_timer;
   if (total_query_len > 0 &&
-      !IMPRESS::RecvU32Buffer(fd, state->query_buffer.data(), total_query_len)) {
+      !IMPRESS::RecvFieldBuffer(fd, state->query_buffer.data(), total_query_len,
+                                state->meta.p)) {
     std::cerr << "Failed to receive queries\n";
     return false;
   }
@@ -255,7 +261,8 @@ bool HandleSearch(int fd, ServerState* state) {
   if (!IMPRESS::SendI32(fd, n_probe))
     return false;
   if (total_resp_len > 0 &&
-      !IMPRESS::SendU32Buffer(fd, state->response_buffer.data(), total_resp_len)) {
+      !IMPRESS::SendFieldBuffer(fd, state->response_buffer.data(), total_resp_len,
+                                state->meta.p)) {
     return false;
   }
   send_ms = phase_timer.ElapsedMs();
@@ -300,6 +307,8 @@ int main(int argc, char** argv) {
       } else if (arg.rfind("--pim-dpus=", 0) == 0) {
         options.pim_dpus =
             static_cast<uint32_t>(std::stoul(arg.substr(std::string("--pim-dpus=").size())));
+      } else if (arg == "--pim-skip-dpus" && i + 1 < argc) {
+        options.pim_skip_dpus = argv[++i];
       } else if (arg == "--pim-binary" && i + 1 < argc) {
         options.pim_binary = argv[++i];
       } else if (arg.rfind("--pim-binary=", 0) == 0) {
@@ -318,6 +327,11 @@ int main(int argc, char** argv) {
 
   if (options.backend == AnswerBackend::kPim && options.pim_binary.empty()) {
     options.pim_binary = ResolveDefaultPimBinary(argv[0]);
+  }
+  if (!options.pim_skip_dpus.empty()) {
+    // Read by PimContext::LoadMatrix (rows are spread over the other DPUs).
+    setenv("EMVP_PIM_SKIP_DPUS", options.pim_skip_dpus.c_str(), 1);
+    std::cout << "PIM: skipping DPUs " << options.pim_skip_dpus << "\n";
   }
 
   ConfigureOpenMpThreads(options.threads);

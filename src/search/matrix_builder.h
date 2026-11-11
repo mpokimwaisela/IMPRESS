@@ -40,11 +40,12 @@ ClusterStats ComputeClusterStats(const std::vector<uint32_t>& cluster_sizes,
 // effective_sizes (no pad rows are filled, they remain zero with id=-1, but
 // there are far fewer of them).
 // The input corpus vectors are assumed to already be normalized as needed by
-// the retrieval metric before quantization and placement.
+// the retrieval metric before quantization and placement. Vectors are
+// quantized with QuantizeDatabaseVec (score-aware, optional centre).
 MatrixData BuildMatrixFromClusters(
     const float* corpus, int n_vectors, int dim,
     const std::vector<std::vector<int>>& clusters,
-    const QuantParams& qp);
+    const DatabaseQuant& dq);
 
 // Build an extended query vector of length derived_l for probing cluster_id.
 // The quantized query (dim elements) is placed at offset cluster_id*dim;

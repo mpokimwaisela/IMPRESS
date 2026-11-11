@@ -234,7 +234,31 @@ std::pair<emvp::SlsnQuery, emvp::SlsnAux> ChunkedRingMVP::CombinedQuery(
   }
 
   const uint32_t target_chunk = ClusterToChunk(cluster_id);
-  const uint32_t local_idx = ClusterToLocalIdx(cluster_id);
+  std::vector<int> slots(num_chunks_, -1);
+  slots[target_chunk] = static_cast<int>(ClusterToLocalIdx(cluster_id));
+  auto [combined_cq, aux_by_chunk] = CombinedQueryPerChunk(q_fp, slots, dim, sk);
+  return {std::move(combined_cq), std::move(aux_by_chunk[target_chunk])};
+}
+
+std::pair<emvp::SlsnQuery, std::vector<emvp::SlsnAux>>
+ChunkedRingMVP::CombinedQueryPerChunk(const std::vector<uint32_t>& q_fp,
+                                      const std::vector<int>& slot_per_chunk,
+                                      int dim, emvp::SecretKey& sk) const {
+  if (slot_per_chunk.size() != num_chunks_) {
+    throw std::invalid_argument(
+        "ChunkedRingMVP::CombinedQueryPerChunk: need one slot per chunk");
+  }
+  if (static_cast<uint32_t>(dim) != D_) {
+    throw std::invalid_argument("ChunkedRingMVP::CombinedQueryPerChunk: dim mismatch");
+  }
+  for (uint32_t chunk = 0; chunk < num_chunks_; ++chunk) {
+    const int slot = slot_per_chunk[chunk];
+    if (slot >= static_cast<int>(B_) ||
+        (slot >= 0 && chunk * B_ + static_cast<uint32_t>(slot) >= K_)) {
+      throw std::out_of_range(
+          "ChunkedRingMVP::CombinedQueryPerChunk: slot out of range");
+    }
+  }
 
   emvp::SlsnQuery combined_cq;
   combined_cq.vec.resize(combined_params_.n);
@@ -248,32 +272,73 @@ std::pair<emvp::SlsnQuery, emvp::SlsnAux> ChunkedRingMVP::CombinedQuery(
 
   std::vector<emvp::SlsnAux> aux_by_chunk(num_chunks_);
 
-  std::vector<uint32_t> zero_chunk(chunk_derived_.l, 0);
+  // RingSlsnMVP::QueryWithRandomness per chunk, in three phases so that the
+  // TDM mask -- most of the work -- runs as (chunk, column block, row block)
+  // tasks over all threads instead of one chunk per thread (with fewer chunks
+  // than threads, a per-chunk loop leaves threads idle). Same result.
+  emvp::TDM& tdm = sk.tdm;
+  tdm.PrepareMaskTasks();   // lazy setup, before any thread uses it
+  const uint32_t row_blocks = tdm.MaskRowBlocks();
+  const uint32_t col_blocks = tdm.MaskColBlocks();
+  const uint32_t block = tdm.MaskBlock();
+  const size_t tasks_per_chunk = static_cast<size_t>(row_blocks) * col_blocks;
+
+  // 1. Unscaled query vector per chunk, padded to the TDM width. Selected
+  //    chunks place the query at the cluster's offset; the others encode a
+  //    zero query. Both look the same to the server.
+  std::vector<std::vector<uint32_t>> query_vec(num_chunks_);
+  std::vector<std::vector<uint32_t>> padded(num_chunks_);
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static) if(num_chunks_ > 1)
 #endif
   for (uint32_t chunk = 0; chunk < num_chunks_; ++chunk) {
-    std::vector<uint32_t> extended;
-    if (chunk == target_chunk) {
-      extended = BuildExtendedQuery(q_fp, static_cast<int>(local_idx), dim,
-                                    chunk_derived_.l);
-    } else {
-      extended = zero_chunk;
-    }
-
-    auto [chunk_cq, chunk_aux] =
-        ring_->QueryWithRandomness(sk, extended,
-                                   nullspace_coeffs[chunk],
-                                   coeffs[chunk],
-                                   static_cast<int64_t>(chunk));
-    std::memcpy(combined_cq.vec.data() +
-                    static_cast<size_t>(chunk) * chunk_params_.n,
-                chunk_cq.vec.data(),
-                static_cast<size_t>(chunk_params_.n) * sizeof(uint32_t));
-    aux_by_chunk[chunk] = std::move(chunk_aux);
+    const std::vector<uint32_t> extended =
+        slot_per_chunk[chunk] >= 0
+            ? BuildExtendedQuery(q_fp, slot_per_chunk[chunk], dim, chunk_derived_.l)
+            : std::vector<uint32_t>(chunk_derived_.l, 0);
+    query_vec[chunk] = ring_->BuildQueryVector(extended, nullspace_coeffs[chunk]);
+    padded[chunk] = query_vec[chunk];
+    padded[chunk].resize(std::max<size_t>(padded[chunk].size(), tdm.MaskPaddedCols()), 0);
   }
 
-  return {std::move(combined_cq), std::move(aux_by_chunk[target_chunk])};
+  // 2. Every mask task of every chunk, one per iteration.
+  std::vector<std::vector<uint32_t>> col_masks(
+      static_cast<size_t>(num_chunks_) * col_blocks,
+      std::vector<uint32_t>(tdm.MaskPaddedRows(), 0));
+  const long long n_tasks = static_cast<long long>(num_chunks_ * tasks_per_chunk);
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(dynamic, 1)
+#endif
+  for (long long t = 0; t < n_tasks; ++t) {
+    const uint32_t chunk = static_cast<uint32_t>(t / tasks_per_chunk);
+    const size_t r = static_cast<size_t>(t % tasks_per_chunk);
+    const uint32_t j = static_cast<uint32_t>(r / row_blocks);
+    const uint32_t i = static_cast<uint32_t>(r % row_blocks);
+    tdm.EvaluateMaskTask(padded[chunk].data(), static_cast<int64_t>(chunk), i, j,
+                         col_masks[static_cast<size_t>(chunk) * col_blocks + j].data() +
+                             static_cast<size_t>(i) * block);
+  }
+
+  // 3. Per chunk: sum the column-block masks, scale the blocks, assemble.
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static) if(num_chunks_ > 1)
+#endif
+  for (uint32_t chunk = 0; chunk < num_chunks_; ++chunk) {
+    std::vector<uint32_t> masks(tdm.MaskPaddedRows(), 0);
+    for (uint32_t j = 0; j < col_blocks; ++j) {
+      tdm.AccumulateMask(masks.data(),
+                         col_masks[static_cast<size_t>(chunk) * col_blocks + j].data());
+    }
+    masks.resize(tdm.MaskRows(), 0);
+    ring_->ScaleQueryBlocks(query_vec[chunk], coeffs[chunk]);
+    std::memcpy(combined_cq.vec.data() +
+                    static_cast<size_t>(chunk) * chunk_params_.n,
+                query_vec[chunk].data(),
+                static_cast<size_t>(chunk_params_.n) * sizeof(uint32_t));
+    aux_by_chunk[chunk] = emvp::SlsnAux{coeffs[chunk], std::move(masks)};
+  }
+
+  return {std::move(combined_cq), std::move(aux_by_chunk)};
 }
 
 std::vector<uint32_t> ChunkedRingMVP::Answer(
@@ -293,7 +358,17 @@ std::vector<uint32_t> ChunkedRingMVP::Decode(
   if (cluster_id < 0 || static_cast<uint32_t>(cluster_id) >= K_) {
     throw std::out_of_range("ChunkedRingMVP::Decode: cluster_id out of range");
   }
-  const uint32_t chunk_idx = ClusterToChunk(cluster_id);
+  return DecodeChunk(full_response, ClusterToChunk(cluster_id), aux, sk);
+}
+
+std::vector<uint32_t> ChunkedRingMVP::DecodeChunk(
+    const std::vector<uint32_t>& full_response,
+    uint32_t chunk_idx,
+    const emvp::SlsnAux& aux,
+    const emvp::SecretKey& sk) const {
+  if (chunk_idx >= num_chunks_) {
+    throw std::out_of_range("ChunkedRingMVP::DecodeChunk: chunk out of range");
+  }
   const size_t per_chunk_resp =
       static_cast<size_t>(chunk_params_.s) * chunk_params_.m;
   const size_t expected_len =

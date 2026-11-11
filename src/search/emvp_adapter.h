@@ -78,6 +78,14 @@ class ChunkedRingMVP {
       const std::vector<uint32_t>& q_fp, int cluster_id, int dim,
       emvp::SecretKey& sk) const;
 
+  // One combined query that selects a cluster in every chunk at once:
+  // `slot_per_chunk[c]` is the local cluster index in chunk c, or -1 for a
+  // zero segment. Returns the query and one aux per chunk (for DecodeChunk).
+  // The server still runs a single Answer over the whole payload.
+  std::pair<emvp::SlsnQuery, std::vector<emvp::SlsnAux>> CombinedQueryPerChunk(
+      const std::vector<uint32_t>& q_fp, const std::vector<int>& slot_per_chunk,
+      int dim, emvp::SecretKey& sk) const;
+
   // Runs one combined Answer over the whole payload; returns a vector of
   // length `num_chunks * s_chunk * m`. From the server's perspective this is
   // a single mat-vec of shape `m x n_combined`; the chunk structure is
@@ -90,6 +98,12 @@ class ChunkedRingMVP {
                                 int cluster_id,
                                 const emvp::SlsnAux& aux,
                                 const emvp::SecretKey& sk) const;
+
+  // Decodes chunk `chunk`'s slice of the response with that chunk's aux.
+  std::vector<uint32_t> DecodeChunk(const std::vector<uint32_t>& full_response,
+                                    uint32_t chunk,
+                                    const emvp::SlsnAux& aux,
+                                    const emvp::SecretKey& sk) const;
 
   uint32_t NumChunks() const { return num_chunks_; }
   uint32_t ChunksPerCluster() const { return B_; }

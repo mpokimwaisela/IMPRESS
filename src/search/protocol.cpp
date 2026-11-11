@@ -1,6 +1,7 @@
 #include "protocol.h"
 
 #include "net_utils.h"
+#include "wire_codec.h"
 
 #include <cstddef>
 #include <cstring>
@@ -17,7 +18,7 @@ void SendUpload(int fd, const Meta& meta, const emvp::Matrix& payload) {
     throw std::runtime_error("Failed to send Upload meta");
   }
   const size_t total = static_cast<size_t>(payload.rows) * payload.cols;
-  if (!SendU32Buffer(fd, payload.data.data(), total)) {
+  if (!SendFieldBuffer(fd, payload.data.data(), total, meta.p)) {
     throw std::runtime_error("Failed to send payload matrix data");
   }
   uint32_t ack = 0;
@@ -30,7 +31,7 @@ void SendUpload(int fd, const Meta& meta, const emvp::Matrix& payload) {
 }
 
 void SendSearch(int fd, int n_probe,
-                const std::vector<emvp::SlsnQuery>& queries) {
+                const std::vector<emvp::SlsnQuery>& queries, uint32_t p) {
   const uint32_t type = static_cast<uint32_t>(MsgType::Search);
   if (!SendU32(fd, type)) {
     throw std::runtime_error("Failed to send Search type");
@@ -60,12 +61,12 @@ void SendSearch(int fd, int n_probe,
                 queries[static_cast<size_t>(i)].vec.data(),
                 query_len * sizeof(uint32_t));
   }
-  if (!SendU32Buffer(fd, flat_queries.data(), flat_queries.size())) {
+  if (!SendFieldBuffer(fd, flat_queries.data(), flat_queries.size(), p)) {
     throw std::runtime_error("Failed to send queries");
   }
 }
 
-SearchResponse RecvResult(int fd, uint32_t resp_size) {
+SearchResponse RecvResult(int fd, uint32_t resp_size, uint32_t p) {
   uint32_t raw_type = 0;
   if (!RecvU32(fd, &raw_type)) {
     throw std::runtime_error("Failed reading Result type");
@@ -85,7 +86,8 @@ SearchResponse RecvResult(int fd, uint32_t resp_size) {
   }
   if (result.n_probe > 0) {
     result.responses.resize(static_cast<size_t>(result.n_probe) * resp_size);
-    if (!RecvU32Buffer(fd, result.responses.data(), result.responses.size())) {
+    if (!RecvFieldBuffer(fd, result.responses.data(), result.responses.size(),
+                         p)) {
       throw std::runtime_error("Failed reading responses");
     }
   }
