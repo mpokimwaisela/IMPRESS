@@ -114,6 +114,9 @@ if (DPU_FOUND)
   add_dpu_kernel(dpu_gemv                dpu_gemv.c                -DNR_TASKLETS=16 -DBL=10)
   add_dpu_kernel(dpu_gemv_fermat         dpu_gemv_fermat.c         -DNR_TASKLETS=12 -DBL=10)
   add_dpu_kernel(dpu_gemv_rns            dpu_gemv_rns.c            -DNR_TASKLETS=16)
+  add_dpu_kernel(dpu_gemv_rns_crt        dpu_gemv_rns_crt.c        -DNR_TASKLETS=16)
+  add_dpu_kernel(dpu_gemv_fermat16       dpu_gemv_fermat16.c       -DNR_TASKLETS=12 -DBL=10)
+  add_dpu_kernel(dpu_gemv_p24            dpu_gemv_p24.c            -DNR_TASKLETS=12 -DBL=10)
 
   if (BUILD_EXPERIMENTS)
     add_dpu_kernel(dpu_gemv_fermat_batch   dpu_gemv_fermat_batch.c   -DNR_TASKLETS=12 -DBL=10 -DMAX_BATCH_SIZE=16)
@@ -128,6 +131,12 @@ if (DPU_FOUND)
       add_dpu_kernel(dpu_gemv_t${_nt}          dpu_gemv.c          -DNR_TASKLETS=${_nt} -DBL=10)
       add_dpu_kernel(dpu_gemv_fermat_t${_nt}   dpu_gemv_fermat.c   -DNR_TASKLETS=${_nt} -DBL=10)
       add_dpu_kernel(dpu_gemv_rns_t${_nt}      dpu_gemv_rns.c      -DNR_TASKLETS=${_nt})
+    endforeach()
+    # ... and for the uint16 Fermat and Limb (p24) kernels, up to their default
+    # 12 tasklets (16 overflow WRAM). Run with `impress.py run pim-kernels`.
+    foreach(_nt 1 2 4 8 12)
+      add_dpu_kernel(dpu_gemv_fermat16_t${_nt} dpu_gemv_fermat16.c -DNR_TASKLETS=${_nt} -DBL=10)
+      add_dpu_kernel(dpu_gemv_p24_t${_nt}      dpu_gemv_p24.c      -DNR_TASKLETS=${_nt} -DBL=10)
     endforeach()
   endif()
 
@@ -202,6 +211,16 @@ if (DPU_FOUND AND BUILD_EXPERIMENTS)
 endif()
 
 
+# Roofline inputs (impress.py run roofline): CPU EMVP phases, DRAM bandwidth
+# and the peak throughput of Answer's AVX2 loop, under one OpenMP setup.
+add_executable(emvp_roofline apps/roofline.cpp)
+target_link_libraries(emvp_roofline PRIVATE emvp_core)
+find_package(OpenMP REQUIRED)
+target_link_libraries(emvp_roofline PRIVATE OpenMP::OpenMP_CXX)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(emvp_roofline PRIVATE -O3 -march=native)
+endif()
+
 # Tests
 add_executable(emvp_test apps/test.cpp)
 target_link_libraries(emvp_test PRIVATE emvp_core)
@@ -213,6 +232,13 @@ if (DPU_FOUND)
     DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
   )
   add_dependencies(rns_correctness_test dpu_gemv_rns)
+
+  # uint16-matrix Fermat kernel vs the uint32 one (same data, timed).
+  add_executable(pim_u16_compare apps/pim_u16_compare.cpp)
+  target_link_libraries(pim_u16_compare PRIVATE emvp_core)
+  target_compile_definitions(pim_u16_compare PRIVATE
+    DPU_BINARY_DIR="${CMAKE_BINARY_DIR}")
+  add_dependencies(pim_u16_compare dpu_gemv_fermat dpu_gemv_fermat16 dpu_gemv_rns dpu_gemv_rns_crt dpu_gemv_p24)
 endif()
 
 add_executable(rns_equivalence apps/rns_equivalence.cpp)

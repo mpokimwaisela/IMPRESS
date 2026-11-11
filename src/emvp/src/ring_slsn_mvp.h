@@ -36,6 +36,15 @@ class RingSlsnMVP {
       const std::vector<uint32_t>& coeff,
       int64_t slice_num = 0) const;
 
+  // QueryWithRandomness in steps, so a caller can batch the TDM mask tasks of
+  // many slices: the unscaled query vector (n entries; its masks come from
+  // sk.tdm), then the per-block secret scaling, applied after the masks.
+  std::vector<uint32_t> BuildQueryVector(
+      const std::vector<uint32_t>& vec,
+      const std::vector<uint32_t>& nullspace_coeff) const;
+  void ScaleQueryBlocks(std::vector<uint32_t>& query_vector,
+                        const std::vector<uint32_t>& coeff) const;
+
   std::vector<uint32_t> Answer(const Matrix& encoded_matrix,
                                const SlsnQuery& client_query) const;
 

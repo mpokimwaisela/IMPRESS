@@ -92,29 +92,43 @@ std::pair<SlsnQuery, SlsnAux> RingSlsnMVP::QueryWithRandomness(
         "RingSlsnMVP::QueryWithRandomness: randomness has invalid size");
   }
 
+  std::vector<uint32_t> query_vector = BuildQueryVector(vec, nullspace_coeff);
+
+  std::vector<uint32_t> masks =
+      sk.tdm.EvaluationCircuitPerSlice(query_vector, slice_num);
+
+  ScaleQueryBlocks(query_vector, coeff);
+
+  SlsnQuery query{std::move(query_vector)};
+  SlsnAux aux{coeff, std::move(masks)};
+  return {std::move(query), std::move(aux)};
+}
+
+std::vector<uint32_t> RingSlsnMVP::BuildQueryVector(
+    const std::vector<uint32_t>& vec,
+    const std::vector<uint32_t>& nullspace_coeff) const {
+  const SlsnParams& p = slsn_.Params();
   std::vector<uint32_t> query_vector(p.n, 0);
 
-  std::copy(nullspace_coeff.begin(), nullspace_coeff.end(),
+  std::copy(nullspace_coeff.begin(), nullspace_coeff.begin() + p.k,
             query_vector.begin() + p.l);
 
   std::vector<uint32_t> lsn_encoded = encoder_.EncodeLSN(nullspace_coeff.data());
   std::copy(lsn_encoded.begin(), lsn_encoded.end(), query_vector.begin());
 
   p.field.AddVectors(query_vector, 0, query_vector, 0, vec, 0, p.l);
+  return query_vector;
+}
 
-  std::vector<uint32_t> masks =
-      sk.tdm.EvaluationCircuitPerSlice(query_vector, slice_num);
-
+void RingSlsnMVP::ScaleQueryBlocks(std::vector<uint32_t>& query_vector,
+                                   const std::vector<uint32_t>& coeff) const {
+  const SlsnParams& p = slsn_.Params();
   // Scale each block by its secret coefficient; Decode divides it back out.
   for (uint32_t i = 0; i < p.s; ++i) {
     const size_t offset = static_cast<size_t>(i) * p.b;
     p.field.MulVector(query_vector, offset, query_vector, offset, coeff[i],
                       p.b);
   }
-
-  SlsnQuery query{std::move(query_vector)};
-  SlsnAux aux{coeff, std::move(masks)};
-  return {std::move(query), std::move(aux)};
 }
 
 std::vector<uint32_t> RingSlsnMVP::Answer(

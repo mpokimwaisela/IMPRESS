@@ -266,7 +266,8 @@ uint32_t RnsBasisBuilder::ModInverse(uint32_t a, uint32_t mod) const {
   return static_cast<uint32_t>(t);
 }
 
-RnsBasis RnsBasisBuilder::Build(uint32_t field_modulus, uint32_t dot_length) {
+RnsBasis RnsBasisBuilder::Build(uint32_t field_modulus, uint32_t dot_length,
+                                bool centered) {
   if (field_modulus <= 1u) {
     throw std::runtime_error("RnsBasisBuilder: field_modulus > 1 required.");
   }
@@ -279,8 +280,12 @@ RnsBasis RnsBasisBuilder::Build(uint32_t field_modulus, uint32_t dot_length) {
   const unsigned __int128 max_term =
       static_cast<unsigned __int128>(field_modulus - 1u) *
       static_cast<unsigned __int128>(field_modulus - 1u);
+  const unsigned __int128 half = (field_modulus - 1u) / 2u;
+  const unsigned __int128 centered_bound =
+      static_cast<unsigned __int128>(dot_length) * half * half;  // B
   const unsigned __int128 target =
-      static_cast<unsigned __int128>(dot_length) * max_term + 1u;
+      centered ? 2u * centered_bound + 1u
+               : static_cast<unsigned __int128>(dot_length) * max_term + 1u;
 
   // Greedily add moduli until dynamic range exceeds target
   const auto add_candidate = [&](uint8_t candidate) {
@@ -309,6 +314,16 @@ RnsBasis RnsBasisBuilder::Build(uint32_t field_modulus, uint32_t dot_length) {
         "RnsBasisBuilder: unable to build RNS basis with sufficient dynamic range.");
   }
 
+  if (centered) {
+    basis.centered = true;
+    for (const auto& info : basis.metadata) {
+      basis.centered_offsets.push_back(
+          static_cast<uint8_t>(centered_bound % info.modulus));
+    }
+    basis.centered_offset_mod_p =
+        static_cast<uint32_t>(centered_bound % field_modulus);
+  }
+
   // Build Garner pair inverses: inv[i][j] = inv of m[j] mod m[i]
   const size_t nr_moduli = basis.metadata.size();
   basis.garner_pair_inverses.assign(nr_moduli * nr_moduli, 0u);
@@ -329,6 +344,12 @@ RnsBasis RnsBasisBuilder::Build(uint32_t field_modulus, uint32_t dot_length) {
 RnsBasis RnsBasis::CreateDefault(uint32_t field_modulus, uint32_t dot_length) {
   const RnsModuliMode mode = GetRnsModuliMode();
   return CreateWithMode(field_modulus, dot_length, mode);
+}
+
+RnsBasis RnsBasis::CreateCentered(uint32_t field_modulus,
+                                  uint32_t dot_length) {
+  RnsBasisBuilder builder(GetRnsModuliMode());
+  return builder.Build(field_modulus, dot_length, /*centered=*/true);
 }
 
 RnsBasis RnsBasis::CreateWithMode(uint32_t field_modulus, uint32_t dot_length,

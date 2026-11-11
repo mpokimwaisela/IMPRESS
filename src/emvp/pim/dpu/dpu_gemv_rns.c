@@ -268,8 +268,8 @@ int main(void)
           const uint32_t packed_b = *((const uint32_t *)(const void *)b_ptr);
           DPU_ACCUMULATE_U8X8_BATCH4_SEQREAD_SUMS(
               sum0, sum1, sum2, sum3, sum4, sum5, sum6, sum7, a_ptr,
-              packed_b & 0xFFu, (packed_b >> 8) & 0xFFu,
-              (packed_b >> 16) & 0xFFu, packed_b >> 24);
+              /* mul_*_ul reads only byte 0 of the scalar: no masking */
+              packed_b, packed_b >> 8, packed_b >> 16, packed_b >> 24);
           b_ptr += RNS_SEQREAD_BATCH_COLS;
           a_ptr += RNS_SEQREAD_BATCH_BYTES;
         }

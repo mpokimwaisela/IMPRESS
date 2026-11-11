@@ -9,6 +9,8 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "dpu/common.h"
@@ -23,6 +25,7 @@
 
 extern "C" {
 #include <dpu.h>
+#include <dpu_management.h>
 }
 
 namespace emvp {
@@ -113,7 +116,14 @@ static bool IsRnsKernelBinary(const std::string &binary_path) {
   return binary_path.find("dpu_gemv_rns") != std::string::npos;
 }
 
-static uint32_t ColumnAlignElems(bool is_rns) {
+// uint16 matrix kernel (dpu_gemv_fermat16): A stored in 16 bits, the rare
+// value 65536 (= -1 mod p) stored as 0 and corrected on the host.
+static bool IsU16KernelBinary(const std::string &binary_path) {
+  return binary_path.find("dpu_gemv_fermat16") != std::string::npos;
+}
+
+static uint32_t ColumnAlignElems(bool is_rns, bool is_u16 = false) {
+  if (is_u16) return 4u;  // 8-byte MRAM rows of uint16 values
   return is_rns ? kRnsSeqreadAlignElems : 8u / sizeof(uint32_t);
 }
 
@@ -157,6 +167,14 @@ struct PimContext::Impl {
   bool allocated = false;
   bool matrix_loaded = false;
   bool is_rns = false;
+  // dpu_gemv_rns_crt: RNS inputs, but the DPU reconstructs each output mod p
+  // (uint32 results, no host CRT).
+  bool rns_dpu_crt = false;
+  bool is_u16 = false;
+  // uint16 kernel: per matrix value 65536, the packed_C index of its output
+  // and the query index whose value must be subtracted.
+  std::vector<uint64_t> u16_fix_c;
+  std::vector<uint32_t> u16_fix_q;
 
   // Layout params cached from LoadMatrix
   uint32_t m_rows = 0;
@@ -165,6 +183,10 @@ struct PimContext::Impl {
   uint32_t p_mod = 0;
 
   uint32_t rows_per_dpu = 0;
+  // Rows held by each physical DPU (start, count). DPUs listed in
+  // EMVP_PIM_SKIP_DPUS (comma-separated logical indices) get no rows.
+  std::vector<uint32_t> dpu_row_start;
+  std::vector<uint32_t> dpu_rows;
   uint32_t max_rows = 0;
   uint32_t n_size_pad = 0;
 
@@ -197,6 +219,9 @@ PimContext::PimContext(uint32_t nr_dpus, const char *dpu_binary)
     : impl_(std::make_unique<Impl>()) {
   const std::string binary_path = ResolveDpuBinaryPath(dpu_binary);
   impl_->is_rns = IsRnsKernelBinary(binary_path);
+  impl_->rns_dpu_crt =
+      binary_path.find("dpu_gemv_rns_crt") != std::string::npos;
+  impl_->is_u16 = IsU16KernelBinary(binary_path);
 
   DPU_ASSERT(dpu_alloc(nr_dpus == 0 ? DPU_ALLOCATE_ALL : nr_dpus, nullptr,
                        &impl_->dpu_set));
@@ -217,11 +242,59 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   const uint32_t b = n / s;
 
   const uint32_t col_align_elems =
-      ColumnAlignElems(impl_->is_rns);
+      ColumnAlignElems(impl_->is_rns, impl_->is_u16);
   const uint32_t row_align_elems = RowAlignElems(impl_->is_rns);
   const uint32_t n_size_pad = round_up_multiple(b, col_align_elems);
 
-  const uint32_t rows_per_dpu = ceil_div(m, impl_->nr_dpus);
+  // Optional DPU exclusion (e.g. a device known to compute wrong results):
+  // excluded DPUs receive no rows; the others share all rows evenly.
+  // EMVP_PIM_SKIP_DPUS lists physical DPUs as rank.slice.member (stable under
+  // any allocation size) or logical indices of this allocation.
+  std::vector<bool> skip(impl_->nr_dpus, false);
+  if (const char *env = std::getenv("EMVP_PIM_SKIP_DPUS")) {
+    std::vector<std::string> physical(impl_->nr_dpus);
+    {
+      struct dpu_set_t d;
+      uint32_t i;
+      DPU_FOREACH(impl_->dpu_set, d, i) {
+        struct dpu_t *t = dpu_from_set(d);
+        // The rank id carries the backend in its top bits; keep the index.
+        const unsigned rank = static_cast<unsigned>(dpu_get_rank_id(dpu_get_rank(t))) & 0xFFFu;
+        physical[i] = std::to_string(rank) + "." + std::to_string(dpu_get_slice_id(t)) + "." +
+                      std::to_string(dpu_get_member_id(t));
+      }
+    }
+    std::string list(env);
+    size_t pos = 0;
+    while (pos < list.size()) {
+      const size_t comma = list.find(',', pos);
+      const std::string item = list.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+      if (item.find('.') != std::string::npos) {
+        for (uint32_t i = 0; i < impl_->nr_dpus; ++i) {
+          if (physical[i] == item) skip[i] = true;
+        }
+      } else if (!item.empty()) {
+        const unsigned long idx = std::stoul(item);
+        if (idx < impl_->nr_dpus) skip[idx] = true;
+      }
+      if (comma == std::string::npos) break;
+      pos = comma + 1;
+    }
+  }
+  const uint32_t active_dpus = static_cast<uint32_t>(
+      std::count(skip.begin(), skip.end(), false));
+  if (active_dpus == 0u) {
+    throw std::runtime_error("PimContext: EMVP_PIM_SKIP_DPUS excludes every DPU");
+  }
+  const uint32_t rows_per_dpu = ceil_div(m, active_dpus);
+  impl_->dpu_row_start.assign(impl_->nr_dpus, m);
+  impl_->dpu_rows.assign(impl_->nr_dpus, 0u);
+  for (uint32_t d = 0, a = 0; d < impl_->nr_dpus; ++d) {
+    if (skip[d]) continue;
+    const uint32_t start = a++ * rows_per_dpu;
+    impl_->dpu_row_start[d] = std::min(start, m);
+    impl_->dpu_rows[d] = start < m ? std::min(rows_per_dpu, m - start) : 0u;
+  }
   const uint32_t max_rows =
       std::max(row_align_elems,
                round_up_multiple(rows_per_dpu, row_align_elems));
@@ -243,7 +316,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   impl_->bytes_meta_per_dpu = 0u;
 
   if (impl_->is_rns) {
-    impl_->rns_basis = RnsBasis::CreateDefault(p, b);
+    impl_->rns_basis = RnsBasis::CreateCentered(p, b);
     {
       const auto& moduli = impl_->rns_basis.metadata;
       const size_t n_mod = moduli.size();
@@ -276,14 +349,19 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     impl_->bytes_B_per_dpu =
         elems_B * impl_->rns_basis.metadata.size() * sizeof(uint8_t);
     impl_->bytes_C_per_dpu =
-        elems_C * impl_->rns_basis.metadata.size() * sizeof(uint8_t);
+        impl_->rns_dpu_crt
+            ? elems_C * sizeof(uint32_t)
+            : elems_C * impl_->rns_basis.metadata.size() * sizeof(uint8_t);
     impl_->bytes_meta_per_dpu =
-        round_up_multiple(
+        impl_->rns_dpu_crt
+            ? round_up_multiple(static_cast<uint32_t>(sizeof(rns_crt_meta_t)), 8u)
+            : round_up_multiple(
             static_cast<uint32_t>(impl_->rns_basis.metadata.size() *
                                   sizeof(rns_modulus_info_t)),
             8u);
   } else {
-    impl_->bytes_A_per_dpu = elems_A * sizeof(uint32_t);
+    impl_->bytes_A_per_dpu =
+        elems_A * (impl_->is_u16 ? sizeof(uint16_t) : sizeof(uint32_t));
     impl_->bytes_B_per_dpu = elems_B * sizeof(uint32_t);
     impl_->bytes_C_per_dpu = elems_C * sizeof(uint32_t);
   }
@@ -313,10 +391,8 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
 #pragma omp parallel for schedule(static)
 #endif
   for (uint32_t d = 0; d < impl_->nr_dpus; d++) {
-    const uint32_t global_row_start = d * rows_per_dpu;
-    const uint32_t local_rows =
-        (global_row_start < m) ? std::min(rows_per_dpu, m - global_row_start)
-                               : 0u;
+    const uint32_t global_row_start = impl_->dpu_row_start[d];
+    const uint32_t local_rows = impl_->dpu_rows[d];
 
     input_args[d].n_size = b;
     input_args[d].n_size_pad = n_size_pad;
@@ -363,10 +439,8 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
       const size_t plane = plane_block / static_cast<size_t>(s);
       const uint32_t blk =
           static_cast<uint32_t>(plane_block - plane * static_cast<size_t>(s));
-      const uint32_t global_row_start = d * rows_per_dpu;
-      const uint32_t local_rows =
-          (global_row_start < m) ? std::min(rows_per_dpu, m - global_row_start)
-                                 : 0u;
+      const uint32_t global_row_start = impl_->dpu_row_start[d];
+      const uint32_t local_rows = impl_->dpu_rows[d];
       if (local_rows == 0u) {
         continue;
       }
@@ -388,7 +462,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
         uint8_t *dst_group =
             dst_blk + static_cast<size_t>(row_group) * row_group_stride;
         for (uint32_t j = 0; j < b; ++j) {
-          const uint8_t value = static_cast<uint8_t>(src[j] % mod);
+          const uint8_t value = CenteredResidue(src[j], p, mod);
           dst_group[static_cast<size_t>(j) * 8u + lane] = value;
         }
       }
@@ -402,6 +476,63 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
                              DPU_MRAM_HEAP_POINTER_NAME, 0,
                              impl_->bytes_A_per_dpu, DPU_XFER_DEFAULT));
+  } else if (impl_->is_u16) {
+    if (p != 65537u) {
+      throw std::runtime_error("dpu_gemv_fermat16 requires p = 65537");
+    }
+    std::vector<uint16_t> packed_A(
+        static_cast<size_t>(impl_->nr_dpus) * elems_A, 0u);
+    std::vector<std::vector<uint64_t>> fix_c(impl_->nr_dpus);
+    std::vector<std::vector<uint32_t>> fix_q(impl_->nr_dpus);
+    bool out_of_field = false;
+
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (uint32_t d = 0; d < impl_->nr_dpus; d++) {
+      const uint32_t global_row_start = impl_->dpu_row_start[d];
+      const uint32_t local_rows = impl_->dpu_rows[d];
+      uint16_t *A_d = packed_A.data() + static_cast<size_t>(d) * elems_A;
+      for (uint32_t blk = 0; blk < s; blk++) {
+        for (uint32_t lr = 0; lr < local_rows; lr++) {
+          const uint32_t *src = encoded_matrix.data.data() +
+                                static_cast<size_t>(blk) * m * b +
+                                static_cast<size_t>(global_row_start + lr) * b;
+          uint16_t *dst = A_d + static_cast<size_t>(blk) * max_rows * n_size_pad +
+                          static_cast<size_t>(lr) * n_size_pad;
+          for (uint32_t j = 0; j < b; j++) {
+            const uint32_t v = src[j];
+            if (__builtin_expect(v > 0xFFFFu, 0)) {
+              if (v != 65536u) out_of_field = true;
+              dst[j] = 0u;  // corrected on the host after the kernel
+              fix_c[d].push_back(static_cast<uint64_t>(d) * elems_C +
+                                 static_cast<uint64_t>(blk) * max_rows + lr);
+              fix_q[d].push_back(blk * b + j);
+            } else {
+              dst[j] = static_cast<uint16_t>(v);
+            }
+          }
+        }
+      }
+    }
+    if (out_of_field) {
+      throw std::runtime_error("PimContext: matrix value >= p for the uint16 kernel");
+    }
+    impl_->u16_fix_c.clear();
+    impl_->u16_fix_q.clear();
+    for (uint32_t d = 0; d < impl_->nr_dpus; d++) {
+      impl_->u16_fix_c.insert(impl_->u16_fix_c.end(), fix_c[d].begin(), fix_c[d].end());
+      impl_->u16_fix_q.insert(impl_->u16_fix_q.end(), fix_q[d].begin(), fix_q[d].end());
+    }
+
+    i = 0;
+    DPU_FOREACH(impl_->dpu_set, dpu, i) {
+      DPU_ASSERT(dpu_prepare_xfer(dpu, packed_A.data() +
+                                           static_cast<size_t>(i) * elems_A));
+    }
+    DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
+                             DPU_MRAM_HEAP_POINTER_NAME, 0,
+                             impl_->bytes_A_per_dpu, DPU_XFER_DEFAULT));
   } else {
     std::vector<uint32_t> packed_A(
         static_cast<size_t>(impl_->nr_dpus) * elems_A, pad_value);
@@ -410,10 +541,8 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
 #pragma omp parallel for schedule(static)
 #endif
     for (uint32_t d = 0; d < impl_->nr_dpus; d++) {
-      const uint32_t global_row_start = d * rows_per_dpu;
-      const uint32_t local_rows =
-          (global_row_start < m) ? std::min(rows_per_dpu, m - global_row_start)
-                                 : 0u;
+      const uint32_t global_row_start = impl_->dpu_row_start[d];
+      const uint32_t local_rows = impl_->dpu_rows[d];
       uint32_t *A_d = packed_A.data() + static_cast<size_t>(d) * elems_A;
 
       for (uint32_t blk = 0; blk < s; blk++) {
@@ -458,8 +587,48 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     meta_offset = (meta_offset + 7u) & ~static_cast<size_t>(7u);
 
     std::vector<uint8_t> meta_bytes(impl_->bytes_meta_per_dpu, 0u);
-    std::memcpy(meta_bytes.data(), impl_->rns_basis.metadata.data(),
-                impl_->rns_basis.metadata.size() * sizeof(rns_modulus_info_t));
+    if (impl_->rns_dpu_crt) {
+      // Constants for the on-DPU Garner reconstruction (see common.h).
+      const auto &basis = impl_->rns_basis;
+      const size_t k = basis.metadata.size();
+      if (k > RNS_CRT_MAX_RESIDUES || !basis.centered) {
+        throw std::runtime_error("dpu_gemv_rns_crt: needs <= 16 centered residues");
+      }
+      rns_crt_meta_t meta{};
+      meta.p = p;
+      meta.offset_mod_p = basis.centered_offset_mod_p;
+      meta.nr_residues = static_cast<uint32_t>(k);
+      meta.pow32_mod_p = static_cast<uint32_t>((uint64_t{1} << 32) % p);
+      auto inverse = [](uint32_t a, uint32_t m) {  // a^-1 mod m (gcd = 1)
+        int64_t t = 0, new_t = 1, r = m, new_r = a % m;
+        while (new_r != 0) {
+          const int64_t q = r / new_r;
+          std::tie(t, new_t) = std::make_pair(new_t, t - q * new_t);
+          std::tie(r, new_r) = std::make_pair(new_r, r - q * new_r);
+        }
+        return static_cast<uint32_t>(t < 0 ? t + m : t);
+      };
+      for (size_t r = 0; r < k; ++r) {
+        const uint32_t mi = basis.metadata[r].modulus;
+        meta.modulus[r] = static_cast<uint8_t>(mi);
+        meta.barrett_mu[r] = basis.metadata[r].barrett_mu;
+        meta.centered_offset[r] = basis.centered_offsets[r];
+        for (int byte = 0; byte < 4; ++byte) {
+          meta.prefix_bytes[r][byte] =
+              static_cast<uint8_t>(basis.prefix_mod_p[r] >> (8 * byte));
+        }
+        uint32_t prefix = 1u % mi;  // (m_0..m_{j-1}) mod m_i
+        for (size_t j = 0; j < r; ++j) {
+          meta.garner_w[r][j] = static_cast<uint8_t>(prefix);
+          prefix = prefix * basis.metadata[j].modulus % mi;
+        }
+        meta.garner_inv[r] = static_cast<uint8_t>(r == 0 ? 1u : inverse(prefix, mi));
+      }
+      std::memcpy(meta_bytes.data(), &meta, sizeof(meta));
+    } else {
+      std::memcpy(meta_bytes.data(), impl_->rns_basis.metadata.data(),
+                  impl_->rns_basis.metadata.size() * sizeof(rns_modulus_info_t));
+    }
     DPU_ASSERT(dpu_broadcast_to(impl_->dpu_set, DPU_MRAM_HEAP_POINTER_NAME,
                                 static_cast<uint32_t>(meta_offset),
                                 meta_bytes.data(),
@@ -513,7 +682,7 @@ void PimContext::RunAnswerImpl(const uint32_t *query_vec,
                        ((plane * static_cast<size_t>(s) + blk) * n_size_pad);
         const uint32_t *src = query_vec + static_cast<size_t>(blk) * b;
         for (uint32_t j = 0; j < b; ++j) {
-          dst[j] = static_cast<uint8_t>(src[j] % mod);
+          dst[j] = CenteredResidue(src[j], impl_->p_mod, mod);
         }
       }
     } else {
@@ -560,7 +729,7 @@ packed_query_ready:
   struct dpu_set_t dpu;
   {
     Profiler::ScopedTimer timer(impl_->profiler, kD2HPrepareStage);
-    if (impl_->is_rns) {
+    if (impl_->is_rns && !impl_->rns_dpu_crt) {
       DPU_FOREACH(impl_->dpu_set, dpu, i) {
         DPU_ASSERT(dpu_prepare_xfer(
             dpu, impl_->packed_C_rns.data() +
@@ -583,7 +752,20 @@ packed_query_ready:
                              impl_->bytes_C_per_dpu, DPU_XFER_DEFAULT));
   }
 
-  if (impl_->is_rns) {
+  if (impl_->is_u16) {
+    // Matrix values 65536 were stored as 0: add their contribution
+    // 65536 * q = -q (mod p) to the affected outputs.
+    Profiler::ScopedTimer timer(impl_->profiler, kResultReconstructStage);
+    const uint32_t p = impl_->p_mod;
+    uint32_t *C = impl_->packed_C.data();
+    for (size_t e = 0; e < impl_->u16_fix_c.size(); ++e) {
+      const uint32_t q = query_vec[impl_->u16_fix_q[e]] % p;
+      uint32_t &out = C[impl_->u16_fix_c[e]];
+      out = out >= q ? out - q : out + p - q;
+    }
+  }
+
+  if (impl_->is_rns && !impl_->rns_dpu_crt) {
     {
       Profiler::ScopedTimer timer(impl_->profiler, kResultReconstructStage);
       if (packed_result_layout) {
@@ -599,17 +781,33 @@ packed_query_ready:
             static_cast<uint32_t>(dpu_block / static_cast<size_t>(impl_->s_blocks));
         const uint32_t blk = static_cast<uint32_t>(
             dpu_block - static_cast<size_t>(d) * impl_->s_blocks);
-        const uint32_t global_row_start = d * impl_->rows_per_dpu;
-        if (global_row_start >= impl_->m_rows) {
+        const uint32_t global_row_start = impl_->dpu_row_start[d];
+        const uint32_t local_rows = impl_->dpu_rows[d];
+        if (local_rows == 0u) {
           continue;
         }
-
-        const uint32_t local_rows =
-            std::min(impl_->rows_per_dpu, impl_->m_rows - global_row_start);
         const uint8_t *src_blk =
             impl_->packed_C_rns.data() +
             static_cast<size_t>(d) * impl_->bytes_C_per_dpu +
             static_cast<size_t>(blk) * impl_->max_rows;
+        const size_t plane_stride =
+            static_cast<size_t>(impl_->s_blocks) * impl_->max_rows;
+        const auto &basis = impl_->rns_basis;
+        if (basis.centered) {
+          // Shift the centered sum into [0, 2B]: add B mod m_i to residue i.
+          uint8_t *res = impl_->packed_C_rns.data() +
+                         static_cast<size_t>(d) * impl_->bytes_C_per_dpu +
+                         static_cast<size_t>(blk) * impl_->max_rows;
+          for (size_t i = 0; i < basis.metadata.size(); ++i) {
+            const uint32_t mod = basis.metadata[i].modulus;
+            const uint32_t off = basis.centered_offsets[i];
+            uint8_t *r = res + i * plane_stride;
+            for (uint32_t lr = 0; lr < local_rows; ++lr) {
+              const uint32_t v = r[lr] + off;
+              r[lr] = static_cast<uint8_t>(v >= mod ? v - mod : v);
+            }
+          }
+        }
         uint32_t *dst_blk = packed_result_layout
                                 ? impl_->packed_C.data() +
                                       static_cast<size_t>(d) *
@@ -634,6 +832,15 @@ packed_query_ready:
               impl_->rns_basis, impl_->p_mod);
         }
 #endif
+        if (basis.centered && basis.centered_offset_mod_p != 0u) {
+          // Reconstruction gave (sum + B) mod p: remove B.
+          const uint32_t p = impl_->p_mod;
+          const uint32_t off = basis.centered_offset_mod_p;
+          for (uint32_t lr = 0; lr < local_rows; ++lr) {
+            const uint32_t v = dst_blk[lr];
+            dst_blk[lr] = v >= off ? v - off : v + p - off;
+          }
+        }
       }
     }
   }
@@ -671,7 +878,7 @@ const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *query_vec) c
 
   // Copy contiguous slices per (block, dpu). This is much faster than
   // row-by-row scatter and lets libc memcpy use SIMD internally.
-  if (!impl_->is_rns) {
+  if (!impl_->is_rns || impl_->rns_dpu_crt) {
     Profiler::ScopedTimer timer(impl_->profiler, kUnpackStage);
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
@@ -679,12 +886,11 @@ const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *query_vec) c
     for (uint32_t blk = 0; blk < s; ++blk) {
       uint32_t *dst_blk = result + static_cast<size_t>(blk) * m;
       for (uint32_t d = 0; d < impl_->nr_dpus; ++d) {
-        const uint32_t global_row_start = d * impl_->rows_per_dpu;
-        if (global_row_start >= m) {
-          break;
+        const uint32_t global_row_start = impl_->dpu_row_start[d];
+        const uint32_t local_rows = impl_->dpu_rows[d];
+        if (local_rows == 0u) {
+          continue;
         }
-        const uint32_t local_rows =
-            std::min(impl_->rows_per_dpu, m - global_row_start);
         const uint32_t *src = impl_->packed_C.data() +
                               static_cast<size_t>(d) * elems_C +
                               static_cast<size_t>(blk) * impl_->max_rows;

@@ -26,6 +26,14 @@ class RnsBasis {
   static RnsBasis CreateWithMode(uint32_t field_modulus, uint32_t dot_length,
                                   RnsModuliMode mode);
 
+  // Basis for centered inputs: values encoded in [-(p-1)/2, (p-1)/2] (see
+  // CenteredResidue), so a dot product of `dot_length` terms lies in [-B, B],
+  // B = dot_length * ((p-1)/2)^2, and the moduli need only cover 2B + 1 (half
+  // the unsigned range; sometimes one residue fewer). Before reconstructing,
+  // add centered_offsets[i] (= B mod m_i) to residue i; the result is then
+  // (sum + B) mod p, so subtract centered_offset_mod_p (= B mod p).
+  static RnsBasis CreateCentered(uint32_t field_modulus, uint32_t dot_length);
+
   const std::vector<RnsModulusInfo>& Moduli() const { return metadata; }
   const std::vector<uint32_t>& PrefixModP() const { return prefix_mod_p; }
   const std::vector<uint32_t>& GarnerPairInverses() const {
@@ -39,14 +47,27 @@ class RnsBasis {
   std::vector<uint32_t> prefix_mod_p;
   std::vector<uint32_t> garner_pair_inverses;
   unsigned __int128 dynamic_range = 1u;
+
+  bool centered = false;
+  std::vector<uint8_t> centered_offsets;  // B mod m_i
+  uint32_t centered_offset_mod_p = 0u;    // B mod p
 };
+
+// Residue mod m of the centered representative of v in F_p:
+// v if v <= (p-1)/2, else v - p (negative).
+inline uint8_t CenteredResidue(uint32_t v, uint32_t p, uint32_t m) {
+  if (v <= (p - 1u) / 2u) return static_cast<uint8_t>(v % m);
+  const uint32_t neg = (p - v) % m;  // |v - p| mod m
+  return static_cast<uint8_t>(neg == 0u ? 0u : m - neg);
+}
 
 
 class RnsBasisBuilder {
  public:
   explicit RnsBasisBuilder(RnsModuliMode mode = RnsModuliMode::kPairwiseCoprime);
 
-  RnsBasis Build(uint32_t field_modulus, uint32_t dot_length);
+  RnsBasis Build(uint32_t field_modulus, uint32_t dot_length,
+                 bool centered = false);
 
  private:
   RnsModuliMode mode_;

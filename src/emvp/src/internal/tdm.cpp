@@ -399,6 +399,30 @@ std::vector<uint32_t> TDM::EvaluationCircuitPerSlice(const std::vector<uint32_t>
   return masks;
 }
 
+void TDM::PrepareMaskTasks() {
+  if (m_ == 0) {
+    UpdateInternalUseParams();
+  }
+}
+
+void TDM::EvaluateMaskTask(const uint32_t* padded, int64_t slice_num,
+                           uint32_t i, uint32_t j, uint32_t* out) const {
+  // Same seed and input block as EvaluationCircuitPerSlice (with one column
+  // block, j = 0 gives its i * row_blocks seed).
+  const uint32_t row_blocks = m_ / block_;
+  const int64_t add_on_seed =
+      static_cast<int64_t>(i * row_blocks + j) + slice_num * kSliceSeedShift;
+  const std::vector<uint32_t> temp =
+      EvaluationCircuitBasicRaw(block_, Q, root_k_, root_2k_,
+                                SeedR, SeedPR, SeedC, SeedPL, SeedL,
+                                padded + static_cast<size_t>(j) * block_, add_on_seed);
+  std::copy(temp.begin(), temp.end(), out);
+}
+
+void TDM::AccumulateMask(uint32_t* masks, const uint32_t* col_mask) const {
+  FieldAddVectors(masks, 0, masks, 0, col_mask, 0, m_, Q);
+}
+
 void TDM::UpdateInternalUseParams() {
   block_ = DetermineBlockSize(M, N);
   m_ = RoundUp(M, block_);

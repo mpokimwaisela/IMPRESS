@@ -23,6 +23,24 @@ class TDM {
 
   std::vector<uint32_t> EvaluationCircuitPerSlice(const std::vector<uint32_t>& v, int64_t slice_num);
 
+  // EvaluationCircuitPerSlice split into independent (row block i, column
+  // block j) tasks, so a caller can spread the tasks of many slices over all
+  // threads. Call PrepareMaskTasks() once, single-threaded, before the rest.
+  // Masks of a slice = sum over j of its column-block results (mod Q),
+  // truncated to MaskRows(); identical to EvaluationCircuitPerSlice.
+  void PrepareMaskTasks();
+  uint32_t MaskRowBlocks() const { return block_ ? m_ / block_ : 0; }
+  uint32_t MaskColBlocks() const { return block_ ? n_ / block_ : 0; }
+  uint32_t MaskBlock() const { return block_; }
+  uint32_t MaskPaddedRows() const { return m_; }   // per column-block buffer size
+  uint32_t MaskPaddedCols() const { return n_; }   // length of the padded vector
+  uint32_t MaskRows() const { return M; }
+  // out[0, MaskBlock()) = task (i, j) of `slice_num` on `padded` (MaskPaddedCols()).
+  void EvaluateMaskTask(const uint32_t* padded, int64_t slice_num,
+                        uint32_t i, uint32_t j, uint32_t* out) const;
+  // masks[0, MaskPaddedRows()) += col_mask (mod Q).
+  void AccumulateMask(uint32_t* masks, const uint32_t* col_mask) const;
+
  private:
   uint32_t M = 0;
   uint32_t N = 0;

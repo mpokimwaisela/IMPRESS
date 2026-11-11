@@ -1,5 +1,6 @@
 #include "utils.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <random>
@@ -44,43 +45,67 @@ std::vector<uint32_t> RandomPrimeFieldVector(uint32_t n, uint32_t p) {
   return vector;
 }
 
+namespace {
+
+int RoundUpInt(int x, int b) { return (x + b - 1) / b * b; }
+
+// eprint 2025/858 §7.4 conditions for 1D-Split-LSN with fixed blocks of size b
+// (as in the paper's Appendix E search script).
+bool FixedBlockSecure(double sec, int k, int n, int b) {
+  if (b < 2 || k < 1) return false;
+  const int d = (k + b - 2) / (b - 1);  // ceil(k / (b - 1)), attack degree
+  const double attack_bits =
+      (d - 1) * std::log2(static_cast<double>(b)) +
+      std::log2(static_cast<double>(std::min(b, d)));
+  const double inclusion_exclusion =
+      (static_cast<double>(n) / b + 1.0) * k - n;
+  return attack_bits >= sec && inclusion_exclusion > sec;
+}
+
+}  // namespace
+
 std::tuple<uint32_t, uint32_t, uint32_t, uint32_t> Prms(double sec, double f, uint32_t ll) {
   if (sec <= 0.0 || f <= 1.0 || ll == 0) {
     throw std::invalid_argument("Prms expects sec>0, f>1, ll>0");
   }
 
-  // Temporary IMPRESS fixed-block 128-bit tuples for evaluation chunk sizes.
+  // Hand-picked 128-bit tuple for the widest chunk: extra redundancy
+  // (k = 13312 > l/4) buys b = 1024 and s = 61, better than the search below
+  // (b = 946, s = 65). It satisfies the same §7.4 conditions (134 bits).
   // Return order is (l, k, s, b), with n = l + k = s * b.
-  if (std::abs(sec - 128.0) < 1e-9 &&
-      std::abs(f - 1.25) < 1e-9) {
-    if (ll == 6144u) {
-      return {6144u, 1536u, 120u, 64u};
-    }
-    if (ll == 24576u) {
-      return {24576u, 6144u, 80u, 384u};
-    }
-    if (ll == 49152u) {
-      return {49152u, 13312u, 61u, 1024u};
-    }
+  if (std::abs(sec - 128.0) < 1e-9 && std::abs(f - 1.25) < 1e-9 &&
+      ll == 49152u) {
+    return {49152u, 13312u, 61u, 1024u};
   }
 
+  // Fixed (contiguous) blocks, as IMPRESS lays out the payload. Security per
+  // Benhamouda et al., "EMVP from Secret Dual Codes" (eprint 2025/858) §7.4:
+  // the split-LSN algebraic attack costs b^(d-1) * min(b, d) with
+  // d = ceil(k / (b - 1)), and we need (n/b + 1) * k >= n + sec. (The larger
+  // blocks b = 1 + k log2(k) / sec of §7.4.1 need a fresh random block
+  // partition per query, which IMPRESS does not do.)
+  const int ll_in = static_cast<int>(ll);
   int b = static_cast<int>(std::floor(f)) + 1;
-  int k = FindK(sec, b);
-  int l2 = static_cast<int>(std::floor(static_cast<double>(k) / (f - 1.0)));
-  int ll_local = static_cast<int>(ll);
+  int k = static_cast<int>(std::ceil(sec * (b - 1) / std::log2(static_cast<double>(b))));
+  int ll_local = static_cast<int>(std::floor(static_cast<double>(k) / (f - 1.0)));
 
-  if (l2 < ll_local) {
-    k = static_cast<int>(std::ceil(static_cast<double>(ll_local) * (f - 1.0)));
-    b = 1 + static_cast<int>(std::floor(
-                 static_cast<double>(k) *
-                 std::log2(static_cast<double>(k)) / sec));
-  } else {
-    ll_local = l2;
+  if (ll_local < ll_in) {
+    // Paper's find_largest_b: n = floor(f * l), k = n - l, then the largest
+    // block size meeting the conditions. Rounding n up to a multiple of b
+    // afterwards only adds redundancy (larger k), which only adds security.
+    ll_local = ll_in;
+    const int n0 = static_cast<int>(std::floor(f * ll_local));
+    k = n0 - ll_local;
+    for (int cand = b; cand <= k; ++cand) {
+      if (FixedBlockSecure(sec, k, n0, cand)) b = cand;
+    }
   }
 
-  int n = k + ll_local;
-  n = static_cast<int>(std::ceil(static_cast<double>(n) / static_cast<double>(b))) * b;
+  int n = RoundUpInt(k + ll_local, b);
   k = n - ll_local;
+  if (!FixedBlockSecure(sec, k, n, b)) {
+    throw std::logic_error("Prms: no secure fixed-block parameters");
+  }
   const double s = static_cast<double>(n) / static_cast<double>(b);
 
   return {
