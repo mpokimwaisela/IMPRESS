@@ -56,7 +56,7 @@ def pim_available(build_dir=paths.BUILD):
     return cache.exists() and "DPU_FOUND:INTERNAL=1" in cache.read_text()
 
 
-def dpu_binary(build_dir, name="dpu_gemv_fermat"):
+def dpu_binary(build_dir, name="dpu_gemv_fermat16"):
     return build_dir / f"{name}.bin"
 
 

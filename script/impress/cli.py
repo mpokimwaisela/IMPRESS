@@ -4,7 +4,8 @@ import json
 import sys
 
 from . import build, paths
-from .experiments import cpu_threads, pim_eval, prepare, search, tests
+from .experiments import (baselines, ivf_recall, pim_kernels, prepare, quality, roofline,
+                          search, tests)
 from .proc import CommandError, run
 
 PLOTS_DIR = paths.ROOT / "script" / "plots"
@@ -12,14 +13,30 @@ PLOTS_DIR = paths.ROOT / "script" / "plots"
 # Paper figures: name -> script in script/plots/. They read the paper data in
 # benchmarks/results/old_data/ and write to benchmarks/plots/.
 FIGURES = {
-    "roofline": "roofline.py",
-    "speedup-breakdown": "speedup_breakdown.py",
-    "emvp-comp": "emvp_comp.py",
-    "mrr-vs-latency": "mrr_vs_latency.py",
-    # Reads the latest `run pim-eval` (benchmarks/results/pim-eval/latest).
-    "dpu-tasklet-scaling": "pim_evaluation.py",
-    # Reads the latest `run cpu-threads`.
-    "cpu-threads-vs-pim": "cpu_threads_vs_pim.py",
+    # Performance figures; each reads its experiment's newest labelled runs
+    # (see the script's docstring).
+    "kernel-speedup": "kernel_speedup.py",            # run search (emvp-comp-q10*)
+    "prime-tradeoff": "prime_tradeoff.py",            # run pim-kernels --label primes
+    "end-to-end": "end_to_end.py",                    # run search (e2e-p<prime>*)
+    "dpu-tasklet-scaling": "dpu_tasklet_scaling.py",  # run pim-kernels --label dpus / tasklets
+    "cpu-thread-scaling": "cpu_thread_scaling.py",    # run search (cputhreads-t<N>)
+    "quality-latency": "quality_latency.py",          # run quality + search (qsweep-*) + baselines
+    "recall-breakdown": "recall_breakdown.py",        # run quality --label paper + placement
+    "bins-vs-size": "bins_vs_size.py",                # run quality --label paper
+    "scalability": "scalability.py",                  # run search (e2e-p<prime>*) + baselines
+    "state-sizes": "state_sizes.py",                  # table: prepared indexes + Compass states
+    "summary-table": "summary_table.py",              # table: quality + search (qsweep-*) + baselines
+    "params-table": "params_table.py",                # tables: index meta.json + baseline configs
+    # Concept figure (no data).
+    "ann-overview": "ann_overview.py",
+    "pim-architecture": "pim_architecture.py",
+    "bin-layout": "bin_layout.py",
+    "encrypted-bin-layout": "encrypted_bin_layout.py",
+    "impress-workflow": "impress_workflow.py",
+    "pim-scoring": "pim_scoring.py",
+    # Paper data in benchmarks/results/old_data/.
+    "roofline": "roofline.py",                        # run roofline
+    "mrr-vs-latency": "mrr_vs_latency.py",            # run quality + search (qsweep-*) + baselines
 }
 
 
@@ -73,7 +90,9 @@ def build_parser():
                    help="default | bench | fflas | gp-ann (default: default)")
     p.set_defaults(func=cmd_build)
 
-    p = sub.add_parser("prepare", help="build OGP indexes / encrypted states in datasets/")
+    p = sub.add_parser("prepare", help="build IVF/OGP indexes and encrypted states in datasets/",
+                       description=prepare.__doc__,
+                       formatter_class=argparse.RawDescriptionHelpFormatter)
     prepare.add_arguments(p)
     p.set_defaults(func=prepare.run_prepare)
 
@@ -84,15 +103,33 @@ def build_parser():
                            formatter_class=argparse.RawDescriptionHelpFormatter)
     search.add_arguments(p)
     p.set_defaults(func=search.run_search)
-    p = run_sub.add_parser("pim-eval", help="PIM DPU and tasklet scaling",
-                           description=pim_eval.__doc__)
-    pim_eval.add_arguments(p)
-    p.set_defaults(func=pim_eval.run_experiment)
-    p = run_sub.add_parser("cpu-threads", help="CPU Answer at 1-64 threads vs PIM",
-                           description=cpu_threads.__doc__,
+    p = run_sub.add_parser("pim-kernels",
+                           help="PIM kernel Answer time across primes, DPU and tasklet counts",
+                           description=pim_kernels.__doc__,
                            formatter_class=argparse.RawDescriptionHelpFormatter)
-    cpu_threads.add_arguments(p)
-    p.set_defaults(func=cpu_threads.run_experiment)
+    pim_kernels.add_arguments(p)
+    p.set_defaults(func=pim_kernels.run_experiment)
+    p = run_sub.add_parser("baselines", help="Compass and HE-cluster (third_party/compass)",
+                           description=baselines.__doc__,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
+    baselines.add_arguments(p)
+    p.set_defaults(func=baselines.run_experiment)
+    p = run_sub.add_parser("quality", help="plaintext quality of the saved IVF indexes",
+                           description=quality.__doc__,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
+    quality.add_arguments(p)
+    p.set_defaults(func=quality.run_experiment)
+    p = run_sub.add_parser("roofline",
+                           help="EMVP CPU phases, DRAM bandwidth and peak throughput (roofline)",
+                           description=roofline.__doc__,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
+    roofline.add_arguments(p)
+    p.set_defaults(func=roofline.run_experiment)
+    p = run_sub.add_parser("ivf-recall", help="plaintext IVF recall vs probes (sqrt(N) clusters)",
+                           description=ivf_recall.__doc__,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
+    ivf_recall.add_arguments(p)
+    p.set_defaults(func=ivf_recall.run_experiment)
 
     p = sub.add_parser("serve", help="run a search server for a remote `run search --host`")
     search.add_serve_arguments(p)

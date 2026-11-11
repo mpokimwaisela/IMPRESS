@@ -36,6 +36,18 @@ def default_query_cap(name):
     return DEEP1B_DEFAULT_QUERIES if is_deep1b(name) else 0
 
 
+def ivf_meta(folder):
+    import json
+
+    meta = Path(folder) / "meta.json"
+    return json.loads(meta.read_text()) if meta.is_file() else {}
+
+
+def ivf_prime(folder):
+    """Field prime an IVF index was tuned for (65537 for older indexes)."""
+    return int(ivf_meta(folder).get("prime", 65537))
+
+
 class Dataset:
     def __init__(self, name):
         self.name = name
@@ -44,6 +56,12 @@ class Dataset:
         self.queries = self.dir / "queries.fbin"
         self.qrels = self.dir / "qrels.ibin"
         self.ogp_dir = self.dir / "gp_index_ogp"
+        self.ivf_dir = self.dir / "ivf"
+        # Exhaustive top-10 of the evaluation queries (written by `prepare ivf`).
+        self.truth = self.dir / "truth_top10.ibin"
+        # Optional tuning queries (not evaluated) that choose the IVF chunk count.
+        self.tune_queries = self.dir / "tune_queries.fbin"
+        self.tune_truth = self.dir / "tune_truth_top10.ibin"
 
     def require(self, *files):
         for f in files:
@@ -60,6 +78,35 @@ class Dataset:
             raise SystemExit(f"Expected exactly one OGP clusters file in {self.ogp_dir}, "
                              f"found:\n  {listing}")
         return found[0]
+
+    def ivf_indexes(self, prime=None, chunks=None):
+        """IVF index folders written by `prepare ivf`, optionally only those for
+        `prime` and with `chunks` chunks (both recorded in meta.json)."""
+        found = sorted(p.parent for p in self.ivf_dir.glob("*/index.txt"))
+        if prime is not None:
+            found = [f for f in found if ivf_prime(f) == prime]
+        if chunks is not None:
+            found = [f for f in found if ivf_meta(f).get("chunks") == chunks]
+        return found
+
+    def single_ivf(self, prime=65537, chunks=None):
+        """The index for `prime`: with `chunks`, the one with that chunk count;
+        otherwise the one whose chunk count was chosen for the target recall
+        (not a `prepare ivf --chunks` sweep point)."""
+        found = self.ivf_indexes(prime, chunks)
+        if chunks is None:
+            found = [f for f in found if not ivf_meta(f).get("chunks_fixed")]
+        if len(found) != 1:
+            listing = "\n  ".join(map(str, found)) or "(none)"
+            raise SystemExit(f"Expected exactly one IVF index for p={prime}"
+                             f"{f', C={chunks}' if chunks else ''} in {self.ivf_dir}, "
+                             f"found:\n  {listing}")
+        return found[0]
+
+    @staticmethod
+    def ivf_state(folder):
+        state = Path(folder) / "impress_state.bin"
+        return state, Path(str(state) + ".payload.bin")
 
     @staticmethod
     def state_for(clusters):
