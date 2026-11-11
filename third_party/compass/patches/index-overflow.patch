@@ -1,0 +1,20 @@
+--- a/tests/baseline/cluster/cluster_search.cpp	2026-11-07 06:37:22.846062502 +0000
++++ b/tests/baseline/cluster/cluster_search.cpp	2026-11-07 06:37:22.850062574 +0000
+@@ -392,7 +392,7 @@
+                     // Copy the embedding data for this node
+                     for(int k = 0; k < dim; k++){
+                         // Convert float to uint64_t (you may need to adjust this conversion)
+-                        float val = base_vectors[node_id * dim + k];
++                        float val = base_vectors[(size_t)node_id * dim + k];
+                         // Simple conversion - you might need a better encoding scheme
+                         pod[j * dim + k] = fixed_point_encode(val, parms.plain_modulus().value(), scale);
+                     }
+@@ -646,7 +646,7 @@
+                     for (int node_id : cluster_nodes) {
+                         float dot_product = 0.0;
+                         for (int k = 0; k < dim; k++) {
+-                            float base_val = base_vectors[node_id * dim + k];
++                            float base_val = base_vectors[(size_t)node_id * dim + k];
+                             float query_val = query[k];
+                             dot_product += base_val * query_val;
+                         }

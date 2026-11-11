@@ -1,0 +1,115 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7971479..288953d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,4 +1,4 @@
+-cmake_minimum_required(VERSION 3.23.1 FATAL_ERROR)
++cmake_minimum_required(VERSION 3.22.1 FATAL_ERROR)
+ # cmake_policy(SET CMP0169 OLD)  # Temporary fix for SEAL dependencies
+ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+ project(see)
+@@ -53,4 +53,4 @@ add_executable(test_cluster_search ./tests/baseline/cluster/cluster_search.cpp .
+ target_link_libraries(test_cluster_search PRIVATE SEAL::seal argmap rapidjson net faiss OpenMP::OpenMP_CXX)
+ 
+ add_executable(kmeans_cluster ./tests/baseline/cluster/clustering/kmeans_cluster.cpp ./tests/baseline/cluster/cluster_config_parser.cpp)
+-target_link_libraries(kmeans_cluster PRIVATE faiss argmap rapidjson OpenMP::OpenMP_CXX)
+\ No newline at end of file
++target_link_libraries(kmeans_cluster PRIVATE faiss argmap rapidjson OpenMP::OpenMP_CXX)
+diff --git a/tests/baseline/cluster/cluster_config_parser.cpp b/tests/baseline/cluster/cluster_config_parser.cpp
+index 6859ed0..a86e006 100644
+--- a/tests/baseline/cluster/cluster_config_parser.cpp
++++ b/tests/baseline/cluster/cluster_config_parser.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "cluster_config_parser.h"
+ 
+ #include <iostream>
+@@ -10,7 +11,10 @@
+ #include "rapidjson/filereadstream.h"
+ #include "rapidjson/error/en.h"
+ 
+-int parseClusterJson(const string& config_path, ClusterMetadata& md, const string& dataset) {
++int parseClusterJson(const string& config_path_in, ClusterMetadata& md, const string& dataset) {
++    // IMPRESS: COMPASS_CLUSTER_CONFIG overrides the built-in relative config path.
++    const char* env = getenv("COMPASS_CLUSTER_CONFIG");
++    const string config_path = env ? string(env) : config_path_in;
+     // Open the JSON file
+     ifstream file(config_path);
+     if (!file.is_open()) {
+@@ -119,17 +123,16 @@ int parseClusterJson(const string& config_path, ClusterMetadata& md, const strin
+             return 1;
+         }
+ 
+-        // Set dimension based on dataset
+-        if (dataset == "laion") {
++        if (val.HasMember("dim") && val["dim"].IsInt()) {
++            md.dim = val["dim"].GetInt();
++        } else if (dataset == "laion") {
+             md.dim = 512;
+         } else if (dataset == "sift") {
+             md.dim = 128;
+-        } else if (dataset == "trip") {
+-            md.dim = 768;
+-        } else if (dataset == "msmarco") {
++        } else if (dataset == "trip" || dataset == "msmarco") {
+             md.dim = 768;
+         } else {
+-            cerr << "Unknown dataset: " << dataset << endl;
++            cerr << "Parse error: dim not found or invalid format for dataset: " << dataset << endl;
+             return 1;
+         }
+ 
+@@ -139,4 +142,4 @@ int parseClusterJson(const string& config_path, ClusterMetadata& md, const strin
+     }
+ 
+     return 0;
+-}
+\ No newline at end of file
++}
+diff --git a/tests/baseline/cluster/cluster_search.cpp b/tests/baseline/cluster/cluster_search.cpp
+index 37e9c02..056fa12 100644
+--- a/tests/baseline/cluster/cluster_search.cpp
++++ b/tests/baseline/cluster/cluster_search.cpp
+@@ -21,6 +21,7 @@ string dataset = "";
+ string f_latency = "";
+ string f_comm = "";
+ int scale = 1000;
++int n_queries_cli = 0;
+ 
+ float* fvecs_read(const char* fname, size_t* d_out, size_t* n_out) {
+     FILE* f = fopen(fname, "r");
+@@ -190,6 +191,7 @@ int main(int argc, char **argv){
+     amap.arg("d", dataset, "Dataset: [sift, trip, laion]");
+     amap.arg("f_latency", f_latency, "Save latency");
+     amap.arg("f_comm", f_comm, "Save communication");
++    amap.arg("n", n_queries_cli, "Number of queries (overrides config default of 1)");
+ 
+     amap.parse(argc, argv);
+ 
+@@ -208,7 +210,7 @@ int main(int argc, char **argv){
+     }
+ 
+     // Extract configuration values
+-    int num_queries = md.num_queries;
++    int num_queries = (n_queries_cli > 0) ? n_queries_cli : md.num_queries;
+     size_t slot_count = md.slot_count;
+     int k = md.k;
+     int nc = md.nc;
+diff --git a/tests/utils/config_parser.cpp b/tests/utils/config_parser.cpp
+index 74b7ec6..9d26815 100644
+--- a/tests/utils/config_parser.cpp
++++ b/tests/utils/config_parser.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "config_parser.h"
+ 
+ // stl
+@@ -15,6 +16,8 @@
+ 
+ 
+ int parseJson(string config_path, Metadata &md, string dataset){
++    // IMPRESS: COMPASS_CONFIG overrides the built-in relative config path.
++    if (const char* env = getenv("COMPASS_CONFIG")) config_path = env;
+     // Open the JSON file
+     ifstream file(config_path);
+     if (!file.is_open()) {
