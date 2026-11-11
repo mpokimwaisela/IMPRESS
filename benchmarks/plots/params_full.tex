@@ -1,0 +1,27 @@
+\begin{tabular}{l l rrrrrrr}
+\toprule
+ & & DEEP1B-1M & DEEP1B-10M & DEEP1B-20M & DEEP1B-50M & DEEP1B-100M & MS MARCO & TripClick \\
+\midrule
+Data & Vectors $N$ & 1M & 10M & 20M & 50M & 100M & 8.84M & 1.52M \\
+ & Dimension $D$ & 96 & 96 & 96 & 96 & 96 & 384 & 768 \\
+ & Metric & L2 & L2 & L2 & L2 & L2 & IP & IP \\
+ & Test queries & 1,000 & 1,000 & 1,000 & 1,000 & 1,000 & 6,980 & 1,175 \\
+\midrule
+Index & Clusters $K$ & 960 & 3,072 & 4,416 & 7,104 & 9,984 & 2,880 & 1,152 \\
+ & Largest cluster $m$ (rows) & 1,146 & 3,581 & 4,982 & 7,743 & 11,018 & 3,378 & 1,456 \\
+ & Bins $B$ ($p = 65537$) & 20 & 27 & 29 & 31 & 40 & 59 & 26 \\
+ & Clusters per bin $C$ & 48 & 114 & 153 & 230 & 250 & 49 & 45 \\
+ & Bins $B$ ($p = 7340033$) & 15 & 20 & 20 & 20 & -- & -- & -- \\
+\midrule
+EMVP (one bin) & Columns $\ell_\mathrm{bin} = C D$ & 4,608 & 10,944 & 14,688 & 22,080 & 24,000 & 18,816 & 34,560 \\
+ & Redundancy $k_\mathrm{bin}$ & 1,169 & 2,741 & 3,712 & 5,520 & 6,000 & 4,734 & 8,700 \\
+ & Block size $b$ & 53 & 161 & 230 & 368 & 400 & 314 & 618 \\
+ & Blocks $s_\mathrm{bin}$ & 109 & 85 & 80 & 75 & 75 & 75 & 70 \\
+ & Response rows $s = B s_\mathrm{bin}$ & 2,180 & 2,295 & 2,320 & 2,325 & 3,000 & 4,425 & 1,820 \\
+\midrule
+Quantization & Scales $S_q$ / $S_x$ & 173 / 174 & 173 / 174 & 173 / 174 & 173 / 174 & 173 / 174 & 166 / 186 & 160 / 226 \\
+\midrule
+Baselines & Compass ef\_search (chosen) & -- & 20--320 (112) & -- & -- & -- & 12--96 (36) & 10--72 (18) \\
+ & HE-cluster clusters & -- & 4,497 & -- & 10,053 & -- & 4,212 & 1,513 \\
+\bottomrule
+\end{tabular}

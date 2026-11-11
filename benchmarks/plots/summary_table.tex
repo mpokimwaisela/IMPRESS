@@ -1,0 +1,19 @@
+\begin{tabular}{ll cc rr rr rr}
+\toprule
+ & & & & \multicolumn{2}{c}{Latency} & Data & & \multicolumn{2}{c}{State} \\
+\cmidrule(lr){5-6}\cmidrule(lr){9-10}
+Dataset & System & R@10 & MRR@10 & Fast & Slow & (MB) & Rounds & Client & Server \\
+\midrule
+DEEP1B-10M & \sys{} ($B$ = 27) & 0.897 & -- & 260 ms & 637 ms & 17.2 & 1 & 45.2 MB & 2.6 GB (5.3 GB) \\
+ & Compass (ef = 112) & 0.900 & -- & 488 ms & 5.69 s & 68.2 & 79 & 444 MB & 46.7 GB \\
+ & HE-cluster & 0.434 & -- & 12 min & 12 min & 2,401 & 2 & 49.8 MB & 193 GB \\
+\midrule
+MS MARCO & \sys{} ($B$ = 59) & 0.891 & 0.318 & 680 ms & 1.33 s & 32.7 & 1 & 43.3 MB & 9.4 GB (18.8 GB) \\
+ & Compass (ef = 36) & 0.922 & 0.316 & 537 ms & 4.04 s & 97.3 & 14 & 380 MB & 130 GB \\
+ & HE-cluster & 0.496 & 0.180 & 41 min & 42 min & 2,413 & 2 & 48.9 MB & 861 GB \\
+\midrule
+TripClick & \sys{} ($B$ = 26) & 0.897 & 0.303 & 300 ms & 510 ms & 7.6 & 1 & 10.3 MB & 3.3 GB (6.6 GB) \\
+ & Compass (ef = 18) & 0.940 & 0.304 & 370 ms & 2.96 s & 70.8 & 12 & 56.1 MB & 26.0 GB \\
+ & HE-cluster & 0.601 & 0.262 & 19 min & 19 min & 933 & 2 & 12.0 MB & 211 GB \\
+\bottomrule
+\end{tabular}

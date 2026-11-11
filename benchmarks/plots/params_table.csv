@@ -1,0 +1,4 @@
+Dataset,$N$,$D$,Queries
+DEEP1B,"1, 10, 20, 50, 100M",96,"1,000"
+MS MARCO,8.8M,384,"6,980"
+TripClick,1.5M,768,"1,175"
