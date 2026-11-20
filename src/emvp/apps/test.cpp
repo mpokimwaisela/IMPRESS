@@ -69,7 +69,7 @@ bool RunCase(const TestCase& tc) {
   emvp::RingSlsnMVP slsn(params);
   const emvp::Matrix matrix =
       emvp::GeneratePrimeFieldMatrix(tc.m, tc.l, tc.p, tc.seed);
-  emvp::SecretKey sk = slsn.KeyGen(tc.seed);
+  emvp::SecretKey sk = slsn.KeyGen(emvp::Key128FromSeed(static_cast<uint64_t>(tc.seed)));
   emvp::Matrix encoded(tc.m, n);
   slsn.EncodeWithTdmSliceInto(sk, matrix, /*slice_num=*/0,
                               encoded.data.data());

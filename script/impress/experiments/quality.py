@@ -1,8 +1,10 @@
 """Plaintext quality of the saved IVF indexes (the clusters the encrypted runs
 use) on the evaluation queries, per chunk count and stage: exhaustive, top-C
-(IVF routing only), placed (1-copy placement into C chunks) and quantized for
-each --primes value (equal to what the encrypted search returns; see
-ivf_index.quality_sweep). Chunk counts: the divisors of K between the
+(IVF routing only), placed (1-copy placement into C chunks, the index's router),
+placed centroid (routed by centroids alone), oracle (each chunk's cluster chosen
+from the exhaustive top-10: the routing ceiling), random (random placement) and
+quantized for each --primes value (equal to what the encrypted search returns;
+see ivf_index.quality_sweep). Chunk counts: the divisors of K between the
 narrowest allowed chunk count and --max-factor x the index's chosen count.
 Writes quality.csv and indexes.csv (chosen chunk count and recall of every
 saved index); plot with `impress.py plot quality-loss` / `chunks-vs-prime`.
@@ -22,8 +24,9 @@ INDEX_FIELDS = ["dataset", "prime", "chunks", "chunks_fixed", "clusters", "query
 
 
 def add_arguments(p):
-    p.add_argument("--datasets",
-                   default="deep1b-1M,deep1b-10M,deep1b-20M,deep1b-50M,deep1b-100M,ms_marco,tripclick")
+    # The paper's quality figures (recall breakdown, quality-latency, summary
+    # table) use these three; other datasets are opt-in.
+    p.add_argument("--datasets", default="deep1b-10M,ms_marco,tripclick")
     p.add_argument("--primes", default="7340033,65537")
     p.add_argument("--max-factor", type=float, default=3.0,
                    help="largest chunk count = factor x the chosen one")

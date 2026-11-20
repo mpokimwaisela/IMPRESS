@@ -4,39 +4,35 @@ import json
 import sys
 
 from . import build, paths
-from .experiments import (baselines, ivf_recall, pim_kernels, prepare, quality, roofline,
-                          search, tests)
+from .experiments import (baselines, pim_kernels, prepare, quality, roofline,
+                          search, setup_cost, tests, throughput)
 from .proc import CommandError, run
 
-PLOTS_DIR = paths.ROOT / "script" / "plots"
+SCRIPT_DIR = paths.ROOT / "script"
 
-# Paper figures: name -> script in script/plots/. They read the paper data in
-# benchmarks/results/old_data/ and write to benchmarks/plots/.
+# Paper figures: name -> script under script/. Plots and tables
+# (script/plots/) write to benchmarks/plots/; concept diagrams
+# (script/figures/, no data) write to benchmarks/figures/.
 FIGURES = {
-    # Performance figures; each reads its experiment's newest labelled runs
+    # Performance plots; each reads its experiment's newest labelled runs
     # (see the script's docstring).
-    "kernel-speedup": "kernel_speedup.py",            # run search (emvp-comp-q10*)
-    "prime-tradeoff": "prime_tradeoff.py",            # run pim-kernels --label primes
-    "end-to-end": "end_to_end.py",                    # run search (e2e-p<prime>*)
-    "dpu-tasklet-scaling": "dpu_tasklet_scaling.py",  # run pim-kernels --label dpus / tasklets
-    "cpu-thread-scaling": "cpu_thread_scaling.py",    # run search (cputhreads-t<N>)
-    "quality-latency": "quality_latency.py",          # run quality + search (qsweep-*) + baselines
-    "recall-breakdown": "recall_breakdown.py",        # run quality --label paper + placement
-    "bins-vs-size": "bins_vs_size.py",                # run quality --label paper
-    "scalability": "scalability.py",                  # run search (e2e-p<prime>*) + baselines
-    "state-sizes": "state_sizes.py",                  # table: prepared indexes + Compass states
-    "summary-table": "summary_table.py",              # table: quality + search (qsweep-*) + baselines
-    "params-table": "params_table.py",                # tables: index meta.json + baseline configs
-    # Concept figure (no data).
-    "ann-overview": "ann_overview.py",
-    "pim-architecture": "pim_architecture.py",
-    "bin-layout": "bin_layout.py",
-    "encrypted-bin-layout": "encrypted_bin_layout.py",
-    "impress-workflow": "impress_workflow.py",
-    "pim-scoring": "pim_scoring.py",
-    # Paper data in benchmarks/results/old_data/.
-    "roofline": "roofline.py",                        # run roofline
-    "mrr-vs-latency": "mrr_vs_latency.py",            # run quality + search (qsweep-*) + baselines
+    "kernel-speedup": "plots/kernel_speedup.py",            # run search (emvp-comp-q10*, e2e-p65537-*) + pim-kernels --label primes --cpu
+    "end-to-end": "plots/end_to_end.py",                    # run search (e2e-p<prime>*)
+    "dpu-tasklet-scaling": "plots/dpu_tasklet_scaling.py",  # run pim-kernels --label dpus / tasklets
+    "cpu-thread-scaling": "plots/cpu_thread_scaling.py",    # run search (cputhreads-t<N>)
+    "throughput": "plots/throughput.py",                    # run throughput (DEEP1B-10M)
+    "setup-table": "plots/setup_table.py",                  # table: run setup
+    "quality-latency": "plots/quality_latency.py",          # run quality + search (qsweep-*) + baselines
+    "recall-breakdown": "plots/recall_breakdown.py",        # run quality --label paper
+    "summary-table": "plots/summary_table.py",              # table: quality + search (qsweep-*) + baselines
+    "roofline": "plots/roofline.py",                        # run roofline (data in results/old_data/)
+    # Concept diagrams (no data); script/figures/to_drawio.py exports them to draw.io.
+    "ann-overview": "figures/ann_overview.py",
+    "pim-architecture": "figures/pim_architecture.py",
+    "bin-layout": "figures/bin_layout.py",
+    "encrypted-bin-layout": "figures/encrypted_bin_layout.py",
+    "impress-workflow": "figures/impress_workflow.py",
+    "pim-scoring": "figures/pim_scoring.py",
 }
 
 
@@ -53,7 +49,7 @@ def cmd_plot(args):
         raise SystemExit(f"unknown figure(s) {', '.join(unknown)}; "
                          f"choose from: {', '.join(FIGURES)}")
     for name in names:
-        run([sys.executable, PLOTS_DIR / FIGURES[name], *args.extra])
+        run([sys.executable, SCRIPT_DIR / FIGURES[name], *args.extra])
 
 
 def cmd_results(args):
@@ -77,7 +73,8 @@ def build_parser():
         prog="impress.py",
         description="Build, run and plot IMPRESS experiments. Results go to "
                     "benchmarks/results/<experiment>/<run>/ with a manifest.json; "
-                    "figures go to benchmarks/plots/. Arguments after a bare `--` "
+                    "plots go to benchmarks/plots/, diagrams to benchmarks/figures/. "
+                    "Arguments after a bare `--` "
                     "are passed to the underlying script/binary.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -105,6 +102,18 @@ def build_parser():
                            formatter_class=argparse.RawDescriptionHelpFormatter)
     pim_kernels.add_arguments(p)
     p.set_defaults(func=pim_kernels.run_experiment)
+    p = run_sub.add_parser("throughput",
+                           help="queries/s under concurrent queries, IMPRESS on CPU and PIM",
+                           description=throughput.__doc__,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
+    throughput.add_arguments(p)
+    p.set_defaults(func=throughput.run_throughput)
+    p = run_sub.add_parser("setup", help="one-time setup cost per stage (index build, "
+                                         "encryption, server load)",
+                           description=setup_cost.__doc__,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
+    setup_cost.add_arguments(p)
+    p.set_defaults(func=setup_cost.run_setup)
     p = run_sub.add_parser("baselines", help="Compass and HE-cluster (third_party/compass)",
                            description=baselines.__doc__,
                            formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -121,11 +130,6 @@ def build_parser():
                            formatter_class=argparse.RawDescriptionHelpFormatter)
     roofline.add_arguments(p)
     p.set_defaults(func=roofline.run_experiment)
-    p = run_sub.add_parser("ivf-recall", help="plaintext IVF recall vs probes (sqrt(N) clusters)",
-                           description=ivf_recall.__doc__,
-                           formatter_class=argparse.RawDescriptionHelpFormatter)
-    ivf_recall.add_arguments(p)
-    p.set_defaults(func=ivf_recall.run_experiment)
 
     p = sub.add_parser("serve", help="run a search server for a remote `run search --host`")
     search.add_serve_arguments(p)

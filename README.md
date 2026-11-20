@@ -35,6 +35,4 @@ chunk-local EMVP parameters are derived as
 
 The index is IVF: K ≈ √N balanced k-means clusters, placed into chunks of `B`
 clusters, with a sub-centroid router on the client (`script/impress/ivf_index.py`,
-`script/impress.py prepare ivf`). The per-dataset index and EMVP parameters are
-generated from the prepared indexes by `script/impress.py plot params-table`
-(`benchmarks/plots/params_*.tex`).
+`script/impress.py prepare ivf`).

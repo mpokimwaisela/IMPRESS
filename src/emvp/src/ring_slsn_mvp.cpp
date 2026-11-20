@@ -12,18 +12,10 @@ RingSlsnMVP::RingSlsnMVP(SlsnParams params)
     : slsn_(params),
       encoder_(params.k, params.l, params.field) {}
 
-SecretKey RingSlsnMVP::KeyGen(int64_t seed) const {
+SecretKey RingSlsnMVP::KeyGen(const Key128& key) const {
   const SlsnParams& p = slsn_.Params();
   SecretKey sk;
-  sk.tdm = TDM(
-      p.m,
-      p.n,
-      p.p,
-      seed + 1,
-      seed + (1LL << 10),
-      seed + (1LL << 11),
-      seed + (1LL << 12),
-      seed + (1LL << 13));
+  sk.tdm = TDM(p.m, p.n, p.p, key);
   return sk;
 }
 

@@ -1,6 +1,7 @@
 // Round-trip test for the field-element wire format (wire_codec.h): in-memory
-// block codec with forced escapes, and socket transfers spanning several
-// blocks for p = 65537 (uint16 + escapes) and a larger prime (raw uint32).
+// block codec with forced escapes, the 24-bit codec with edge values, and
+// socket transfers spanning several blocks for p = 65537 (uint16 + escapes),
+// p = 7340033 (3 bytes) and a larger prime (raw uint32).
 // Also prints encode/decode throughput for a response-sized buffer.
 
 #include "wire_codec.h"
@@ -47,6 +48,33 @@ bool BlockRoundTrip() {
   return true;
 }
 
+bool Block24RoundTrip() {
+  auto values = RandomField(100000, 7340033u, 3);
+  values[0] = 0u;
+  values[1] = 7340032u;          // p - 1
+  values[2] = (1u << 24) - 1u;   // largest 24-bit value
+  values[99999] = 0x00ABCDEFu;
+  std::vector<uint8_t> packed(3 * values.size());
+  std::vector<uint32_t> decoded(values.size());
+  if (!IMPRESS::Encode24(values.data(), values.size(), packed.data())) {
+    std::cerr << "[FAIL] 24-bit encode rejected 24-bit values\n";
+    return false;
+  }
+  IMPRESS::Decode24(packed.data(), values.size(), decoded.data());
+  if (decoded != values) {
+    std::cerr << "[FAIL] 24-bit block round trip\n";
+    return false;
+  }
+  const uint32_t too_big = 1u << 24;
+  uint8_t out[3];
+  if (IMPRESS::Encode24(&too_big, 1, out)) {
+    std::cerr << "[FAIL] 24-bit encode accepted 2^24\n";
+    return false;
+  }
+  std::cout << "[PASS] 24-bit block round trip\n";
+  return true;
+}
+
 bool SocketRoundTrip(uint32_t p, size_t n) {
   int fds[2];
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) return false;
@@ -90,8 +118,9 @@ void Throughput(size_t n) {
 
 int main() {
   const size_t multi_block = IMPRESS::kWireBlock * 5 / 2;  // 2.5 blocks
-  if (!BlockRoundTrip() || !SocketRoundTrip(65537u, multi_block) ||
-      !SocketRoundTrip(65537u, 12345) || !SocketRoundTrip(998244353u, 300000)) {
+  if (!BlockRoundTrip() || !Block24RoundTrip() || !SocketRoundTrip(65537u, multi_block) ||
+      !SocketRoundTrip(65537u, 12345) || !SocketRoundTrip(7340033u, multi_block) ||
+      !SocketRoundTrip(7340033u, 12345) || !SocketRoundTrip(998244353u, 300000)) {
     return 1;
   }
   Throughput(21616400);  // MS MARCO response size (80 chunks x 80 x 3378)

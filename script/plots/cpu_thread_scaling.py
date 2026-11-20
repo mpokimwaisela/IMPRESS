@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Figure: CPU EMVP Answer time vs OpenMP threads against PIM, one panel per
-DEEP1B size (IVF states, server-side Answer, median of the run's queries: the
-first query after the database is loaded pays the page faults, up to 3 s at
-50M, which skews a 10-query mean).
+"""Figure: CPU EMVP Answer time (CPU_FFLAS) vs OpenMP threads against PIM, one
+panel per DEEP1B size (IVF states, server-side Answer, mean of the run's
+CPU_QUERIES queries, no warm-up; numactl --interleave=all as in every CPU run).
 
 CPU points come from `impress.py run search --backend cpu
---server-threads N --label cputhreads-t<N>` (newest run per N); the PIM
+--server-threads N --label cputhreads-t<N>` (newest fflas-build run per N); the PIM
 reference (dashed, PIM_Fermat with all DPUs) from the newest search run
 labelled emvp-comp-q10; runs with LATENCY_QUERIES queries only. Writes cpu_thread_scaling.{pdf,png}.
 """
@@ -22,13 +21,15 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
 import style
-from common import LATENCY_QUERIES, ROOT, latest_labelled, run_queries
+from common import CPU_QUERIES, LATENCY_QUERIES, ROOT, latest_labelled, run_queries
 
 SEARCH = ROOT / "benchmarks" / "results" / "search"
 DATASETS = ["deep1b-10M", "deep1b-50M"]
-# Thread counts drawn (x4 steps: 16 is the server default, 64 = all logical CPUs
-# of the 2 x 16-core machine); other measured counts are left out.
+# Thread counts drawn: x4 steps, evenly spaced on the log axis (64 = all
+# logical CPUs of the 2 x 16-core machine); other measured counts, including
+# the default 32, are left out.
 THREADS = [1, 4, 16, 64]
+CPU_BUILD, CPU_STYLE = "fflas", "fflas"
 
 
 def server_rows(run):
@@ -40,14 +41,17 @@ def cpu_points():
     """{dataset: {threads: answer_ms}} from the newest run per thread count."""
     newest = {}
     for run in sorted(SEARCH.glob("*-cputhreads-t*")):
-        threads = json.loads((run / "manifest.json").read_text())["params"]["server_threads"]
-        if (run / "server.csv").is_file() and run_queries(run) == LATENCY_QUERIES:
+        params = json.loads((run / "manifest.json").read_text())["params"]
+        threads = params["server_threads"]
+        if params.get("build") != CPU_BUILD:
+            continue
+        if (run / "server.csv").is_file() and run_queries(run) == CPU_QUERIES:
             newest[threads] = run
     out = {}
     for threads, run in newest.items():
         for row in server_rows(run):
             if row["backend"] == "cpu":
-                out.setdefault(row["dataset"], {})[threads] = float(row["med_answer_ms"])
+                out.setdefault(row["dataset"], {})[threads] = float(row["avg_answer_ms"])
     return out
 
 
@@ -57,7 +61,7 @@ def main():
     args = parser.parse_args()
     style.apply()
     cpu = cpu_points()
-    pim = {r["dataset"]: float(r["med_answer_ms"])
+    pim = {r["dataset"]: float(r["avg_answer_ms"])
            for r in server_rows(args.pim_run or latest_labelled("search", "emvp-comp-q10", queries=LATENCY_QUERIES))
            if r["backend"] == "pim" and r.get("kernel") == "dpu_gemv_fermat16"}
 
@@ -65,7 +69,7 @@ def main():
     fig, axes = plt.subplots(1, len(datasets), figsize=(style.COLUMN, 1.303), squeeze=False)
     for ax, ds, panel in zip(axes[0], datasets, "abcd"):
         threads = [t for t in THREADS if t in cpu[ds]]
-        ax.plot(threads, [cpu[ds][t] for t in threads], zorder=3, **style.kernel_line("avx2"))
+        ax.plot(threads, [cpu[ds][t] for t in threads], zorder=3, **style.kernel_line(CPU_STYLE))
         if ds in pim:
             ax.axhline(pim[ds], color=style.PIM, linewidth=1.0, linestyle=(0, (4, 2)), zorder=2)
         ax.set_xscale("log", base=2)
@@ -82,7 +86,7 @@ def main():
         ax.tick_params(axis="both", which="both", pad=1.5)   # labels close to the axes
         ax.xaxis.labelpad = 1.5
         ax.yaxis.labelpad = 2
-    handles = style.kernel_lines(["avx2"]) + [
+    handles = style.kernel_lines([CPU_STYLE]) + [
         Line2D([], [], color=style.PIM, linewidth=1.0, linestyle=(0, (4, 2)),
                label=style.LABEL['PIM_FERMAT16'])]
     fig.tight_layout()

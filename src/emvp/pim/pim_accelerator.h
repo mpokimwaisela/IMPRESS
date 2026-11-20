@@ -34,6 +34,9 @@ class PimContext {
 
 
   void LoadMatrix(const Matrix& encoded_matrix, uint32_t s, uint32_t p);
+  // The same from a rows x cols array (block-row-major, as Matrix::data).
+  void LoadMatrix(const uint32_t* data, uint32_t rows, uint32_t cols, uint32_t s,
+                  uint32_t p);
 
 
   const std::vector<uint32_t>& AnswerView(const uint32_t* query_vec) const;
@@ -41,6 +44,14 @@ class PimContext {
   std::vector<uint32_t> Answer(const uint32_t* query_vec) const;
 
   std::vector<uint32_t> AnswerPacked(const uint32_t* query_vec) const;
+
+  // Batched Answer: nq queries (query q at queries + q * s * b) answered in
+  // one launch by dpu_gemv_fermat16_batch (nq <= kMaxBatch); query q's
+  // response is [q * s * m, (q + 1) * s * m) of the result, in AnswerView's
+  // layout. With any other kernel the queries are answered one by one.
+  static constexpr uint32_t kMaxBatch = 8;
+  const std::vector<uint32_t>& AnswerBatchView(const uint32_t* queries,
+                                               uint32_t nq) const;
 
 
   PimAnswerTiming LastAnswerTiming() const;

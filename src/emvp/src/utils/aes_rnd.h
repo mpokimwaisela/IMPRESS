@@ -154,7 +154,16 @@ private:
     aes_block key_schedule[20] = {0};
 
 public:
-    AES_Random() {}
+    AES_Random() : aes_buf_pointer(aes_buf_size) {}
+
+    // out = AES_k(in) under the current key schedule (no counter change).
+    inline void encrypt_block(const uint8_t in[16], uint8_t out[16]) {
+#if defined(__x86_64__) || defined(_M_X64)
+        _mm_storeu_si128((__m128i*)out, enc(in));
+#elif defined(__aarch64__)
+        vst1q_u8(out, enc(in, key_schedule));
+#endif
+    }
 
     bool reseed(const uint8_t seed[16]) {
         load_key_enc_only(seed, key_schedule);

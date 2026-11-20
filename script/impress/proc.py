@@ -1,7 +1,6 @@
 """Subprocess helpers: echo the command, tee output to a log, fail loudly."""
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -9,15 +8,6 @@ from pathlib import Path
 
 class CommandError(RuntimeError):
     pass
-
-
-def numa_prefix():
-    """`numactl --interleave=all` when available, as the old runners did."""
-    if shutil.which("numactl") and subprocess.run(
-            ["numactl", "--interleave=all", "true"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-        return ["numactl", "--interleave=all"]
-    return []
 
 
 def run(cmd, *, log=None, env=None, quiet=False, check=True, timeout=None):

@@ -37,6 +37,7 @@ Index folder:
   meta.json       build parameters, sizes and measured recall
 """
 
+import os
 import json
 import math
 import shutil
@@ -48,9 +49,9 @@ import numpy as np
 
 TOPK = 10
 DEFAULT_PRIME = 65537   # Fermat prime; other primes get their own index folder
-WORKERS = (
-    32  # faiss flat search is ~single-threaded in this wheel; run blocks in threads
-)
+# faiss flat search is ~single-threaded in this wheel; run blocks in threads.
+# IMPRESS_WORKERS lowers it when several builds share the machine.
+WORKERS = int(os.environ.get("IMPRESS_WORKERS", "32"))
 BLOCK = 65536  # rows per search block
 CHUNK = 262144  # rows per exact-search / centroid-update chunk
 CANDIDATES = 8  # nearest centroids each point may fall back to per pass
@@ -976,15 +977,70 @@ def place_and_save(name, xb, xq, qrels, rows, centroids, metric_name, out_root,
 
 # ------------------------------------------------------------------- quality
 
+_POPCOUNT = np.array([bin(m).count("1") for m in range(1 << TOPK)], np.int64)
+
+
+def truth_masks(rows, truth):
+    """(Q, K) uint16: bit j of [q, k] is set when cluster k stores truth[q, j]
+    (filled rows may replicate a document in several clusters)."""
+    K, M = rows.shape
+    flat = rows.ravel()
+    keep = np.flatnonzero(flat >= 0)
+    order = np.argsort(flat[keep], kind="stable")
+    docs, clusters = flat[keep][order], keep[order] // M
+    t = np.asarray(truth)[:, :TOPK].astype(docs.dtype).ravel()
+    lo, hi = np.searchsorted(docs, t, "left"), np.searchsorted(docs, t, "right")
+    masks = np.zeros((len(truth), K), np.uint16)
+    for f in range(len(t)):
+        q, j = divmod(f, TOPK)
+        masks[q, clusters[lo[f]:hi[f]]] |= np.uint16(1 << j)
+    return masks
+
+
+def bin_oracle(masks, colour, fallback):
+    """Per query, one cluster per bin whose stored rows hold the most of its
+    exhaustive top-10 (a ceiling for any router on this placement; replicas
+    count once). Exact: a DP over the 2^10 sets of covered neighbours, bin by
+    bin. Bins with no top-10 neighbour keep the fallback's cluster."""
+    out = np.array(fallback, np.int64, copy=True)
+    n = 1 << TOPK
+    for q in range(len(masks)):
+        opts = {}
+        for k in np.flatnonzero(masks[q]):
+            opts.setdefault(int(colour[k]), {}).setdefault(int(masks[q, k]), int(k))
+        reach = np.zeros(n, bool)
+        reach[0] = True
+        steps = []
+        for b, choices in opts.items():
+            src, new = np.flatnonzero(reach), reach.copy()
+            par_s, par_c = np.full(n, -1, np.int64), np.full(n, -1, np.int64)
+            for m, k in choices.items():   # one cluster per bin: all from src
+                dst = src | m
+                fresh = ~new[dst]
+                new[dst[fresh]] = True
+                par_s[dst[fresh]], par_c[dst[fresh]] = src[fresh], k
+            reach = new
+            steps.append((b, par_s, par_c))
+        states = np.flatnonzero(reach)
+        state = int(states[np.argmax(_POPCOUNT[states])])
+        for b, par_s, par_c in reversed(steps):
+            if par_c[state] >= 0:
+                out[q, b], state = par_c[state], int(par_s[state])
+    return out
+
 
 def quality_sweep(folder, xb, xq, truth, qrels, chunk_counts, primes, log, seed=42):
     """Recall@10 (vs the exhaustive top-10) and MRR@10 (vs qrels) of the
     evaluation queries for a saved index's clusters, per chunk count C:
       exhaustive   the exhaustive top-10 itself (MRR ceiling)
       top-C        float, the C best clusters by router score (no chunks)
-      placed       float, the best cluster of each chunk of a 1-copy placement
-      random       float, the same with clusters assigned to chunks at random
-                   (same chunk sizes): the placement ablation
+      placed       float, the best cluster of each chunk of a 1-copy placement,
+                   by the index's router (sub-centroids when it has them)
+      placed centroid   the same, routed by the centroids alone
+      oracle       float, the same placement with each chunk's cluster chosen
+                   from the exhaustive top-10 (bin_oracle): the routing ceiling
+      random       float, the index's router with clusters assigned to chunks
+                   at random (same chunk sizes): the placement ablation
       p=<prime>    placed, quantized for that prime as the client does (score-aware
                    database rounding, centred when that helps; equal to what the
                    encrypted search returns)
@@ -1002,6 +1058,8 @@ def quality_sweep(folder, xb, xq, truth, qrels, chunk_counts, primes, log, seed=
     float_index, quantizer = filled_ivf(xb, rows, centroids, metric)
     router = Router.from_folder(folder, meta["metric"], centroids)   # as the client
     scores = router.scores(xq)
+    centroid_scores = Router(centroids, meta["metric"]).scores(xq) if router.R else scores
+    masks = truth_masks(rows, truth)
     order = np.argsort(-scores, axis=1, kind="stable")[:, :max(chunk_counts)]
     lists, colours = {}, {}
     for C in chunk_counts:
@@ -1010,17 +1068,18 @@ def quality_sweep(folder, xb, xq, truth, qrels, chunk_counts, primes, log, seed=
                     "mrr_at10": qrels_metrics(ids, qrels)[1]})
         colours[C] = place_clusters(quantizer, xb, C, seed)
         lists[C] = best_per_bucket(scores, colours[C], C)
-        ids = search_lists(float_index, xq, lists[C])
-        out.append({"C": C, "stage": "placed", "recall_exact": recall_exact(ids, truth),
-                    "mrr_at10": qrels_metrics(ids, qrels)[1]})
         perm = np.random.default_rng(seed + C).permutation(K)   # random placement
         random_colour = np.empty(K, np.int64)
         random_colour[perm] = np.arange(K) // chunk_layout(K, C)[0]
-        ids = search_lists(float_index, xq, best_per_bucket(scores, random_colour, C))
-        out.append({"C": C, "stage": "random", "recall_exact": recall_exact(ids, truth),
-                    "mrr_at10": qrels_metrics(ids, qrels)[1]})
-        log(f"C={C}: top-C {out[-3]['recall_exact']:.3f}, placed {out[-2]['recall_exact']:.3f}, "
-            f"random {out[-1]['recall_exact']:.3f}")
+        for stage, probe in (
+                ("placed", lists[C]),
+                ("placed centroid", best_per_bucket(centroid_scores, colours[C], C)),
+                ("oracle", bin_oracle(masks, colours[C], lists[C])),
+                ("random", best_per_bucket(scores, random_colour, C))):
+            ids = search_lists(float_index, xq, probe)
+            out.append({"C": C, "stage": stage, "recall_exact": recall_exact(ids, truth),
+                        "mrr_at10": qrels_metrics(ids, qrels)[1]})
+        log(f"C={C}: " + ", ".join(f"{r['stage']} {r['recall_exact']:.3f}" for r in out[-5:]))
     del float_index
     center, radius = database_center(xb)
     for prime in primes:

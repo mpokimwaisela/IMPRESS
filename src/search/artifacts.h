@@ -21,7 +21,7 @@ struct BuildState {
   };
   enum class Metric : uint32_t { kL2 = 0, kInnerProduct = 1 };
 
-  int64_t seed = 0;
+  emvp::Key128 key{};   // the client's 128-bit secret key (kept in the state)
   uint32_t p = 0;
   uint32_t m = 0;
   uint32_t n = 0;

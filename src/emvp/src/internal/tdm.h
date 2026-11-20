@@ -1,22 +1,27 @@
 #ifndef EMVP_TDM_H_
 #define EMVP_TDM_H_
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
 namespace emvp {
 
+// The client's 128-bit secret key.
+using Key128 = std::array<uint8_t, 16>;
+
 class TDM {
  public:
   static constexpr uint32_t kExpansionFactor = 2;
-  static constexpr int64_t kSliceSeedShift = 13758;
+  // Every secret stream is AES-CTR under AES_key(tweak), with
+  //   tweak = component tag << 56 | slice << 24 | block index,
+  // so no two (component, slice, block) streams share a subkey.
+  static constexpr int64_t kSliceSeedShift = int64_t{1} << 24;
+  static constexpr int64_t kComponentShift = int64_t{1} << 56;
 
   TDM() = default;
 
-  TDM(uint32_t m, uint32_t n, uint32_t q,
-      int64_t seed_l, int64_t seed_pl,
-      int64_t seed_c, int64_t seed_pr,
-      int64_t seed_r);
+  TDM(uint32_t m, uint32_t n, uint32_t q, const Key128& key);
 
   void AddFlattenedTrapDooredMatrixPerSliceToBlockRowMajor(
       int64_t slice_num, uint32_t s, uint32_t b, uint32_t* block_row_major);
@@ -46,11 +51,13 @@ class TDM {
   uint32_t N = 0;
   uint32_t Q = 0;
 
-  int64_t SeedL = 0;
-  int64_t SeedC = 0;
-  int64_t SeedR = 0;
-  int64_t SeedPL = 0;
-  int64_t SeedPR = 0;
+  Key128 key_{};
+  // Component tags of the five secret streams (high bits of the tweak).
+  static constexpr int64_t SeedL = 1 * kComponentShift;
+  static constexpr int64_t SeedPL = 2 * kComponentShift;
+  static constexpr int64_t SeedC = 3 * kComponentShift;
+  static constexpr int64_t SeedPR = 4 * kComponentShift;
+  static constexpr int64_t SeedR = 5 * kComponentShift;
 
   uint32_t m_ = 0;
   uint32_t n_ = 0;

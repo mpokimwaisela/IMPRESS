@@ -13,7 +13,7 @@
               extrapolated to all clusters (as Compass did for MS MARCO).
               Measured on --he-network only (fast); other networks are
               computed from it: HE-cluster spends seconds to minutes per
-              query in two round trips, so its latency is compute + rounds x
+              query in one round trip, so its latency is compute + rounds x
               RTT + bytes / bandwidth (estimated = 2 in results.csv).
 Latency is measured under Compass's networks, emulated like Compass does (tc
 netem on loopback, needs sudo): fast = 0.5 ms + 3 Gb/s and slow = 40 ms +
@@ -26,19 +26,18 @@ import json
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 
 from .. import compass, runs
+from ..netem import network
 from ..datasets import Dataset, is_deep1b
 from ..ivf_index import qrels_metrics, recall_exact, read_bin
 
 FIELDS = ["system", "dataset", "network", "queries", "recall_exact", "mrr_at10",
           "latency_ms", "full_latency_ms", "bytes", "rounds", "estimated", "clusters",
-          "ef_search"]
-NETEM = {"fast": "delay 0.5ms rate 3gbit", "slow": "delay 40ms rate 400mbit"}
+          "ef_search", "ef_spec", "ef_neighbor", "pq_m"]
 NET_MODEL = {"fast": (1.0, 3e9), "slow": (80.0, 400e6), "none": (0.0, None)}  # RTT ms, bit/s
 PORT = 8123
 
@@ -49,7 +48,9 @@ def add_arguments(p):
     p.add_argument("--networks", default="fast,slow", help="fast, slow and/or none")
     p.add_argument("--latency-queries", type=int, default=20)
     p.add_argument("--compass-ef", default="",
-                   help="comma-separated ef_search values for Compass (default: preset)")
+                   help="comma-separated ef_search values for Compass (default: the "
+                        "operating point in config_ring.json; ef_spec / ef_neighbor / "
+                        "PQ always from there, see compass.OPERATING)")
     p.add_argument("--he-subsets", default="32,64,128",
                    help="cluster counts measured for the HE-cluster fit")
     p.add_argument("--he-full", action="store_true",
@@ -61,21 +62,6 @@ def add_arguments(p):
                         "to reuse instead of measuring")
     p.add_argument("--accuracy-only", action="store_true")
     p.add_argument("--label")
-
-
-@contextmanager
-def network(name):
-    """tc netem on loopback for the duration (Compass's network settings)."""
-    if name == "none":
-        yield
-        return
-    subprocess.run(["sudo", "tc", "qdisc", "del", "dev", "lo", "root"], capture_output=True)
-    subprocess.run(["sudo", "tc", "qdisc", "add", "dev", "lo", "root", "netem",
-                    *NETEM[name].split()], check=True)
-    try:
-        yield
-    finally:
-        subprocess.run(["sudo", "tc", "qdisc", "del", "dev", "lo", "root"], check=True)
 
 
 def _pair(binary, name, args, log, env=None):
@@ -118,8 +104,12 @@ def _quality(name, ids):
 
 
 def _comm(path, queries):
-    total, rounds = open(path).read().split()
-    return int(total) / queries, int(rounds) / queries
+    """(bytes, round trips) per query from a Compass f_comm file. Compass's
+    NetIO counts a "round" each time the client switches between sending and
+    receiving, so one request + reply counts 2: halve it into round trips
+    (HE-cluster's single exchange reads 2 -> 1)."""
+    total, switches = open(path).read().split()
+    return int(total) / queries, int(switches) / 2 / queries
 
 
 def run_compass(name, nets, args, rec, rows):
@@ -138,7 +128,9 @@ def run_compass(name, nets, args, rec, rows):
               rec.path("logs", f"compass_{tag}_accuracy.log"), env)
         recall, mrr = _quality(name, _read_vecs(acc, np.int32))
         base = {"system": "compass", "dataset": name, "recall_exact": recall, "mrr_at10": mrr,
-                "estimated": 0, "clusters": "", "ef_search": ef}
+                "estimated": 0, "clusters": "", "ef_search": ef,
+                "ef_spec": cfg[k]["ef_spec"], "ef_neighbor": cfg[k]["ef_neighbor"],
+                "pq_m": compass.settings(name)["pq_m"]}
         print(f"[compass] {name} ef_search={ef}: recall {recall:.3f}", file=sys.stderr,
               flush=True)
         if args.accuracy_only:

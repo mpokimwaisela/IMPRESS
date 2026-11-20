@@ -16,6 +16,15 @@
 //   PRIMES=p,...  primes to run (overrides PRIME); kernels that do not support
 //                 a prime are skipped (fermat: p = 65537 only, p24: p <= 2^24)
 //   CSV=<path>    also append one row per (prime, kernel) to this CSV
+//
+// KERNELS may include cpu_fflas: the CPU_FFLAS baseline on the same matrix
+// and queries (fflas builds only): payload converted once to double for
+// p <= 2^26.5 (Modular<double>, as the search server does) or to int64 above
+// (Modular<int64_t>, FFLAS's field for those primes); Answer = one fgemv per
+// block on OMP_NUM_THREADS threads. Run it on its own (no DPUs are used).
+// BATCHES=1,2,... (with cpu_fflas, double path): also time batched Answers,
+// B queries per pass (one fgemm per block), each checked per query against
+// the single-query result; CSV kernel cpu_fflas_b<B>, times per pass.
 
 #include "pim_accelerator.h"
 #include "mvp/matrix.h"
@@ -24,6 +33,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <memory>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -165,6 +175,103 @@ int main(int argc, char** argv) {
 
     for (const std::string& kernel : kernels) {
       const char* name = kernel.c_str();
+      if (kernel == "cpu_fflas") {
+        const bool f64 = FflasMatVecAvailable(prime) != 0;
+        if (!f64 && !FflasMatVecAvailableI64(prime)) {
+          std::printf("%-6s %-10u %-22s (no fflas for this prime / build)\n",
+                      shape.label.c_str(), prime, name);
+          continue;
+        }
+        const size_t total = static_cast<size_t>(m) * prm.n;
+        std::unique_ptr<double[]> md;
+        std::unique_ptr<int64_t[]> mi;
+        const auto t0 = std::chrono::steady_clock::now();
+        if (f64) {
+          md.reset(new double[total]);
+          ConvertBlockMatrixToF64(mat.data.data(), md.get(), m, prm.n, prm.s);
+        } else {
+          mi.reset(new int64_t[total]);
+          ConvertBlockMatrixToI64(mat.data.data(), mi.get(), m, prm.n, prm.s);
+        }
+        const double load_ms = std::chrono::duration<double, std::milli>(
+                                   std::chrono::steady_clock::now() - t0).count();
+        std::vector<uint32_t> out(ref.size());
+        auto answer = [&] {
+          if (f64) BlockMatVecProductF64(md.get(), query.data(), out.data(), m, prm.n, prm.s, prime);
+          else BlockMatVecProductI64(mi.get(), query.data(), out.data(), m, prm.n, prm.s, prime);
+        };
+        answer();  // untimed: checks the result
+        const bool correct = out == ref;
+        std::vector<double> answer_ms;
+        for (int q = 0; q < queries; ++q) {
+          const auto ta = std::chrono::steady_clock::now();
+          answer();
+          answer_ms.push_back(std::chrono::duration<double, std::milli>(
+                                  std::chrono::steady_clock::now() - ta).count());
+        }
+        std::printf("%-6s %-10u %-22s %10.0f %10s %12.2f %12.2f %8s  (%s)\n",
+                    shape.label.c_str(), prime, name, load_ms, "-", Median(answer_ms),
+                    Median(answer_ms), correct ? "yes" : "NO",
+                    f64 ? "Modular<double>" : "Modular<int64_t>");
+        std::fflush(stdout);
+        if (csv) {
+          std::fprintf(csv, "%s,%u,%u,%u,%u,%u,%s,%.1f,%.2f,%.3f,%.3f,%.3f,%.3f,%d,%s,%g,%u\n",
+                       shape.label.c_str(), m, prm.n, prm.s, prm.b, prime, name, load_ms,
+                       0.0, Mean(answer_ms), Median(answer_ms), Mean(answer_ms),
+                       Median(answer_ms), queries, correct ? "yes" : "no", 8.0, 0u);
+          std::fflush(csv);
+        }
+        if (!correct) failures++;
+        if (const char* bl = std::getenv("BATCHES"); bl && f64) {
+          // fgemm runs over ModularBalanced<double>: its own copy of the
+          // matrix, converted once (the single-query copy md stays as is).
+          std::unique_ptr<double[]> mb(new double[total]);
+          ConvertBlockMatrixToF64Balanced(mat.data.data(), mb.get(), m, prm.n, prm.s, prime);
+          for (const auto& tok : SplitCsv(bl)) {
+            const uint32_t nb = static_cast<uint32_t>(std::atoi(tok.c_str()));
+            if (nb == 0) continue;
+            std::vector<uint32_t> qs(static_cast<size_t>(nb) * prm.n);
+            FillField(qs.data(), qs.size(), seed + 1000u + nb);
+            const size_t resp = static_cast<size_t>(prm.s) * m;
+            std::vector<uint32_t> outs(static_cast<size_t>(nb) * resp);
+            auto batch = [&] {
+              BlockMatMatProductF64(mb.get(), qs.data(), outs.data(), m, prm.n, prm.s,
+                                    prime, nb);
+            };
+            batch();  // untimed: checked per query against the single-query result
+            bool ok = true;
+            std::vector<uint32_t> one(resp);
+            for (uint32_t q = 0; q < nb && ok; ++q) {
+              BlockMatVecProductF64(md.get(), qs.data() + static_cast<size_t>(q) * prm.n,
+                                    one.data(), m, prm.n, prm.s, prime);
+              ok = std::equal(one.begin(), one.end(), outs.begin() + q * resp);
+            }
+            std::vector<double> pass_ms;
+            for (int r = 0; r < std::max(3, queries / 2); ++r) {
+              const auto ta = std::chrono::steady_clock::now();
+              batch();
+              pass_ms.push_back(std::chrono::duration<double, std::milli>(
+                                    std::chrono::steady_clock::now() - ta).count());
+            }
+            const std::string bname = "cpu_fflas_b" + std::to_string(nb);
+            std::printf("%-6s %-10u %-22s %10s %10s %12.2f %12.2f %8s  (%.1f ms/query, %.1f queries/s)\n",
+                        shape.label.c_str(), prime, bname.c_str(), "-", "-", Median(pass_ms),
+                        Median(pass_ms), ok ? "yes" : "NO", Median(pass_ms) / nb,
+                        1000.0 * nb / Median(pass_ms));
+            std::fflush(stdout);
+            if (csv) {
+              std::fprintf(csv, "%s,%u,%u,%u,%u,%u,%s,%.1f,%.2f,%.3f,%.3f,%.3f,%.3f,%d,%s,%g,%u\n",
+                           shape.label.c_str(), m, prm.n, prm.s, prm.b, prime, bname.c_str(),
+                           0.0, 0.0, Mean(pass_ms), Median(pass_ms), Mean(pass_ms),
+                           Median(pass_ms), static_cast<int>(pass_ms.size()),
+                           ok ? "yes" : "no", 8.0, 0u);
+              std::fflush(csv);
+            }
+            if (!ok) failures++;
+          }
+        }
+        continue;
+      }
       if (!Supports(kernel, prime)) {
         std::printf("%-6s %-10u %-22s (does not support this prime)\n",
                     shape.label.c_str(), prime, name);
@@ -222,6 +329,50 @@ int main(int argc, char** argv) {
         std::fflush(csv);
       }
       if (!correct) failures++;
+
+      // PIM_BATCHES=1,2,...: batched Answers (dpu_gemv_fermat16_batch), each
+      // query checked against the CPU product; CSV kernel <kernel>_b<B>,
+      // times per launch (kernel_ms = DPU kernel, answer_ms = whole Answer).
+      const char* pb = std::getenv("PIM_BATCHES");
+      if (pb && kernel.find("_batch") != std::string::npos) {
+        for (const auto& tok : SplitCsv(pb)) {
+          const uint32_t nb = static_cast<uint32_t>(std::atoi(tok.c_str()));
+          if (nb == 0 || nb > emvp::PimContext::kMaxBatch) continue;
+          const size_t qlen = static_cast<size_t>(prm.n);
+          const size_t rlen = ref.size();
+          std::vector<uint32_t> qs(nb * qlen);
+          FillField(qs.data(), qs.size(), seed + 2000u + nb);
+          const auto& outs = ctx.AnswerBatchView(qs.data(), nb);
+          bool ok = outs.size() == nb * rlen;
+          std::vector<uint32_t> one(rlen);
+          for (uint32_t q = 0; q < nb && ok; ++q) {
+            BlockMatVecProduct(mat.data.data(), qs.data() + q * qlen, one.data(), m,
+                               prm.n, prm.s, kP);
+            ok = std::equal(one.begin(), one.end(), outs.begin() + q * rlen);
+          }
+          std::vector<double> k_ms, a_ms;
+          for (int r = 0; r < queries; ++r) {
+            (void)ctx.AnswerBatchView(qs.data(), nb);
+            const auto t = ctx.LastAnswerTiming();
+            k_ms.push_back(t.kernel_ns / 1e6);
+            a_ms.push_back(t.total_ns / 1e6);
+          }
+          const std::string bname = kernel + "_b" + std::to_string(nb);
+          std::printf("%-6s %-10u %-22s %10s %10s %12.2f %12.2f %8s  (%.1f ms/query, %.1f queries/s)\n",
+                      shape.label.c_str(), prime, bname.c_str(), "-", "-", Median(k_ms),
+                      Median(a_ms), ok ? "yes" : "NO", Median(a_ms) / nb,
+                      1000.0 * nb / Median(a_ms));
+          std::fflush(stdout);
+          if (csv) {
+            std::fprintf(csv, "%s,%u,%u,%u,%u,%u,%s,%.1f,%.2f,%.3f,%.3f,%.3f,%.3f,%d,%s,%g,%u\n",
+                         shape.label.c_str(), m, prm.n, prm.s, prm.b, prime, bname.c_str(),
+                         0.0, 0.0, Mean(k_ms), Median(k_ms), Mean(a_ms), Median(a_ms),
+                         queries, ok ? "yes" : "no", 2.0, ctx.NumDpus());
+            std::fflush(csv);
+          }
+          if (!ok) failures++;
+        }
+      }
     }
   }
   if (csv) std::fclose(csv);

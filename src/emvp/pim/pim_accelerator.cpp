@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstdio>
+#include <climits>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <limits>
@@ -171,6 +173,11 @@ struct PimContext::Impl {
   // (uint32 results, no host CRT).
   bool rns_dpu_crt = false;
   bool is_u16 = false;
+  // dpu_gemv_fermat16_batch: BATCH_SIZE queries per launch (AnswerBatchView).
+  bool is_batch = false;
+  mutable std::vector<uint32_t> packed_B_batch;
+  mutable std::vector<uint32_t> packed_C_batch;
+  mutable std::vector<uint32_t> batch_out;
   // uint16 kernel: per matrix value 65536, the packed_C index of its output
   // and the query index whose value must be subtracted.
   std::vector<uint64_t> u16_fix_c;
@@ -187,6 +194,18 @@ struct PimContext::Impl {
   // EMVP_PIM_SKIP_DPUS (comma-separated logical indices) get no rows.
   std::vector<uint32_t> dpu_row_start;
   std::vector<uint32_t> dpu_rows;
+  // Blocks held by each DPU (start, real count). Row layout (EMVP_PIM_SPLIT=
+  // rows): every DPU holds all s blocks of its rows, so the whole query is
+  // broadcast to every DPU. Block layout (default): DPUs form G groups, group
+  // g holds blocks [g*Bl, (g+1)*Bl) of its rows, and each DPU receives only
+  // those Bl query blocks. Every DPU allocates Bl = blocks_per_dpu blocks (the
+  // last group's missing blocks stay zero), so the kernels (RNS included)
+  // are unchanged.
+  bool split_blocks = false;
+  uint32_t blocks_per_dpu = 0;
+  uint32_t block_groups = 1;
+  std::vector<uint32_t> dpu_blk_start;
+  std::vector<uint32_t> dpu_blks;
   uint32_t max_rows = 0;
   uint32_t n_size_pad = 0;
 
@@ -222,6 +241,7 @@ PimContext::PimContext(uint32_t nr_dpus, const char *dpu_binary)
   impl_->rns_dpu_crt =
       binary_path.find("dpu_gemv_rns_crt") != std::string::npos;
   impl_->is_u16 = IsU16KernelBinary(binary_path);
+  impl_->is_batch = binary_path.find("dpu_gemv_fermat16_batch") != std::string::npos;
 
   DPU_ASSERT(dpu_alloc(nr_dpus == 0 ? DPU_ALLOCATE_ALL : nr_dpus, nullptr,
                        &impl_->dpu_set));
@@ -237,8 +257,13 @@ PimContext &PimContext::operator=(PimContext &&) noexcept = default;
 
 void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
                             uint32_t p) {
-  const uint32_t m = encoded_matrix.rows;
-  const uint32_t n = encoded_matrix.cols;
+  LoadMatrix(encoded_matrix.data.data(), encoded_matrix.rows, encoded_matrix.cols, s, p);
+}
+
+void PimContext::LoadMatrix(const uint32_t *matrix_data, uint32_t rows,
+                            uint32_t cols, uint32_t s, uint32_t p) {
+  const uint32_t m = rows;
+  const uint32_t n = cols;
   const uint32_t b = n / s;
 
   const uint32_t col_align_elems =
@@ -286,22 +311,77 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   if (active_dpus == 0u) {
     throw std::runtime_error("PimContext: EMVP_PIM_SKIP_DPUS excludes every DPU");
   }
-  const uint32_t rows_per_dpu = ceil_div(m, active_dpus);
+  // Layout: R row parts x G block groups over the active DPUs. The block
+  // layout (G > 1, chosen below) is the default; EMVP_PIM_SPLIT=rows keeps the
+  // row layout (G = 1: every DPU holds all blocks, the query is broadcast).
+  const char *split_env = std::getenv("EMVP_PIM_SPLIT");
+  const bool want_blocks = split_env == nullptr || std::string(split_env) != "rows";
+  uint32_t groups = 1u, row_parts = active_dpus;
+  if (want_blocks && std::getenv("EMVP_PIM_GROUPS")) {
+    // Explicit group count (experiments): G groups, as many row parts as fit.
+    groups = std::max(1u, std::min({static_cast<uint32_t>(std::atoi(std::getenv("EMVP_PIM_GROUPS"))),
+                                    active_dpus, s}));
+    row_parts = active_dpus / groups;
+  } else if (want_blocks) {
+    // Among layouts within 3% of the least per-DPU work (blocks x rows), take
+    // the one with about EMVP_PIM_TARGET_ROWS (256) rows per DPU: fewer rows
+    // means larger query slices to send, many more rows slow the kernel
+    // (measured on the MS MARCO shape: 42 groups x 282 rows was fastest).
+    const char *target_env = std::getenv("EMVP_PIM_TARGET_ROWS");
+    const int64_t target_rows = target_env ? std::atoll(target_env) : 256;
+    auto layout = [&](uint32_t r) {
+      const uint32_t g = std::min(active_dpus / r, s);
+      const uint64_t rows = round_up_multiple(ceil_div(m, r), row_align_elems);
+      return std::make_pair(g, static_cast<uint64_t>(ceil_div(s, g)) * rows);
+    };
+    uint64_t least = UINT64_MAX;
+    for (uint32_t r = 1; r <= active_dpus; ++r) least = std::min(least, layout(r).second);
+    int64_t best_gap = INT64_MAX;
+    for (uint32_t r = 1; r <= active_dpus; ++r) {
+      const auto [g, work] = layout(r);
+      if (work * 100 > least * 103) continue;
+      const int64_t gap = std::llabs(static_cast<int64_t>(ceil_div(m, r)) - target_rows);
+      if (gap < best_gap || (gap == best_gap && g > groups)) {
+        best_gap = gap;
+        groups = g;
+        row_parts = r;
+      }
+    }
+  }
+  impl_->split_blocks = groups > 1u;
+  impl_->block_groups = groups;
+  impl_->blocks_per_dpu = ceil_div(s, groups);
+  const uint32_t rows_per_dpu = ceil_div(m, row_parts);
   impl_->dpu_row_start.assign(impl_->nr_dpus, m);
   impl_->dpu_rows.assign(impl_->nr_dpus, 0u);
+  impl_->dpu_blk_start.assign(impl_->nr_dpus, 0u);
+  impl_->dpu_blks.assign(impl_->nr_dpus, 0u);
   for (uint32_t d = 0, a = 0; d < impl_->nr_dpus; ++d) {
     if (skip[d]) continue;
-    const uint32_t start = a++ * rows_per_dpu;
+    const uint32_t idx = a++;
+    const uint32_t g = idx / row_parts, r = idx % row_parts;
+    if (g >= groups) continue;  // DPUs beyond G x R stay idle
+    const uint32_t start = r * rows_per_dpu;
+    const uint32_t blk_start = g * impl_->blocks_per_dpu;
     impl_->dpu_row_start[d] = std::min(start, m);
     impl_->dpu_rows[d] = start < m ? std::min(rows_per_dpu, m - start) : 0u;
+    impl_->dpu_blk_start[d] = std::min(blk_start, s);
+    impl_->dpu_blks[d] =
+        blk_start < s ? std::min(impl_->blocks_per_dpu, s - blk_start) : 0u;
+    if (impl_->dpu_blks[d] == 0u) impl_->dpu_rows[d] = 0u;
+  }
+  if (impl_->split_blocks) {
+    std::printf("PIM: block layout: %u groups x %u row parts, %u blocks x %u rows per DPU\n",
+                groups, row_parts, impl_->blocks_per_dpu, rows_per_dpu);
   }
   const uint32_t max_rows =
       std::max(row_align_elems,
                round_up_multiple(rows_per_dpu, row_align_elems));
 
-  const size_t elems_A = static_cast<size_t>(s) * max_rows * n_size_pad;
-  const size_t elems_B = static_cast<size_t>(s) * n_size_pad;
-  const size_t elems_C = static_cast<size_t>(s) * max_rows;
+  const uint32_t bl = impl_->blocks_per_dpu;   // s in the row layout
+  const size_t elems_A = static_cast<size_t>(bl) * max_rows * n_size_pad;
+  const size_t elems_B = static_cast<size_t>(bl) * n_size_pad;
+  const size_t elems_C = static_cast<size_t>(bl) * max_rows;
 
   // Store layout for Answer()
   impl_->m_rows = m;
@@ -374,6 +454,11 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
         ((bytes_per_dpu + 7u) & ~static_cast<size_t>(7u)) +
         impl_->bytes_meta_per_dpu;
   }
+  if (impl_->is_batch) {   // B: kMaxBatch / 2 query pairs, C: kMaxBatch results
+    bytes_per_dpu = impl_->bytes_A_per_dpu +
+                    static_cast<size_t>(kMaxBatch) *
+                        (impl_->bytes_B_per_dpu + impl_->bytes_C_per_dpu);
+  }
   const size_t mram_limit = static_cast<size_t>(62) * 1024 * 1024;
   if (bytes_per_dpu > mram_limit) {
     throw std::runtime_error(
@@ -398,7 +483,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     input_args[d].n_size_pad = n_size_pad;
     input_args[d].nr_rows = local_rows;
     input_args[d].max_rows = max_rows;
-    input_args[d].nr_blocks = s;
+    input_args[d].nr_blocks = bl;
     input_args[d].modulus = p;
     if (impl_->is_rns) {
       input_args[d].aux_data_0 =
@@ -422,35 +507,37 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     std::vector<uint8_t> packed_A(
         static_cast<size_t>(impl_->nr_dpus) * impl_->bytes_A_per_dpu, 0u);
     const size_t nr_planes = impl_->rns_basis.metadata.size();
+    // Work items: (DPU, plane, local block); A_d is [plane][Bl][row group][n_pad][8].
     const size_t total_dpu_plane_blocks =
         static_cast<size_t>(impl_->nr_dpus) * nr_planes *
-        static_cast<size_t>(s);
+        static_cast<size_t>(bl);
 
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
 #endif
     for (size_t dpu_plane_block = 0; dpu_plane_block < total_dpu_plane_blocks;
          ++dpu_plane_block) {
-      const size_t per_dpu_work = nr_planes * static_cast<size_t>(s);
+      const size_t per_dpu_work = nr_planes * static_cast<size_t>(bl);
       const uint32_t d =
           static_cast<uint32_t>(dpu_plane_block / per_dpu_work);
       const size_t plane_block =
           dpu_plane_block - static_cast<size_t>(d) * per_dpu_work;
-      const size_t plane = plane_block / static_cast<size_t>(s);
-      const uint32_t blk =
-          static_cast<uint32_t>(plane_block - plane * static_cast<size_t>(s));
+      const size_t plane = plane_block / static_cast<size_t>(bl);
+      const uint32_t lb =
+          static_cast<uint32_t>(plane_block - plane * static_cast<size_t>(bl));
       const uint32_t global_row_start = impl_->dpu_row_start[d];
       const uint32_t local_rows = impl_->dpu_rows[d];
-      if (local_rows == 0u) {
+      if (local_rows == 0u || lb >= impl_->dpu_blks[d]) {
         continue;
       }
+      const uint32_t blk = impl_->dpu_blk_start[d] + lb;
 
       uint8_t *A_d =
           packed_A.data() + static_cast<size_t>(d) * impl_->bytes_A_per_dpu;
       const uint8_t mod = impl_->rns_basis.metadata[plane].modulus;
-      uint8_t *dst_blk = A_d + (plane * static_cast<size_t>(s) + blk) *
+      uint8_t *dst_blk = A_d + (plane * static_cast<size_t>(bl) + lb) *
                                    max_rows * n_size_pad;
-      const uint32_t *src_blk = encoded_matrix.data.data() +
+      const uint32_t *src_blk = matrix_data +
                                 static_cast<size_t>(blk) * m * b +
                                 static_cast<size_t>(global_row_start) * b;
 
@@ -480,8 +567,10 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     if (p != 65537u) {
       throw std::runtime_error("dpu_gemv_fermat16 requires p = 65537");
     }
-    std::vector<uint16_t> packed_A(
-        static_cast<size_t>(impl_->nr_dpus) * elems_A, 0u);
+    // Uninitialised; each DPU's slice is zeroed (padding) by its own thread
+    // below, instead of one serial zero-fill of the whole buffer.
+    std::unique_ptr<uint16_t[]> packed_A(
+        new uint16_t[static_cast<size_t>(impl_->nr_dpus) * elems_A]);
     std::vector<std::vector<uint64_t>> fix_c(impl_->nr_dpus);
     std::vector<std::vector<uint32_t>> fix_q(impl_->nr_dpus);
     bool out_of_field = false;
@@ -492,13 +581,15 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
     for (uint32_t d = 0; d < impl_->nr_dpus; d++) {
       const uint32_t global_row_start = impl_->dpu_row_start[d];
       const uint32_t local_rows = impl_->dpu_rows[d];
-      uint16_t *A_d = packed_A.data() + static_cast<size_t>(d) * elems_A;
-      for (uint32_t blk = 0; blk < s; blk++) {
+      uint16_t *A_d = packed_A.get() + static_cast<size_t>(d) * elems_A;
+      std::memset(A_d, 0, elems_A * sizeof(uint16_t));
+      for (uint32_t lb = 0; lb < impl_->dpu_blks[d]; lb++) {
+        const uint32_t blk = impl_->dpu_blk_start[d] + lb;
         for (uint32_t lr = 0; lr < local_rows; lr++) {
-          const uint32_t *src = encoded_matrix.data.data() +
+          const uint32_t *src = matrix_data +
                                 static_cast<size_t>(blk) * m * b +
                                 static_cast<size_t>(global_row_start + lr) * b;
-          uint16_t *dst = A_d + static_cast<size_t>(blk) * max_rows * n_size_pad +
+          uint16_t *dst = A_d + static_cast<size_t>(lb) * max_rows * n_size_pad +
                           static_cast<size_t>(lr) * n_size_pad;
           for (uint32_t j = 0; j < b; j++) {
             const uint32_t v = src[j];
@@ -506,7 +597,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
               if (v != 65536u) out_of_field = true;
               dst[j] = 0u;  // corrected on the host after the kernel
               fix_c[d].push_back(static_cast<uint64_t>(d) * elems_C +
-                                 static_cast<uint64_t>(blk) * max_rows + lr);
+                                 static_cast<uint64_t>(lb) * max_rows + lr);
               fix_q[d].push_back(blk * b + j);
             } else {
               dst[j] = static_cast<uint16_t>(v);
@@ -527,7 +618,7 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
 
     i = 0;
     DPU_FOREACH(impl_->dpu_set, dpu, i) {
-      DPU_ASSERT(dpu_prepare_xfer(dpu, packed_A.data() +
+      DPU_ASSERT(dpu_prepare_xfer(dpu, packed_A.get() +
                                            static_cast<size_t>(i) * elems_A));
     }
     DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
@@ -545,13 +636,14 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
       const uint32_t local_rows = impl_->dpu_rows[d];
       uint32_t *A_d = packed_A.data() + static_cast<size_t>(d) * elems_A;
 
-      for (uint32_t blk = 0; blk < s; blk++) {
+      for (uint32_t lb = 0; lb < impl_->dpu_blks[d]; lb++) {
+        const uint32_t blk = impl_->dpu_blk_start[d] + lb;
         for (uint32_t lr = 0; lr < local_rows; lr++) {
           const uint32_t gr = global_row_start + lr;
-          const uint32_t *src = encoded_matrix.data.data() +
+          const uint32_t *src = matrix_data +
                                 static_cast<size_t>(blk) * m * b +
                                 static_cast<size_t>(gr) * b;
-          uint32_t *dst = A_d + static_cast<size_t>(blk) * max_rows * n_size_pad +
+          uint32_t *dst = A_d + static_cast<size_t>(lb) * max_rows * n_size_pad +
                           static_cast<size_t>(lr) * n_size_pad;
           CopyU32Vectorized(dst, src, b);
         }
@@ -572,11 +664,12 @@ void PimContext::LoadMatrix(const Matrix &encoded_matrix, uint32_t s,
   impl_->unpack_buffer.assign(static_cast<size_t>(s) * m, 0);
   if (impl_->is_rns) {
     impl_->packed_B.clear();
-    impl_->packed_B_rns.assign(impl_->bytes_B_per_dpu, 0u);
+    impl_->packed_B_rns.assign(
+        static_cast<size_t>(impl_->block_groups) * impl_->bytes_B_per_dpu, 0u);
     impl_->packed_C_rns.assign(
         static_cast<size_t>(impl_->nr_dpus) * impl_->bytes_C_per_dpu, 0u);
   } else {
-    impl_->packed_B.assign(elems_B, pad_value);
+    impl_->packed_B.assign(static_cast<size_t>(impl_->block_groups) * elems_B, pad_value);
     impl_->packed_B_rns.clear();
     impl_->packed_C_rns.clear();
   }
@@ -669,6 +762,7 @@ void PimContext::RunAnswerImpl(const uint32_t *query_vec,
       std::fill(impl_->packed_B_rns.begin(), impl_->packed_B_rns.end(), 0u);
       const size_t nr_planes = impl_->rns_basis.metadata.size();
       const size_t total_plane_blocks = nr_planes * static_cast<size_t>(s);
+      const size_t bl = impl_->blocks_per_dpu;   // s in the row layout
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
 #endif
@@ -678,8 +772,10 @@ void PimContext::RunAnswerImpl(const uint32_t *query_vec,
         const uint32_t blk =
             static_cast<uint32_t>(plane_block - plane * static_cast<size_t>(s));
         const uint8_t mod = impl_->rns_basis.metadata[plane].modulus;
-        uint8_t *dst = impl_->packed_B_rns.data() +
-                       ((plane * static_cast<size_t>(s) + blk) * n_size_pad);
+        // Group g's slice is [plane][Bl][n_pad] at g * bytes_B_per_dpu.
+        const size_t g = blk / bl, lb = blk % bl;
+        uint8_t *dst = impl_->packed_B_rns.data() + g * impl_->bytes_B_per_dpu +
+                       ((plane * bl + lb) * n_size_pad);
         const uint32_t *src = query_vec + static_cast<size_t>(blk) * b;
         for (uint32_t j = 0; j < b; ++j) {
           dst[j] = CenteredResidue(src[j], impl_->p_mod, mod);
@@ -707,15 +803,35 @@ packed_query_ready:
     Profiler::ScopedTimer timer(impl_->profiler, kH2DQueryStage);
     const uint32_t query_base_offset =
         static_cast<uint32_t>(impl_->bytes_A_per_dpu);
-    DPU_ASSERT(dpu_broadcast_to(impl_->dpu_set, DPU_MRAM_HEAP_POINTER_NAME,
-                                query_base_offset,
-                                impl_->is_rns
-                                    ? static_cast<const void *>(
-                                          impl_->packed_B_rns.data())
-                                    : static_cast<const void *>(
-                                          impl_->packed_B.data()),
-                                impl_->bytes_B_per_dpu,
-                                DPU_XFER_DEFAULT));
+    if (impl_->split_blocks) {
+      // Each DPU gets its group's Bl query blocks (packed_B is [G][Bl][n_pad]).
+      uint32_t qi = 0;
+      struct dpu_set_t qd;
+      const size_t slice = static_cast<size_t>(impl_->blocks_per_dpu) * n_size_pad;
+      DPU_FOREACH(impl_->dpu_set, qd, qi) {
+        const size_t g = std::min(
+            static_cast<size_t>(impl_->dpu_blk_start[qi] / impl_->blocks_per_dpu),
+            static_cast<size_t>(impl_->block_groups - 1));
+        DPU_ASSERT(dpu_prepare_xfer(
+            qd, impl_->is_rns
+                    ? static_cast<void *>(impl_->packed_B_rns.data() +
+                                          g * impl_->bytes_B_per_dpu)
+                    : static_cast<void *>(impl_->packed_B.data() + g * slice)));
+      }
+      DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU,
+                               DPU_MRAM_HEAP_POINTER_NAME, query_base_offset,
+                               impl_->bytes_B_per_dpu, DPU_XFER_DEFAULT));
+    } else {
+      DPU_ASSERT(dpu_broadcast_to(impl_->dpu_set, DPU_MRAM_HEAP_POINTER_NAME,
+                                  query_base_offset,
+                                  impl_->is_rns
+                                      ? static_cast<const void *>(
+                                            impl_->packed_B_rns.data())
+                                      : static_cast<const void *>(
+                                            impl_->packed_B.data()),
+                                  impl_->bytes_B_per_dpu,
+                                  DPU_XFER_DEFAULT));
+    }
   }
 
   // Launch DPU kernel
@@ -771,33 +887,32 @@ packed_query_ready:
       if (packed_result_layout) {
         std::fill(impl_->packed_C.begin(), impl_->packed_C.end(), 0u);
       }
-      const size_t total_dpu_blocks =
-          static_cast<size_t>(impl_->nr_dpus) * impl_->s_blocks;
+      // Per DPU: C is [plane][Bl][max_rows] residues; lb is the local block.
+      const uint32_t bl = impl_->blocks_per_dpu;
+      const size_t total_dpu_blocks = static_cast<size_t>(impl_->nr_dpus) * bl;
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
 #endif
       for (size_t dpu_block = 0; dpu_block < total_dpu_blocks; ++dpu_block) {
-        const uint32_t d =
-            static_cast<uint32_t>(dpu_block / static_cast<size_t>(impl_->s_blocks));
-        const uint32_t blk = static_cast<uint32_t>(
-            dpu_block - static_cast<size_t>(d) * impl_->s_blocks);
+        const uint32_t d = static_cast<uint32_t>(dpu_block / bl);
+        const uint32_t lb = static_cast<uint32_t>(dpu_block - static_cast<size_t>(d) * bl);
         const uint32_t global_row_start = impl_->dpu_row_start[d];
         const uint32_t local_rows = impl_->dpu_rows[d];
-        if (local_rows == 0u) {
+        if (local_rows == 0u || lb >= impl_->dpu_blks[d]) {
           continue;
         }
+        const uint32_t blk = impl_->dpu_blk_start[d] + lb;
         const uint8_t *src_blk =
             impl_->packed_C_rns.data() +
             static_cast<size_t>(d) * impl_->bytes_C_per_dpu +
-            static_cast<size_t>(blk) * impl_->max_rows;
-        const size_t plane_stride =
-            static_cast<size_t>(impl_->s_blocks) * impl_->max_rows;
+            static_cast<size_t>(lb) * impl_->max_rows;
+        const size_t plane_stride = static_cast<size_t>(bl) * impl_->max_rows;
         const auto &basis = impl_->rns_basis;
         if (basis.centered) {
           // Shift the centered sum into [0, 2B]: add B mod m_i to residue i.
           uint8_t *res = impl_->packed_C_rns.data() +
                          static_cast<size_t>(d) * impl_->bytes_C_per_dpu +
-                         static_cast<size_t>(blk) * impl_->max_rows;
+                         static_cast<size_t>(lb) * impl_->max_rows;
           for (size_t i = 0; i < basis.metadata.size(); ++i) {
             const uint32_t mod = basis.metadata[i].modulus;
             const uint32_t off = basis.centered_offsets[i];
@@ -812,7 +927,7 @@ packed_query_ready:
                                 ? impl_->packed_C.data() +
                                       static_cast<size_t>(d) *
                                           impl_->elems_C_per_dpu +
-                                      static_cast<size_t>(blk) *
+                                      static_cast<size_t>(lb) *
                                           impl_->max_rows
                                 : impl_->unpack_buffer.data() +
                                       static_cast<size_t>(blk) * m +
@@ -821,14 +936,14 @@ packed_query_ready:
 #if defined(__AVX2__)
         ReconstructRnsBlockAvx2(
             dst_blk, src_blk, local_rows,
-            static_cast<uint32_t>(impl_->s_blocks * impl_->max_rows),
+            static_cast<uint32_t>(bl * impl_->max_rows),
             impl_->rns_basis, impl_->p_mod);
 #else
         for (uint32_t lr = 0; lr < local_rows; ++lr) {
           const uint8_t *residues = src_blk + lr;
           dst_blk[lr] = ReconstructRnsValue(
               residues,
-              static_cast<uint32_t>(impl_->s_blocks * impl_->max_rows),
+              static_cast<uint32_t>(bl * impl_->max_rows),
               impl_->rns_basis, impl_->p_mod);
         }
 #endif
@@ -867,6 +982,9 @@ PimContext::AnswerPacked(const uint32_t *query_vec) const {
 }
 
 const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *query_vec) const {
+  if (impl_->is_batch) {
+    return AnswerBatchView(query_vec, 1u);   // the batch kernel's layout
+  }
   Timer total_timer;
   const uint32_t s = impl_->s_blocks;
   const uint32_t m = impl_->m_rows;
@@ -880,6 +998,24 @@ const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *query_vec) c
   // row-by-row scatter and lets libc memcpy use SIMD internally.
   if (!impl_->is_rns || impl_->rns_dpu_crt) {
     Profiler::ScopedTimer timer(impl_->profiler, kUnpackStage);
+    if (impl_->split_blocks) {
+      // Each (block, row range) comes from exactly one DPU.
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(dynamic, 8)
+#endif
+      for (uint32_t d = 0; d < impl_->nr_dpus; ++d) {
+        const uint32_t global_row_start = impl_->dpu_row_start[d];
+        const uint32_t local_rows = impl_->dpu_rows[d];
+        for (uint32_t lb = 0; local_rows > 0u && lb < impl_->dpu_blks[d]; ++lb) {
+          const uint32_t blk = impl_->dpu_blk_start[d] + lb;
+          const uint32_t *src = impl_->packed_C.data() +
+                                static_cast<size_t>(d) * elems_C +
+                                static_cast<size_t>(lb) * impl_->max_rows;
+          std::memcpy(result + static_cast<size_t>(blk) * m + global_row_start, src,
+                      static_cast<size_t>(local_rows) * sizeof(uint32_t));
+        }
+      }
+    } else {
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
 #endif
@@ -897,6 +1033,7 @@ const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *query_vec) c
         std::memcpy(dst_blk + global_row_start, src,
                     static_cast<size_t>(local_rows) * sizeof(uint32_t));
       }
+    }
     }
   }
   impl_->last_answer_timing.total_ns = total_timer.ElapsedNs();
@@ -916,6 +1053,154 @@ const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *query_vec) c
   return impl_->unpack_buffer;
 }
 
+
+const std::vector<uint32_t>& PimContext::AnswerBatchView(const uint32_t *queries,
+                                                         uint32_t nq) const {
+  if (!impl_->matrix_loaded) {
+    throw std::runtime_error("PimContext: matrix not loaded");
+  }
+  const uint32_t s = impl_->s_blocks;
+  const uint32_t b = impl_->b_cols;
+  const uint32_t m = impl_->m_rows;
+  const size_t qlen = static_cast<size_t>(s) * b;
+  const size_t rlen = static_cast<size_t>(s) * m;
+  if (!impl_->is_batch) {   // one Answer per query
+    impl_->batch_out.resize(static_cast<size_t>(nq) * rlen);
+    for (uint32_t q = 0; q < nq; ++q) {
+      const auto &r = AnswerView(queries + q * qlen);
+      std::copy(r.begin(), r.end(), impl_->batch_out.begin() + q * rlen);
+    }
+    return impl_->batch_out;
+  }
+  if (nq == 0u || nq > kMaxBatch) {
+    throw std::runtime_error("AnswerBatchView: 1 to 8 queries per batch");
+  }
+  Timer total_timer;
+  impl_->profiler.Reset();
+  impl_->last_answer_timing = {};
+
+  const uint32_t pairs = (nq + 1u) / 2u;
+  const uint32_t n_pad = impl_->n_size_pad;
+  const uint32_t bl = impl_->blocks_per_dpu;   // s in the row layout
+  const uint32_t groups = impl_->block_groups;
+  const size_t elems_C = impl_->elems_C_per_dpu;
+  // Per group: [pair][Bl][n_pad][2] (the kernel's B layout); an odd batch's
+  // last pair has a zero second query.
+  const size_t pair_elems = static_cast<size_t>(bl) * n_pad * 2u;
+  const size_t group_elems = static_cast<size_t>(pairs) * pair_elems;
+  {
+    Profiler::ScopedTimer timer(impl_->profiler, kPackQueryStage);
+    impl_->packed_B_batch.assign(static_cast<size_t>(groups) * group_elems, 0u);
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(static)
+#endif
+    for (uint32_t blk = 0; blk < s; ++blk) {
+      const size_t g = blk / bl, lb = blk % bl;
+      for (uint32_t k = 0; k < pairs; ++k) {
+        uint32_t *dst = impl_->packed_B_batch.data() + g * group_elems + k * pair_elems +
+                        lb * n_pad * 2u;
+        const uint32_t *q0 = queries + (2u * k) * qlen + static_cast<size_t>(blk) * b;
+        const uint32_t *q1 = 2u * k + 1u < nq
+                                 ? queries + (2u * k + 1u) * qlen + static_cast<size_t>(blk) * b
+                                 : nullptr;
+        for (uint32_t j = 0; j < b; ++j) {
+          dst[2u * j] = q0[j];
+          dst[2u * j + 1u] = q1 ? q1[j] : 0u;
+        }
+      }
+    }
+  }
+  {
+    Profiler::ScopedTimer timer(impl_->profiler, kH2DQueryStage);
+    DPU_ASSERT(dpu_broadcast_to(impl_->dpu_set, "BATCH_SIZE", 0, &nq, sizeof(nq),
+                                DPU_XFER_DEFAULT));
+    const uint32_t offset = static_cast<uint32_t>(impl_->bytes_A_per_dpu);
+    const size_t bytes = group_elems * sizeof(uint32_t);
+    if (impl_->split_blocks) {
+      uint32_t qi = 0;
+      struct dpu_set_t qd;
+      DPU_FOREACH(impl_->dpu_set, qd, qi) {
+        const size_t g = std::min(
+            static_cast<size_t>(impl_->dpu_blk_start[qi] / bl),
+            static_cast<size_t>(groups - 1u));
+        DPU_ASSERT(dpu_prepare_xfer(qd, impl_->packed_B_batch.data() + g * group_elems));
+      }
+      DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_TO_DPU, DPU_MRAM_HEAP_POINTER_NAME,
+                               offset, bytes, DPU_XFER_DEFAULT));
+    } else {
+      DPU_ASSERT(dpu_broadcast_to(impl_->dpu_set, DPU_MRAM_HEAP_POINTER_NAME, offset,
+                                  impl_->packed_B_batch.data(), bytes, DPU_XFER_DEFAULT));
+    }
+  }
+  {
+    Profiler::ScopedTimer timer(impl_->profiler, kKernelStage);
+    DPU_ASSERT(dpu_launch(impl_->dpu_set, DPU_SYNCHRONOUS));
+  }
+  // C per DPU: [nq][Bl][max_rows], after A and the query pairs.
+  const size_t c_elems = static_cast<size_t>(nq) * elems_C;
+  impl_->packed_C_batch.resize(static_cast<size_t>(impl_->nr_dpus) * c_elems);
+  {
+    Profiler::ScopedTimer timer(impl_->profiler, kD2HPrepareStage);
+    uint32_t i = 0;
+    struct dpu_set_t dpu;
+    DPU_FOREACH(impl_->dpu_set, dpu, i) {
+      DPU_ASSERT(dpu_prepare_xfer(dpu, impl_->packed_C_batch.data() + i * c_elems));
+    }
+  }
+  {
+    Profiler::ScopedTimer timer(impl_->profiler, kD2HResultStage);
+    const size_t offset = impl_->bytes_A_per_dpu + group_elems * sizeof(uint32_t);
+    DPU_ASSERT(dpu_push_xfer(impl_->dpu_set, DPU_XFER_FROM_DPU, DPU_MRAM_HEAP_POINTER_NAME,
+                             offset, c_elems * sizeof(uint32_t), DPU_XFER_DEFAULT));
+  }
+  {
+    // Matrix values 65536 were stored as 0: add 65536 * q = -q per query.
+    Profiler::ScopedTimer timer(impl_->profiler, kResultReconstructStage);
+    const uint32_t p = impl_->p_mod;
+    uint32_t *C = impl_->packed_C_batch.data();
+    for (size_t e = 0; e < impl_->u16_fix_c.size(); ++e) {
+      const size_t d = impl_->u16_fix_c[e] / elems_C;
+      const size_t rem = impl_->u16_fix_c[e] % elems_C;
+      for (uint32_t q = 0; q < nq; ++q) {
+        const uint32_t v = queries[q * qlen + impl_->u16_fix_q[e]] % p;
+        uint32_t &out = C[(d * nq + q) * elems_C + rem];
+        out = out >= v ? out - v : out + p - v;
+      }
+    }
+  }
+  {
+    Profiler::ScopedTimer timer(impl_->profiler, kUnpackStage);
+    impl_->batch_out.resize(static_cast<size_t>(nq) * rlen);
+    uint32_t *out = impl_->batch_out.data();
+    const uint32_t *C = impl_->packed_C_batch.data();
+#if defined(_OPENMP)
+#pragma omp parallel for schedule(dynamic, 8)
+#endif
+    for (uint32_t d = 0; d < impl_->nr_dpus; ++d) {
+      const uint32_t row_start = impl_->dpu_row_start[d];
+      const uint32_t rows = impl_->dpu_rows[d];
+      for (uint32_t lb = 0; rows > 0u && lb < impl_->dpu_blks[d]; ++lb) {
+        const uint32_t blk = impl_->dpu_blk_start[d] + lb;
+        for (uint32_t q = 0; q < nq; ++q) {
+          std::memcpy(out + q * rlen + static_cast<size_t>(blk) * m + row_start,
+                      C + (static_cast<size_t>(d) * nq + q) * elems_C +
+                          static_cast<size_t>(lb) * impl_->max_rows,
+                      static_cast<size_t>(rows) * sizeof(uint32_t));
+        }
+      }
+    }
+  }
+  auto &t = impl_->last_answer_timing;
+  t.total_ns = total_timer.ElapsedNs();
+  t.pack_query_ns = impl_->profiler.Get(kPackQueryStage);
+  t.h2d_query_ns = impl_->profiler.Get(kH2DQueryStage);
+  t.kernel_ns = impl_->profiler.Get(kKernelStage);
+  t.d2h_prepare_ns = impl_->profiler.Get(kD2HPrepareStage);
+  t.d2h_result_ns = impl_->profiler.Get(kD2HResultStage);
+  t.result_reconstruct_ns = impl_->profiler.Get(kResultReconstructStage);
+  t.unpack_result_ns = impl_->profiler.Get(kUnpackStage);
+  return impl_->batch_out;
+}
 
 std::vector<uint32_t> PimContext::Answer(const uint32_t *query_vec) const {
   return AnswerView(query_vec);
@@ -955,6 +1240,7 @@ PimContext::PimContext(PimContext &&) noexcept = default;
 PimContext &PimContext::operator=(PimContext &&) noexcept = default;
 
 void PimContext::LoadMatrix(const Matrix &, uint32_t, uint32_t) {}
+void PimContext::LoadMatrix(const uint32_t *, uint32_t, uint32_t, uint32_t, uint32_t) {}
 
 const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *) const {
   static const std::vector<uint32_t> empty;
@@ -963,6 +1249,11 @@ const std::vector<uint32_t>& PimContext::AnswerView(const uint32_t *) const {
 
 std::vector<uint32_t> PimContext::Answer(const uint32_t *query_vec) const {
   return AnswerView(query_vec);
+}
+
+const std::vector<uint32_t>& PimContext::AnswerBatchView(const uint32_t *, uint32_t) const {
+  static const std::vector<uint32_t> empty;
+  return empty;
 }
 
 std::vector<uint32_t> PimContext::AnswerPacked(const uint32_t *) const {

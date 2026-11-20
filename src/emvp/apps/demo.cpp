@@ -105,7 +105,7 @@ int main() {
 
   {
     emvp::Timer offline_timer;
-    sk = slsn.KeyGen(seed);
+    sk = slsn.KeyGen(emvp::Key128FromSeed(static_cast<uint64_t>(seed)));
     slsn.EncodeWithTdmSliceInto(sk, matrix, /*slice_num=*/0,
                                 Encrypted.data.data());
     offline_ns = offline_timer.ElapsedNs();

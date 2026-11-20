@@ -2,7 +2,8 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PLOTS = ROOT / "benchmarks" / "plots"
+PLOTS = ROOT / "benchmarks" / "plots"        # paper plots and tables
+FIGURES = ROOT / "benchmarks" / "figures"    # concept diagrams (script/figures/)
 OLD_DATA = ROOT / "benchmarks" / "results" / "old_data"
 
 
@@ -12,9 +13,18 @@ def latest(experiment):
 
 
 # Timed queries (or Answers) per latency run that the latency figures use:
-# end_to_end, scalability, kernel_speedup, cpu_thread_scaling, prime_tradeoff,
+# end_to_end, kernel_speedup, cpu_thread_scaling,
 # dpu_tasklet_scaling. Runs with another count are ignored.
 LATENCY_QUERIES = 10
+# CPU rows come only from runs of CPU_QUERIES queries (no warm-up; CPU_FFLAS, 32
+# threads, numactl --interleave=all):
+# without numactl, one 10-query CPU search varied up to 2.6x; PIM is stable.
+CPU_QUERIES = 20
+
+
+def timed_row(run, backend):
+    """True if a run's rows of `backend` use the figures' query count."""
+    return run_queries(run) == (CPU_QUERIES if backend == "cpu" else LATENCY_QUERIES)
 
 
 def run_queries(run):
@@ -38,20 +48,14 @@ def latest_labelled(experiment, label, queries=None):
     return runs[-1]
 
 
-# Network settings of Compass (OSDI'25), which emulates them with tcconfig as a
+# Network settings of Compass (OSDI'25), emulated with tc netem on loopback as a
 # per-direction delay and rate: fast = 0.5 ms + 3 Gb/s, slow = 40 ms + 400 Mb/s.
-# Every system's latency = its measured local time (client, server, encoding,
-# loopback copies) + round trips x RTT + bytes on the wire / rate.
+# IMPRESS and Compass latencies are measured under netem (`run search` writes
+# one row per network; default fast,slow). Only measured rows are plotted.
 NETWORKS = {
     "fast": {"gbps": 3.0, "rtt_ms": 1.0, "label": "3 Gb/s, 1 ms RTT"},
     "slow": {"gbps": 0.4, "rtt_ms": 80.0, "label": "400 Mb/s, 80 ms RTT"},
 }
-
-
-def network_ms(wire_bytes, rounds, network):
-    """Modelled network time of one query (ms)."""
-    net = NETWORKS[network]
-    return rounds * net["rtt_ms"] + wire_bytes * 8 / (net["gbps"] * 1e9) * 1e3
 
 
 # --- quality data shared by the quality figures -------------------------------
@@ -89,24 +93,34 @@ def interp_log(points, x):
     return None
 
 
-def bins_for(points, target, index=0):
-    """Smallest bin count reaching `target` (log-interpolated); None if never."""
-    import math
-    xs = sorted(points)
-    for a, b in zip(xs, xs[1:]):
-        ya, yb = points[a][index], points[b][index]
-        if ya >= target:
-            return a
-        if ya < target <= yb:
-            t = (target - ya) / (yb - ya)
-            return math.exp(math.log(a) + t * (math.log(b) - math.log(a)))
-    return xs[-1] if points[xs[-1]][index] >= target else None
+# Compass rows of runs before the search settings were recorded (2026-11-19)
+# used the preset of the dataset's closest Compass dataset (ef_spec, ef_neighbor).
+COMPASS_LEGACY = {"deep1b-10M": (4, 12), "tripclick": (6, 24), "ms_marco": (8, 24)}
+
+
+def compass_config(ds):
+    """Compass's operating point for `ds` (its config_ring.json entry: ef_search,
+    ef_spec, ef_neighbor, ...), or {} without a prepared Compass."""
+    import json
+    path = ROOT / "datasets" / ds / "compass" / "config_ring.json"
+    return next(iter(json.loads(path.read_text()).values())) if path.is_file() else {}
+
+
+def _current_compass(r):
+    """Whether a Compass row used the dataset's current ef_spec / ef_neighbor."""
+    cfg = compass_config(r["dataset"])
+    if not cfg:
+        return True
+    used = ((int(r["ef_spec"]), int(r["ef_neighbor"])) if r.get("ef_spec")
+            else COMPASS_LEGACY.get(r["dataset"]))
+    return used == (cfg["ef_spec"], cfg["ef_neighbor"])
 
 
 def baseline_rows():
     """Latest row per (system, dataset, network, ef_search) over the `run
-    baselines` runs labelled paper*; a Compass dataset swept over ef_search
-    drops its preset-only rows."""
+    baselines` runs labelled paper*; Compass rows only with the dataset's
+    current search settings (compass.OPERATING); a Compass dataset swept over
+    ef_search drops its preset-only rows."""
     import csv
     rows = {}
     for run in sorted(BASELINES.glob("*-paper*")):
@@ -114,24 +128,38 @@ def baseline_rows():
             continue
         with open(run / "results.csv", newline="") as f:
             for r in csv.DictReader(f):
-                if r["network"]:
+                if r["network"] and (r["system"] != "compass" or _current_compass(r)):
                     rows[(r["system"], r["dataset"], r["network"], r.get("ef_search", ""))] = r
     swept = {(s, d) for s, d, _, ef in rows if s == "compass" and ef}
     return [r for (s, d, _, ef), r in rows.items() if not ((s, d) in swept and not ef)]
 
 
-def impress_run(dataset, prime, bins):
-    """Last client.csv row of the encrypted sweep run at `bins` (or None)."""
+def row_network(row):
+    """The network a client.csv / server.csv row was measured on ("none" for
+    plain loopback and for runs older than `run search --network`)."""
+    return row.get("network") or "none"
+
+
+def pick_network(rows, network):
+    """The last row measured on `network`; None if there is none."""
+    measured = [r for r in rows if row_network(r) == network]
+    return measured[-1] if measured else None
+
+
+def impress_run(dataset, prime, bins, network="fast", kind="qsweep"):
+    """client.csv row of the encrypted run at `bins` for `network`
+    (pick_network; None without a run): kind "qsweep" = the PIM sweep,
+    "cpu" = IMPRESS on CPU (CPU_FFLAS) at the summary table's bins."""
     import csv
-    runs = sorted(SEARCH.glob(f"*-qsweep-{dataset}-p{prime}-C{bins}"))
+    runs = sorted(SEARCH.glob(f"*-{kind}-{dataset}-p{prime}-C{bins}"))
     if not runs:
         return None
     with open(runs[-1] / "client.csv", newline="") as f:
-        rows = list(csv.DictReader(f))
-    return rows[-1] if rows else None
+        return pick_network(list(csv.DictReader(f)), network)
 
 
 def impress_latency_ms(row, network):
-    """Measured local time + 1 round trip + bytes on the wire (ms)."""
-    wire = float(row["upload_bytes_avg"]) + float(row["download_bytes_avg"])
-    return float(row["total_avg_ms"]) + network_ms(wire, 1, network)
+    """Per-query latency measured on `network` (ms): the client total."""
+    if row_network(row) != network:
+        raise ValueError(f"row measured on {row_network(row)!r}, not {network!r}")
+    return float(row["total_avg_ms"])

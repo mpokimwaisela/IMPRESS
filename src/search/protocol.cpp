@@ -9,7 +9,10 @@
 
 namespace IMPRESS {
 
-void SendUpload(int fd, const Meta& meta, const emvp::Matrix& payload) {
+// The client's copy is freed once sent, before waiting for the ack: the server
+// acknowledges only after preparing the payload (CPU: conversion to double),
+// and a 50 GB client copy (100M) would take that memory away from it.
+void SendUpload(int fd, const Meta& meta, emvp::Matrix payload) {
   const uint32_t type = static_cast<uint32_t>(MsgType::Upload);
   if (!SendU32(fd, type)) {
     throw std::runtime_error("Failed to send Upload type");
@@ -21,9 +24,26 @@ void SendUpload(int fd, const Meta& meta, const emvp::Matrix& payload) {
   if (!SendFieldBuffer(fd, payload.data.data(), total, meta.p)) {
     throw std::runtime_error("Failed to send payload matrix data");
   }
+  payload = emvp::Matrix{};
   uint32_t ack = 0;
   if (!RecvU32(fd, &ack)) {
     throw std::runtime_error("Failed to read UploadAck");
+  }
+  if (static_cast<MsgType>(ack) != MsgType::UploadAck) {
+    throw std::runtime_error("Unexpected message in place of UploadAck");
+  }
+}
+
+void SendLoad(int fd, const Meta& meta, const std::string& payload_path) {
+  const uint32_t type = static_cast<uint32_t>(MsgType::Load);
+  const uint32_t len = static_cast<uint32_t>(payload_path.size());
+  if (!SendU32(fd, type) || !SendU32Struct(fd, meta) || !SendU32(fd, len) ||
+      !SendAll(fd, payload_path.data(), len)) {
+    throw std::runtime_error("Failed to send Load request");
+  }
+  uint32_t ack = 0;
+  if (!RecvU32(fd, &ack)) {
+    throw std::runtime_error("Failed to read UploadAck (see the server log)");
   }
   if (static_cast<MsgType>(ack) != MsgType::UploadAck) {
     throw std::runtime_error("Unexpected message in place of UploadAck");
@@ -66,7 +86,7 @@ void SendSearch(int fd, int n_probe,
   }
 }
 
-SearchResponse RecvResult(int fd, uint32_t resp_size, uint32_t p) {
+void RecvResult(int fd, uint32_t resp_size, uint32_t p, SearchResponse *result) {
   uint32_t raw_type = 0;
   if (!RecvU32(fd, &raw_type)) {
     throw std::runtime_error("Failed reading Result type");
@@ -75,23 +95,22 @@ SearchResponse RecvResult(int fd, uint32_t resp_size, uint32_t p) {
     throw std::runtime_error("Unexpected response type");
   }
 
-  SearchResponse result;
-  if (!RecvI32(fd, &result.n_probe)) {
+  if (!RecvI32(fd, &result->n_probe)) {
     throw std::runtime_error("Failed reading response n_probe");
   }
 
-  result.resp_size = resp_size;
-  if (result.n_probe < 0) {
+  result->resp_size = resp_size;
+  if (result->n_probe < 0) {
     throw std::runtime_error("Invalid negative response n_probe");
   }
-  if (result.n_probe > 0) {
-    result.responses.resize(static_cast<size_t>(result.n_probe) * resp_size);
-    if (!RecvFieldBuffer(fd, result.responses.data(), result.responses.size(),
-                         p)) {
-      throw std::runtime_error("Failed reading responses");
-    }
+  const size_t total = static_cast<size_t>(result->n_probe) * resp_size;
+  if (result->responses.size() != total) {
+    result->responses.resize(total);  // first query (or a new size) only
   }
-  return result;
+  if (total > 0 &&
+      !RecvFieldBuffer(fd, result->responses.data(), total, p)) {
+    throw std::runtime_error("Failed reading responses");
+  }
 }
 
 }  // namespace IMPRESS

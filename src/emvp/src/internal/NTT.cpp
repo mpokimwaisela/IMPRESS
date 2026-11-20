@@ -4,7 +4,11 @@
 #include <cstdlib>  // for rand()
 #include <cassert>
 #include <string.h>
+#include <map>
+#include <memory>
 #include <mutex>
+#include <tuple>
+#include <vector>
 
 #include "fields.h"
 
@@ -119,7 +123,91 @@ uint32_t NthRootOfUnity(uint32_t M, uint32_t N) {
     }
 }
 
+namespace {
+
+// Twiddle factors of one (n, root, mod): the stage of half length h keeps
+// w^0 .. w^(h-1) of its root at [h-1, 2h-1), with Shoup's quotients
+// floor(w * 2^32 / mod), so x * w mod p needs two multiplications and no
+// division. Same values (and NTT outputs) as the reference loop below.
+struct TwiddleTable {
+    std::vector<u32> w, wq;
+};
+
+std::shared_ptr<const TwiddleTable> BuildTwiddles(size_t n, u32 root, u32 mod) {
+    auto t = std::make_shared<TwiddleTable>();
+    t->w.resize(n > 1 ? n - 1 : 0);
+    t->wq.resize(t->w.size());
+    size_t stages = 0;
+    for (size_t len = 2; len <= n; len <<= 1) ++stages;
+    std::vector<u32> wlens(stages);
+    if (stages) {   // the stage of length len uses root^(n / len)
+        wlens[stages - 1] = root;
+        for (size_t k = stages - 1; k-- > 0;) {
+            wlens[k] = _mod_op((u64)wlens[k + 1] * (u64)wlens[k + 1], mod);
+        }
+    }
+    size_t k = 0;
+    for (size_t len = 2; len <= n; len <<= 1, ++k) {
+        const size_t h = len >> 1;
+        u32* w = t->w.data() + (h - 1);
+        u32* wq = t->wq.data() + (h - 1);
+        w[0] = 1;
+        for (size_t j = 1; j < h; ++j) w[j] = _mod_op((u64)w[j - 1] * wlens[k], mod);
+        for (size_t j = 0; j < h; ++j) wq[j] = (u32)(((u64)w[j] << 32) / mod);
+    }
+    return t;
+}
+
+// Tables live for the process; each thread keeps its own lookup so hits take
+// no lock (an NTT runs thousands of times per query from many threads).
+const TwiddleTable* GetTwiddles(size_t n, u32 root, u32 mod) {
+    using Key = std::tuple<size_t, u32, u32>;
+    thread_local std::map<Key, const TwiddleTable*> local;
+    const Key key{n, root, mod};
+    auto it = local.find(key);
+    if (it != local.end()) return it->second;
+    static std::mutex mu;
+    static std::map<Key, std::shared_ptr<const TwiddleTable>> global;
+    std::lock_guard<std::mutex> lock(mu);
+    auto& slot = global[key];
+    if (!slot) slot = BuildTwiddles(n, root, mod);
+    local[key] = slot.get();
+    return slot.get();
+}
+
+// x * w mod p for x < 2^32, w < p < 2^31: the Shoup estimate is off by at most
+// one p, so one conditional subtraction gives the exact residue.
+inline u32 MulShoup(u32 x, u32 w, u32 wq, u32 mod) {
+    const u32 q = (u32)(((u64)x * wq) >> 32);
+    const u32 r = x * w - q * mod;
+    return r >= mod ? r - mod : r;
+}
+
+}  // namespace
+
 void faster_ntt(u32* a, size_t n, u32 root, u32 mod) {
+    if (mod < (1u << 31)) {
+        apply_bit_reversal_permutation(a, n);
+        const TwiddleTable* tab = GetTwiddles(n, root, mod);
+        for (size_t h = 1; 2 * h <= n; h <<= 1) {
+            const u32* W = tab->w.data() + (h - 1);
+            const u32* WQ = tab->wq.data() + (h - 1);
+            for (size_t i = 0; i < n; i += 2 * h) {
+                u32* lo = a + i;
+                u32* hi = a + i + h;
+                for (size_t j = 0; j < h; ++j) {
+                    const u32 v = MulShoup(hi[j], W[j], WQ[j], mod);
+                    const u32 u = lo[j];
+                    const u32 sum = u + v;
+                    lo[j] = sum < mod ? sum : sum - mod;
+                    const u32 sub = mod + u - v;
+                    hi[j] = sub < mod ? sub : sub - mod;
+                }
+            }
+        }
+        return;
+    }
+    // Reference loop (p >= 2^31): 64-bit remainders, twiddles per call.
     apply_bit_reversal_permutation(a, n);
 
     size_t k = 0;

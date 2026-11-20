@@ -52,9 +52,10 @@ if (OpenMP_CXX_FOUND)
   target_link_libraries(emvp_core PUBLIC OpenMP::OpenMP_CXX)
 endif()
 
-# Optional fflas-ffpack MatVec baseline (system fflas-ffpack + givaro via
-# pkg-config). `make fflas` builds this variant into build/fflas.
-option(ENABLE_FFLAS "Use fflas-ffpack for MatVecProduct (slower baseline)" OFF)
+# Optional fflas-ffpack Answer baseline (system fflas-ffpack + givaro via
+# pkg-config): the CPU server converts the payload to double once and answers
+# with fflas fgemv. `make fflas` builds this variant into build/fflas.
+option(ENABLE_FFLAS "fflas-ffpack CPU Answer baseline (BlockMatVecProductF64)" OFF)
 if (ENABLE_FFLAS)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(FFLAS REQUIRED fflas-ffpack)
@@ -116,6 +117,7 @@ if (DPU_FOUND)
   add_dpu_kernel(dpu_gemv_rns            dpu_gemv_rns.c            -DNR_TASKLETS=16)
   add_dpu_kernel(dpu_gemv_rns_crt        dpu_gemv_rns_crt.c        -DNR_TASKLETS=16)
   add_dpu_kernel(dpu_gemv_fermat16       dpu_gemv_fermat16.c       -DNR_TASKLETS=12 -DBL=10)
+  add_dpu_kernel(dpu_gemv_fermat16_batch dpu_gemv_fermat16_batch.c -DNR_TASKLETS=12 -DMAX_BATCH=8)
   add_dpu_kernel(dpu_gemv_p24            dpu_gemv_p24.c            -DNR_TASKLETS=12 -DBL=10)
 
   if (BUILD_EXPERIMENTS)
@@ -180,37 +182,6 @@ if (BUILD_BENCHMARKS)
   endif()
 endif()
 
-# Standalone PIM concurrency experiment. It is deliberately excluded from the
-# default build so it does not affect the production search or benchmark paths.
-if (BUILD_EXPERIMENTS)
-  add_executable(pim_concurrency_bench EXCLUDE_FROM_ALL
-    apps/pim_concurrency_benchmark.cpp)
-  target_link_libraries(pim_concurrency_bench PRIVATE emvp_core)
-  target_compile_definitions(pim_concurrency_bench PRIVATE
-    DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
-  )
-  if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(pim_concurrency_bench PRIVATE -O3 -march=native)
-  endif()
-endif()
-
-# Standalone experiment for the separate multi-query Fermat DPU kernel.  It is
-# excluded from the default host build and does not alter the production PIM
-# or search paths.
-if (DPU_FOUND AND BUILD_EXPERIMENTS)
-  add_executable(pim_batch_bench EXCLUDE_FROM_ALL
-    apps/pim_batch_benchmark.cpp)
-  target_link_libraries(pim_batch_bench PRIVATE emvp_core)
-  target_include_directories(pim_batch_bench PRIVATE ${DPU_INCLUDE_DIRS})
-  target_compile_definitions(pim_batch_bench PRIVATE
-    DPU_BINARY_DIR="${CMAKE_BINARY_DIR}"
-  )
-  if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(pim_batch_bench PRIVATE -O3 -march=native)
-  endif()
-endif()
-
-
 # Roofline inputs (impress.py run roofline): CPU EMVP phases, DRAM bandwidth
 # and the peak throughput of Answer's AVX2 loop, under one OpenMP setup.
 add_executable(emvp_roofline apps/roofline.cpp)
@@ -261,10 +232,6 @@ if (DPU_FOUND AND TARGET dpu_gemv)
       dpu_gemv_fermat)
   add_dependencies(slsn_mvp_demo ${_common_dpu_targets})
   add_dependencies(emvp_test dpu_gemv)
-  if (BUILD_EXPERIMENTS)
-    add_dependencies(pim_concurrency_bench dpu_gemv_fermat)
-    add_dependencies(pim_batch_bench dpu_gemv_fermat dpu_gemv_fermat_batch dpu_gemv_fermat_batch_qps)
-  endif()
   add_dependencies(rns_equivalence dpu_gemv_fermat dpu_gemv_rns)
 
   if (BUILD_BENCHMARKS)

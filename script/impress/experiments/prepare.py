@@ -18,7 +18,8 @@ import sys
 import numpy as np
 
 from .. import build, paths
-from ..datasets import DEFAULT_SEARCH, Dataset, default_query_cap, distance, ivf_prime
+from ..datasets import (DEFAULT_SEARCH, Dataset, default_k_factor, default_query_cap, distance,
+                        ivf_prime)
 from ..proc import run
 
 
@@ -26,7 +27,7 @@ def add_arguments(p):
     p.add_argument("what", choices=["ivf", "states", "compass", "all"])
     p.add_argument("--datasets", default="", help="comma-separated (default: all known)")
     p.add_argument("--force", action="store_true", help="rebuild existing artifacts")
-    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--seed", type=int, default=42, help="IVF clustering seed (not the EMVP key)")
     g = p.add_argument_group("ivf")
     g.add_argument("--target-recall", type=float, default=0.9,
                    help="pick the fewest chunks whose recall reaches this")
@@ -39,7 +40,9 @@ def add_arguments(p):
     g.add_argument("--balance", type=float, default=1.1,
                    help="clusters hold at most this x N/K points")
     g.add_argument("--refine", type=int, default=3)
-    g.add_argument("--k-factor", type=float, default=1.0, help="K ~ factor x sqrt(N)")
+    g.add_argument("--k-factor", type=float, default=None,
+                   help="K ~ factor x sqrt(N) (default: datasets.default_k_factor, "
+                        "2 for DEEP1B, 1 for the text datasets)")
     g.add_argument("--router-reps", type=int, default=None,
                    help="sub-centroids per cluster for the client's router "
                         "(default: ivf_index.ROUTER_REPS; 0 = route by centroids)")
@@ -116,7 +119,8 @@ def build_ivf(args):
         ivf_index.build(name, xb, xq, qrels, metric, ds.ivf_dir,
                         target=args.target_recall, chunks=args.chunks,
                         balance=args.balance, refine=args.refine,
-                        k_factor=args.k_factor, seed=args.seed, truth=truth,
+                        k_factor=args.k_factor or default_k_factor(name), seed=args.seed,
+                        truth=truth,
                         prime=prime, tune=tune, router_reps=reps)
 
 
@@ -126,10 +130,20 @@ def faiss_metric(name):
     return faiss.METRIC_L2 if name == "l2" else faiss.METRIC_INNER_PRODUCT
 
 
+def _keyed_state(state):
+    """True if `state` exists and holds a 128-bit key (first word KEY3); states
+    from the 64-bit seed are rebuilt."""
+    try:
+        with open(state, "rb") as f:
+            return f.read(4) == b"KEY3"
+    except OSError:
+        return False
+
+
 def build_states(args):
     client = build.ensure("default", ["client"]) / "search/client"
     names = _selected(args, sorted(p.name for p in paths.DATASETS.iterdir() if p.is_dir()))
-    common = ["--threads", args.threads, "--seed", args.seed]
+    common = ["--threads", args.threads]   # the client draws a fresh 128-bit key
     for name in names:
         ds = Dataset(name)
         if not ds.corpus.is_file():
@@ -142,7 +156,7 @@ def build_states(args):
         if not jobs:
             print(f"[skip] {name}: no IVF index", file=sys.stderr)
         for state, payload, extra in jobs:
-            if not args.force and state.is_file() and payload.is_file():
+            if not args.force and payload.is_file() and _keyed_state(state):
                 print(f"[skip] {name}: state exists {state}", file=sys.stderr)
                 continue
             run([client, "--mode", "build", "--build-only", "--corpus", ds.corpus,

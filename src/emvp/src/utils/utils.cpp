@@ -34,6 +34,18 @@ Matrix GeneratePrimeFieldMatrix(uint32_t rows, uint32_t cols, uint32_t p, int64_
   return matrix;
 }
 
+std::array<uint8_t, 16> RandomKey128() {
+  std::array<uint8_t, 16> key{};
+  os_random_bytes(key.data(), static_cast<uint32_t>(key.size()));
+  return key;
+}
+
+std::array<uint8_t, 16> Key128FromSeed(uint64_t seed) {
+  std::array<uint8_t, 16> key{};
+  for (int i = 0; i < 8; ++i) key[i] = static_cast<uint8_t>(seed >> (8 * i));
+  return key;
+}
+
 std::vector<uint32_t> RandomPrimeFieldVector(uint32_t n, uint32_t p) {
   std::vector<uint32_t> vector(n);
   if (!vector.empty()) {

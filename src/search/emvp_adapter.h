@@ -65,7 +65,7 @@ class ChunkedRingMVP {
   ChunkedRingMVP(const ChunkedRingConfig& cfg,
                  uint32_t M_max, uint32_t K, uint32_t D);
 
-  emvp::SecretKey KeyGen(int64_t seed);
+  emvp::SecretKey KeyGen(const emvp::Key128& key);
 
   // Splits matrix into chunks and encodes each into the combined payload.
   // Consumes `matrix`; the original buffer is freed once chunks are encoded.

@@ -154,8 +154,8 @@ const emvp::SlsnParams& ChunkedRingMVP::ChunkParams() const {
   return chunk_params_;
 }
 
-emvp::SecretKey ChunkedRingMVP::KeyGen(int64_t seed) {
-  return ring_->KeyGen(seed);
+emvp::SecretKey ChunkedRingMVP::KeyGen(const emvp::Key128& key) {
+  return ring_->KeyGen(key);
 }
 
 void ChunkedRingMVP::Encode(MatrixData&& matrix, emvp::SecretKey& sk) {
@@ -182,13 +182,11 @@ void ChunkedRingMVP::Encode(MatrixData&& matrix, emvp::SecretKey& sk) {
   // Live columns occupy [0, B*D); the rest is zero padding.
   emvp::Matrix chunk_plain(m, L_pad);
 
-  // Per-chunk fresh TDM mask. Each chunk uses TDM slice b: the master seeds
-  // (SeedL/PL/C/PR/R) are shifted by b * kSliceSeedShift before the per-block
-  // offset is added in. Generate adds the shift to the master seeds before
-  // the per-block offset; Evaluation adds the shift to the per-block offset
-  // (add_on_seed). Since CirculantMatrixMul and CirculantVectorMulRaw both
-  // compute conv with the same poly sampled from `seed_X + per_block_offset
-  // + b*shift`, the two paths agree by commutativity.
+  // Per-chunk TDM mask. Each chunk uses TDM slice b: every secret stream is
+  // keyed by AES_key(component | b << 24 | block), so chunks get distinct
+  // masks under the one client key. Generate and Evaluation build the same
+  // tweak, so CirculantMatrixMul and CirculantVectorMulRaw sample the same
+  // poly and the two paths agree by commutativity.
   for (uint32_t b = 0; b < num_chunks_; ++b) {
     const uint32_t cluster_first = b * B_;
     const uint32_t cluster_last = std::min(cluster_first + B_, K_);

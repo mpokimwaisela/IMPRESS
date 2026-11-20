@@ -194,7 +194,7 @@ int Emvp(double gib, uint32_t cols, uint32_t rows, int queries, int64_t seed) {
   emvp::RingSlsnMVP slsn(params);
   const emvp::Matrix matrix = emvp::GeneratePrimeFieldMatrix(d.m, d.l, p, seed);
   emvp::Matrix encoded(d.m, d.n);
-  emvp::SecretKey sk = slsn.KeyGen(seed);
+  emvp::SecretKey sk = slsn.KeyGen(emvp::Key128FromSeed(static_cast<uint64_t>(seed)));
   slsn.EncodeWithTdmSliceInto(sk, matrix, /*slice_num=*/0, encoded.data.data());
 
   double encrypt = 0.0, answer = 0.0, decrypt = 0.0;

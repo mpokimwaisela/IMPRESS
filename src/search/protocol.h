@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace IMPRESS {
@@ -14,6 +15,7 @@ enum class MsgType : uint32_t {
   Upload = 202, // metadata + matrix payload
   Search = 203,
   Result = 301,
+  Load = 204,   // metadata + path of the payload file; the server reads it
   UploadAck = 302, // sent after server finishes preload, ready for queries
 };
 
@@ -43,9 +45,16 @@ struct SearchResponse {
 
 // Field-element buffers (payload, queries, responses) use the wire format of
 // wire_codec.h, chosen from the prime p (meta.p for the upload).
-void SendUpload(int fd, const Meta &meta, const emvp::Matrix &payload);
+void SendUpload(int fd, const Meta &meta, emvp::Matrix payload);
+// Server on the same machine: send only the metadata and the absolute path of
+// the payload file (the encoded database, never the client's state with its
+// key); the server reads the file itself. Waits for the ack like SendUpload.
+void SendLoad(int fd, const Meta &meta, const std::string &payload_path);
 void SendSearch(int fd, int n_probe,
                 const std::vector<emvp::SlsnQuery> &queries, uint32_t p);
-SearchResponse RecvResult(int fd, uint32_t resp_size, uint32_t p);
+// Fills *result in place: its response buffer (tens of MB on large datasets)
+// is reused across queries instead of being allocated and zero-filled per
+// query, which would also stall the server's send until it is done.
+void RecvResult(int fd, uint32_t resp_size, uint32_t p, SearchResponse *result);
 
 } // namespace IMPRESS

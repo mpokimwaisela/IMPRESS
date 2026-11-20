@@ -80,7 +80,7 @@ bool RunCase(const Shape& sh, const std::string& label) {
 
   IMPRESS::ChunkedRingMVP cmvp(cfg, sh.M_max, sh.K, sh.D);
 
-  emvp::SecretKey sk = cmvp.KeyGen(/*seed=*/static_cast<int64_t>(sh.seed));
+  emvp::SecretKey sk = cmvp.KeyGen(emvp::RandomKey128());
   cmvp.Encode(std::move(matrix), sk);
 
   for (uint32_t c = 0; c < sh.K; ++c) {

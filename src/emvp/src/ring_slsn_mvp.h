@@ -16,7 +16,8 @@ class RingSlsnMVP {
  public:
   explicit RingSlsnMVP(SlsnParams params);
 
-  SecretKey KeyGen(int64_t seed) const;
+  // The TDM (secret masks) of a 128-bit key; see RandomKey128().
+  SecretKey KeyGen(const Key128& key) const;
 
   // Encodes `input` (m x l) into `block_row_major_out` (s blocks of m x b)
   // and adds the TDM mask for `slice_num`. Use the same slice number when

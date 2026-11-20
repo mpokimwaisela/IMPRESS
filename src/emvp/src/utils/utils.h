@@ -1,6 +1,7 @@
 #ifndef EMVP_UTILS_H_
 #define EMVP_UTILS_H_
 
+#include <array>
 #include <cstdint>
 #include <tuple>
 #include <vector>
@@ -21,6 +22,11 @@ struct SlsnDerivedParams {
 Matrix GeneratePrimeFieldMatrix(uint32_t rows, uint32_t cols, uint32_t p, int64_t seed);
 
 std::vector<uint32_t> RandomPrimeFieldVector(uint32_t n, uint32_t p);
+
+// A fresh 128-bit secret key from the operating system's entropy.
+std::array<uint8_t, 16> RandomKey128();
+// A reproducible key for tests and demos only (64 bits of entropy at most).
+std::array<uint8_t, 16> Key128FromSeed(uint64_t seed);
 
 std::tuple<uint32_t, uint32_t, uint32_t, uint32_t> Prms(double sec, double f, uint32_t ll);
 

@@ -1,5 +1,8 @@
 #include "artifacts.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -12,6 +15,8 @@ namespace IMPRESS {
 namespace {
 
 constexpr uint32_t kBuildStateOptionalMagic = 0x42535432u;  // BST2
+// First word of a state with a 128-bit key; older states began with a 64-bit seed.
+constexpr uint32_t kBuildStateKeyMagic = 0x3359454Bu;       // KEY3
 constexpr uint32_t kRouterMagic = 0x31525452u;              // RTR1 (after the IVF metric)
 
 }  // namespace
@@ -26,7 +31,8 @@ void SaveBuildState(const std::string& path, const BuildState& state) {
     throw std::runtime_error("Failed to open state file: " + path);
   }
 
-  out.write(reinterpret_cast<const char*>(&state.seed), sizeof(state.seed));
+  out.write(reinterpret_cast<const char*>(&kBuildStateKeyMagic), sizeof(uint32_t));
+  out.write(reinterpret_cast<const char*>(state.key.data()), state.key.size());
   out.write(reinterpret_cast<const char*>(&state.p), sizeof(uint32_t));
   out.write(reinterpret_cast<const char*>(&state.m), sizeof(uint32_t));
   out.write(reinterpret_cast<const char*>(&state.n), sizeof(uint32_t));
@@ -85,7 +91,13 @@ BuildState LoadBuildState(const std::string& path) {
   }
 
   BuildState state;
-  in.read(reinterpret_cast<char*>(&state.seed), sizeof(state.seed));
+  uint32_t key_magic = 0;
+  in.read(reinterpret_cast<char*>(&key_magic), sizeof(uint32_t));
+  if (!in || key_magic != kBuildStateKeyMagic) {
+    throw std::runtime_error(
+        "State predates the 128-bit key; rebuild it (impress.py prepare states): " + path);
+  }
+  in.read(reinterpret_cast<char*>(state.key.data()), state.key.size());
   in.read(reinterpret_cast<char*>(&state.p), sizeof(uint32_t));
   in.read(reinterpret_cast<char*>(&state.m), sizeof(uint32_t));
   in.read(reinterpret_cast<char*>(&state.n), sizeof(uint32_t));
@@ -226,6 +238,15 @@ emvp::Matrix LoadMatrixPayload(const std::string& path,
                                        sizeof(uint32_t)));
   if (!in) {
     throw std::runtime_error("Failed reading payload matrix payload: " + path);
+  }
+  in.close();
+  // Drop the file's page cache (up to 50 GB at 100M): it is read once, and
+  // left-over cache fills one NUMA node, so the server's interleaved memory
+  // falls back to the other node.
+  const int fd = open(path.c_str(), O_RDONLY);
+  if (fd >= 0) {
+    posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    close(fd);
   }
   return payload;
 }

@@ -41,9 +41,10 @@ cmake -S src -B build -DBUILD_BENCHMARKS=ON
 cmake --build build -j --target slsn_mvp_bench
 ```
 
-`-DBUILD_EXPERIMENTS=ON` exposes the standalone concurrency and batch experiment
-targets, which are built explicitly. The benchmark and experiment scripts
-enable their required options automatically. CMake remembers these options in
+`-DBUILD_EXPERIMENTS=ON` adds the multi-query DPU kernels
+(`dpu_gemv_fermat_batch`, `dpu_gemv_fermat_batch_qps`) as targets that are
+built explicitly. The benchmark scripts enable their required options
+automatically. CMake remembers these options in
 an existing build directory; set them to `OFF` again to restore the default
 target set.
 
@@ -115,24 +116,3 @@ EMVP_BENCH_SCALE_DB_GIB=1 OMP_DYNAMIC=FALSE \
 In the output, the
 `items_per_second` field is aggregate throughput; `mean_query_ms` is the mean
 latency of an individual concurrent `Answer` call.
-
-### Standalone PIM serialization and pipeline experiment
-
-The PIM concurrency harness is a separate, opt-in executable. It does not
-change the search server, protocol, `PimContext`, or existing benchmark
-families:
-
-```bash
-OMP_NUM_THREADS=1 ./build/bench/emvp/pim_concurrency_bench --mode both \
-  --concurrency 1,2,4,8,16,32,64 --requests 128 --db-gib 1 --out results.csv
-```
-
-It compares two modes over concurrency `1,2,4,8,16,32,64`:
-
-- `serialized`: concurrent callers queue behind one complete `PimContext::Answer`.
-- `pipeline`: one device worker runs `AnswerPacked` while a separate host worker
-  unpacks the preceding result.
-
-Both modes use one host OpenMP thread and one shared DPU set. Matrix loading,
-warmup, thread creation, and packed-layout validation are outside the measured
-region. Raw measurements are written to the `--out` CSV.

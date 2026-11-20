@@ -39,6 +39,20 @@ PRESETS = {
     "sift": dict(M=64, ef_construction=80, ef_spec=4, ef_neighbor=12, ef_search=20,
                  oram_cached_levels=4, pq_m=8),
 }
+# The paper's Compass operating points (search settings and PQ size on top of
+# the preset; graph and ORAM state unchanged), chosen 2026-11-19 with
+# test_compass_accuracy near IMPRESS's recall (about 0.91):
+#   DEEP1B-10M  the SIFT preset keeps 12 of up to 128 neighbours per step with
+#               8-byte PQ codes for 96 dims: 0.91 recall only at ef 128
+#               (~44 round trips); 24 neighbours, 16-byte codes: 0.919 at ef 40.
+#   TripClick   preset recall jumps 0.80 -> 0.94 between ef steps (ef_spec 6);
+#               ef_spec 4, 28 neighbours: 0.910 at ef 12.
+#   MS MARCO    Compass's own preset; ef 36 (0.922).
+OPERATING = {
+    "deep1b-10M": dict(ef_search=40, ef_spec=8, ef_neighbor=24, pq_m=16),
+    "tripclick": dict(ef_search=12, ef_spec=4, ef_neighbor=28),
+    "ms_marco": dict(ef_search=36),
+}
 ORAM = dict(integrity=False, dummy_size=64, real_bucket_size=32, evict_rate=36,
             ef_lowest_cached_layer=2, ef_upper_steps=1)
 # HE-cluster: Compass's TripClick setting (1500 centroids of at most 2000
@@ -54,6 +68,11 @@ def preset_name(name):
     if is_deep1b(name):
         return "sift"
     raise SystemExit(f"no Compass preset for {name}")
+
+
+def settings(name):
+    """Preset of Compass's closest dataset with the paper's operating point."""
+    return {**PRESETS[preset_name(name)], **OPERATING.get(name, {})}
 
 
 def cluster_sizes(name, n):
@@ -134,7 +153,10 @@ def build_indexes(name, out, p):
         faiss.write_index(hnsw, str(out / "hnsw.index.tmp"))
         os.replace(out / "hnsw.index.tmp", out / "hnsw.index")
         del hnsw
-    if not (out / "pq.index").is_file():
+    pq_path = out / "pq.index"
+    if pq_path.is_file() and faiss.read_index(str(pq_path)).pq.M != p["pq_m"]:
+        pq_path.unlink()   # built for another PQ size (operating point changed)
+    if not pq_path.is_file():
         print(f"[compass] {name}: PQ m={p['pq_m']}", flush=True)
         pq = faiss.IndexPQ(dim, p["pq_m"], 8, faiss.METRIC_INNER_PRODUCT)
         rng = np.random.default_rng(0)
@@ -222,7 +244,7 @@ def prepare(name, force=False, he_only=False):
         import shutil
 
         shutil.rmtree(out)
-    p = PRESETS[preset_name(name)]
+    p = settings(name)
     log = out / "prepare.log"
     n, dim, nq = convert(ds, out)
     print(f"[compass] {name}: preset {preset_name(name)}, {nq} test queries", flush=True)

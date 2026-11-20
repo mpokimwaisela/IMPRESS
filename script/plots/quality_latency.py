@@ -5,8 +5,8 @@ DEEP1B-10M, MS MARCO and TripClick, on Compass's fast (top row) and slow
 
   IMPRESS     one point per bin count of the encrypted sweep (runs labelled
               qsweep-<dataset>-p<prime>-C<B>, PIM Fermat at p = 65537 and PIM
-              Limb at p = 7340033). Latency = measured local time (client
-              total) + 1 round trip + bytes on the wire at the network's rate.
+              Limb at p = 7340033). Latency = client total measured under
+              netem on that network (rows of `run search --network`).
               Recall from `run quality --label paper` on all evaluation
               queries (identical to the encrypted search), log-interpolated
               in B where the sweep's bin counts differ.
@@ -41,7 +41,7 @@ def impress_points(curves, ds, prime, net):
     pts = []
     bins = sorted({int(r.name.split("-C")[-1]) for r in SEARCH.glob(f"*-qsweep-{ds}-p{prime}-C*")})
     for b in bins:
-        row, quality = impress_run(ds, prime, b), interp_log(curves[(ds, f"p={prime}")], b)
+        row, quality = impress_run(ds, prime, b, net), interp_log(curves[(ds, f"p={prime}")], b)
         if row and quality:
             pts.append((impress_latency_ms(row, net), quality[0]))
     return pts

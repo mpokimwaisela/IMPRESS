@@ -17,10 +17,10 @@ inline uint32_t AddMod(uint32_t a, uint32_t b, uint32_t q) {
   return static_cast<uint32_t>((sum >= q) ? (sum - q) : sum);
 }
 
-std::vector<uint32_t> GetPermutation(uint32_t n, int64_t seed) {
+std::vector<uint32_t> GetPermutation(uint32_t n, const uint8_t* key, int64_t seed) {
   std::vector<uint32_t> perm(n);
   if (n > 0) {
-    randomize_permutation_with_seed(perm.data(), n, seed);
+    randomize_permutation_with_key(perm.data(), n, key, static_cast<uint64_t>(seed));
   }
   return perm;
 }
@@ -77,6 +77,7 @@ void PermuteVectorInPlace(std::vector<uint32_t>& vec,
 
 std::vector<uint32_t> SampleReverseFilledPoly(uint32_t block_size,
                                               uint32_t q,
+                                              const uint8_t* key,
                                               int64_t seed) {
   std::vector<uint32_t> poly(block_size, 0);
   if (block_size == 0) {
@@ -84,7 +85,8 @@ std::vector<uint32_t> SampleReverseFilledPoly(uint32_t block_size,
   }
 
   // Match Go's USE_FAST_CODE path: generate linearly, then swap to reverse
-  randomize_vector_with_modulus_and_seed(poly.data(), block_size, q, seed);
+  randomize_vector_with_modulus_and_key(poly.data(), block_size, q, key,
+                                        static_cast<uint64_t>(seed));
   for (uint32_t t = 1; t < block_size / 2; ++t) {
     std::swap(poly[t], poly[block_size - t]);
   }
@@ -93,7 +95,7 @@ std::vector<uint32_t> SampleReverseFilledPoly(uint32_t block_size,
 
 std::vector<std::vector<uint32_t>> CirculantMatrixMul(
     uint32_t block_size, uint32_t q, uint32_t root,
-    int64_t seed,
+    const uint8_t* key, int64_t seed,
     const std::vector<std::vector<uint32_t>>& mat) {
   if (mat.empty() || block_size == 0) {
     return {};
@@ -104,7 +106,7 @@ std::vector<std::vector<uint32_t>> CirculantMatrixMul(
                                             std::vector<uint32_t>(cols, 0));
 
   // Precompute NTT of the polynomial once
-  std::vector<uint32_t> poly_qc = SampleReverseFilledPoly(block_size, q, seed);
+  std::vector<uint32_t> poly_qc = SampleReverseFilledPoly(block_size, q, key, seed);
   ntt(poly_qc.data(), block_size, root, q);
 
 #if defined(_OPENMP)
@@ -132,10 +134,11 @@ std::vector<std::vector<uint32_t>> CirculantMatrixMul(
 std::vector<uint32_t> CirculantVectorMulRaw(uint32_t block_size,
                                             uint32_t q,
                                             uint32_t root,
+                                            const uint8_t* key,
                                             int64_t seed,
                                             const uint32_t* v) {
   std::vector<uint32_t> result(block_size, 0);
-  std::vector<uint32_t> poly_qc = SampleReverseFilledPoly(block_size, q, seed);
+  std::vector<uint32_t> poly_qc = SampleReverseFilledPoly(block_size, q, key, seed);
 
   ntt_convolution(poly_qc.data(), v, result.data(), block_size, root, q);
   return result;
@@ -145,6 +148,7 @@ std::vector<uint32_t> EvaluationCircuitBasicRaw(uint32_t block_size,
                                                 uint32_t q,
                                                 uint32_t root_k,
                                                 uint32_t root_2k,
+                                                const uint8_t* key,
                                                 int64_t seed_r,
                                                 int64_t seed_pr,
                                                 int64_t seed_c,
@@ -156,21 +160,21 @@ std::vector<uint32_t> EvaluationCircuitBasicRaw(uint32_t block_size,
   std::copy(v, v + block_size, res_r.begin());
 
   std::vector<uint32_t> vec =
-      CirculantVectorMulRaw(block_size, q, root_k, seed_r + add_on_seed, v);
+      CirculantVectorMulRaw(block_size, q, root_k, key, seed_r + add_on_seed, v);
   std::copy(vec.begin(), vec.end(), res_r.begin() + block_size);
 
   std::vector<uint32_t> perm =
-      GetPermutation(TDM::kExpansionFactor * block_size, seed_pr + add_on_seed);
+      GetPermutation(TDM::kExpansionFactor * block_size, key, seed_pr + add_on_seed);
   PermuteVectorInPlace(res_r, std::move(perm));
 
   std::vector<uint32_t> res_c =
       CirculantVectorMulRaw(TDM::kExpansionFactor * block_size, q, root_2k,
-                            seed_c + add_on_seed, res_r.data());
+                            key, seed_c + add_on_seed, res_r.data());
 
-  perm = GetPermutation(TDM::kExpansionFactor * block_size, seed_pl + add_on_seed);
+  perm = GetPermutation(TDM::kExpansionFactor * block_size, key, seed_pl + add_on_seed);
   PermuteVectorInPlace(res_c, std::move(perm));
 
-  vec = CirculantVectorMulRaw(block_size, q, root_k, seed_l + add_on_seed,
+  vec = CirculantVectorMulRaw(block_size, q, root_k, key, seed_l + add_on_seed,
                               res_c.data() + block_size);
 
   FieldAddVectors(res_c.data(), 0,
@@ -184,11 +188,13 @@ std::vector<uint32_t> EvaluationCircuitBasicRaw(uint32_t block_size,
 
 std::vector<std::vector<uint32_t>> GetCirculantMatrix(uint32_t k,
                                                       uint32_t q,
+                                                      const uint8_t* key,
                                                       int64_t seed) {
   std::vector<std::vector<uint32_t>> s(k, std::vector<uint32_t>(k, 0));
 
   std::vector<uint32_t> poly(k, 0);
-  randomize_vector_with_modulus_and_seed(poly.data(), k, q, seed);
+  randomize_vector_with_modulus_and_key(poly.data(), k, q, key,
+                                        static_cast<uint64_t>(seed));
 
   for (uint32_t row = 0; row < k; ++row) {
     for (uint32_t col = row; col < k; ++col) {
@@ -204,6 +210,7 @@ std::vector<std::vector<uint32_t>> GetCirculantMatrix(uint32_t k,
 
 std::vector<std::vector<uint32_t>> GetQuasiCyclicMatrix(uint32_t block_size,
                                                         uint32_t q,
+                                                        const uint8_t* key,
                                                         int64_t seed) {
   const uint32_t rows = 2 * block_size;
   std::vector<std::vector<uint32_t>> qmat(rows,
@@ -213,7 +220,7 @@ std::vector<std::vector<uint32_t>> GetQuasiCyclicMatrix(uint32_t block_size,
     qmat[i][i] = 1;
   }
 
-  const std::vector<std::vector<uint32_t>> s = GetCirculantMatrix(block_size, q, seed);
+  const std::vector<std::vector<uint32_t>> s = GetCirculantMatrix(block_size, q, key, seed);
   for (uint32_t i = 0; i < block_size; ++i) {
     qmat[block_size + i] = s[i];
   }
@@ -223,18 +230,11 @@ std::vector<std::vector<uint32_t>> GetQuasiCyclicMatrix(uint32_t block_size,
 
 }  // namespace
 
-TDM::TDM(uint32_t m, uint32_t n, uint32_t q,
-         int64_t seed_l, int64_t seed_pl,
-         int64_t seed_c, int64_t seed_pr,
-         int64_t seed_r)
+TDM::TDM(uint32_t m, uint32_t n, uint32_t q, const Key128& key)
     : M(m),
       N(n),
       Q(q),
-      SeedL(seed_l),
-      SeedC(seed_c),
-      SeedR(seed_r),
-      SeedPL(seed_pl),
-      SeedPR(seed_pr) {
+      key_(key) {
   UpdateInternalUseParams();
 }
 
@@ -242,15 +242,15 @@ std::vector<std::vector<uint32_t>> TDM::GenerateBasicTrapDooredMatrix(
     int64_t seed_l, int64_t seed_pl, int64_t seed_c,
     int64_t seed_pr, int64_t seed_r) {
   std::vector<std::vector<uint32_t>> s_r =
-      GetQuasiCyclicMatrix(block_, Q, seed_r);
+      GetQuasiCyclicMatrix(block_, Q, key_.data(), seed_r);
 
-  std::vector<uint32_t> perm_r = GetPermutation(kExpansionFactor * block_, seed_pr);
+  std::vector<uint32_t> perm_r = GetPermutation(kExpansionFactor * block_, key_.data(), seed_pr);
   PermuteRowsInPlace(s_r, std::move(perm_r));
 
   std::vector<std::vector<uint32_t>> r =
-      CirculantMatrixMul(kExpansionFactor * block_, Q, root_2k_, seed_c, s_r);
+      CirculantMatrixMul(kExpansionFactor * block_, Q, root_2k_, key_.data(), seed_c, s_r);
 
-  std::vector<uint32_t> perm_l = GetPermutation(kExpansionFactor * block_, seed_pl);
+  std::vector<uint32_t> perm_l = GetPermutation(kExpansionFactor * block_, key_.data(), seed_pl);
   PermuteRowsInPlace(r, std::move(perm_l));
 
   std::vector<std::vector<uint32_t>> r_bottom(block_);
@@ -259,7 +259,7 @@ std::vector<std::vector<uint32_t>> TDM::GenerateBasicTrapDooredMatrix(
   }
 
   std::vector<std::vector<uint32_t>> l =
-      CirculantMatrixMul(block_, Q, root_k_, seed_l, r_bottom);
+      CirculantMatrixMul(block_, Q, root_k_, key_.data(), seed_l, r_bottom);
 
   for (uint32_t i = 0; i < block_; ++i) {
     FieldAddVectors(l[i].data(), 0, r[i].data(), 0, l[i].data(), 0,
@@ -300,7 +300,7 @@ void TDM::AddFlattenedTrapDooredMatrixPerSliceToBlockRowMajor(
       }
       const uint32_t cols =
           std::min<uint32_t>(block_, static_cast<uint32_t>(N - col_base));
-      const int64_t seed = static_cast<int64_t>(i * num_row_blocks + j);
+      const int64_t seed = static_cast<int64_t>(i) * num_col_blocks + j;
       const std::vector<std::vector<uint32_t>> block_tdm =
           GenerateBasicTrapDooredMatrix(SeedL + shift + seed,
                                         SeedPL + shift + seed,
@@ -357,9 +357,9 @@ std::vector<uint32_t> TDM::EvaluationCircuitPerSlice(const std::vector<uint32_t>
 #endif
     for (uint32_t i = 0; i < row_blocks; ++i) {
       const int64_t add_on_seed =
-          static_cast<int64_t>(i * row_blocks) + slice_num * kSliceSeedShift;
+          static_cast<int64_t>(i) * col_blocks + slice_num * kSliceSeedShift;
       const std::vector<uint32_t> temp =
-          EvaluationCircuitBasicRaw(block_, Q, root_k_, root_2k_,
+          EvaluationCircuitBasicRaw(block_, Q, root_k_, root_2k_, key_.data(),
                                     SeedR, SeedPR, SeedC, SeedPL, SeedL,
                                     padded.data(), add_on_seed);
       std::copy(temp.begin(), temp.end(),
@@ -380,9 +380,9 @@ std::vector<uint32_t> TDM::EvaluationCircuitPerSlice(const std::vector<uint32_t>
     for (uint32_t i = 0; i < row_blocks; ++i) {
       const uint32_t* bv_ptr = padded.data() + static_cast<size_t>(j) * block_;
       const int64_t add_on_seed =
-          static_cast<int64_t>(i * row_blocks + j) + slice_num * kSliceSeedShift;
+          static_cast<int64_t>(i) * col_blocks + j + slice_num * kSliceSeedShift;
       const std::vector<uint32_t> temp =
-          EvaluationCircuitBasicRaw(block_, Q, root_k_, root_2k_,
+          EvaluationCircuitBasicRaw(block_, Q, root_k_, root_2k_, key_.data(),
                                     SeedR, SeedPR, SeedC, SeedPL, SeedL,
                                     bv_ptr, add_on_seed);
       std::copy(temp.begin(), temp.end(),
@@ -407,13 +407,13 @@ void TDM::PrepareMaskTasks() {
 
 void TDM::EvaluateMaskTask(const uint32_t* padded, int64_t slice_num,
                            uint32_t i, uint32_t j, uint32_t* out) const {
-  // Same seed and input block as EvaluationCircuitPerSlice (with one column
-  // block, j = 0 gives its i * row_blocks seed).
-  const uint32_t row_blocks = m_ / block_;
+  // Same stream and input block as EvaluationCircuitPerSlice and the encoded
+  // mask: block (i, j) of slice `slice_num` is index i * col_blocks + j.
+  const uint32_t col_blocks = n_ / block_;
   const int64_t add_on_seed =
-      static_cast<int64_t>(i * row_blocks + j) + slice_num * kSliceSeedShift;
+      static_cast<int64_t>(i) * col_blocks + j + slice_num * kSliceSeedShift;
   const std::vector<uint32_t> temp =
-      EvaluationCircuitBasicRaw(block_, Q, root_k_, root_2k_,
+      EvaluationCircuitBasicRaw(block_, Q, root_k_, root_2k_, key_.data(),
                                 SeedR, SeedPR, SeedC, SeedPL, SeedL,
                                 padded + static_cast<size_t>(j) * block_, add_on_seed);
   std::copy(temp.begin(), temp.end(), out);
@@ -427,6 +427,10 @@ void TDM::UpdateInternalUseParams() {
   block_ = DetermineBlockSize(M, N);
   m_ = RoundUp(M, block_);
   n_ = RoundUp(N, block_);
+  // Block indices live in the low 24 bits of the stream tweak.
+  if (static_cast<int64_t>(m_ / block_) * (n_ / block_) >= kSliceSeedShift) {
+    throw std::invalid_argument("TDM: too many mask blocks for the stream tweak");
+  }
 
   root_k_ = NthRootOfUnity(Q, block_);
   root_2k_ = NthRootOfUnity(Q, block_ * 2);

@@ -20,6 +20,14 @@ def distance(name):
     return "l2" if is_deep1b(name) else "mips"
 
 
+def default_k_factor(name):
+    """K ~ factor x sqrt(N); sqrt(N) for every dataset (2026-11-12). The traffic
+    model favours about 2 sqrt(N) for DEEP1B (D = 96), but a wider matrix gives
+    each DPU fewer rows and a larger 32-bit query copy: DPU scaling and RNS row
+    padding suffer, and at 100M the per-DPU data exceeds the 62 MiB limit."""
+    return 1.0
+
+
 def default_query_cap(name):
     return DEEP1B_DEFAULT_QUERIES if is_deep1b(name) else 0
 

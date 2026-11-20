@@ -2,7 +2,7 @@
 
 Format: sized and set for the acmart sigconf page -- single column
 241.15 pt (3.34 in), full text width 506.3 pt (7.01 in) -- in Linux Libertine,
-the acmart body face (maths in Libertine italic, as newtxmath's libertine
+the acmart body face (maths upright in Libertine, no italic; newtxmath's libertine
 option), 8 pt text against the 9 pt body; a full 0.5 pt box with inward major
 and minor ticks on all four sides, no gridlines, thin 1 pt lines, frameless
 legends, 600 dpi raster output and vector PDF with embedded TrueType fonts.
@@ -27,7 +27,7 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
 
-from common import PLOTS
+from common import FIGURES, PLOTS
 
 # acmart sigconf widths (inches; TeX points are 1/72.27 in).
 COLUMN = 241.147 / 72.27     # \columnwidth
@@ -44,7 +44,7 @@ EDGE_WIDTH = 0.5
 # One colour per entity (Paul Tol "bright" + vibrant orange for a 7th system)
 # ---------------------------------------------------------------------------
 PIM = "#4477AA"          # PIM / PIM_FERMAT / IMPRESS (our system)
-CPU = "#DDAA33"          # CPU (optimised AVX2 EMVP); Tol high-contrast ochre
+CPU = "#DDAA33"          # CPU (EMVP on fflas-ffpack); Tol high-contrast ochre
 PIM_RNS = "#228833"
 PIM_P24 = "#009988"      # Tol vibrant teal: Limb kernel, any p <= 2^24
 PIM_NAIVE = "#AA3377"
@@ -78,7 +78,8 @@ REFERENCE = {
 
 # Kernels are named after their arithmetic: Generic (emulated 32-bit modular
 # multiply), Fermat (p = 2^16 + 1, shift reduction), Limb (8-bit limbs on the
-# native 8x8 multiplier), RNS (8-bit residues); CPU_OPT is the AVX2 build.
+# native 8x8 multiplier), RNS (8-bit residues); the CPU baseline is
+# fflas-ffpack (CPU_FFLAS).
 LABEL = {
     "PIM": "PIM",
     "CPU": "CPU",
@@ -88,7 +89,6 @@ LABEL = {
     "PIM_FERMAT16": r"PIM$_\mathrm{Fermat}$",
     "PIM_RNS_CRT": r"PIM$_\mathrm{RNS{-}CRT}$",
     "PIM_NAIVE": r"PIM$_\mathrm{Generic}$",
-    "CPU_OPT": r"CPU$_\mathrm{AVX2}$",
     "CPU_FFLAS": r"CPU$_\mathrm{FFLAS}$",
 }
 
@@ -193,7 +193,7 @@ def concept_fonts():
         "font.serif": ["EB Garamond", LIBERTINE, "Times New Roman"],
         "mathtext.fontset": "custom",
         "mathtext.rm": "EB Garamond",
-        "mathtext.it": "EB Garamond:italic",
+        "mathtext.it": "EB Garamond",          # upright letters in maths
         "mathtext.bf": "EB Garamond:bold",
         "mathtext.fallback": "stix",   # glyphs Garamond lacks (×, ~, →): serif, not DejaVu
     })
@@ -203,11 +203,12 @@ def apply():
     """Install the ACM rcParams."""
     libertine = _register_fonts()
     maths = ({"mathtext.fontset": "custom", "mathtext.rm": LIBERTINE,
-              "mathtext.it": f"{LIBERTINE}:italic", "mathtext.bf": f"{LIBERTINE}:bold",
-              "mathtext.fallback": "stix"} if libertine else {"mathtext.fontset": "stix"})
+              "mathtext.it": LIBERTINE, "mathtext.bf": f"{LIBERTINE}:bold",
+              "mathtext.fallback": "stix"} if libertine else
+             {"mathtext.fontset": "stix", "mathtext.default": "rm"})
     mpl.rcParams.update({
         # Type: Linux Libertine (the acmart face), 8 pt against the 9 pt body;
-        # maths in Libertine italic, STIX for symbols Libertine lacks.
+        # maths upright in Libertine (no italic), STIX for symbols Libertine lacks.
         "font.family": "serif",
         "font.serif": [LIBERTINE, "Times New Roman", "Times", "Nimbus Roman",
                        "STIXGeneral", "DejaVu Serif"],
@@ -309,8 +310,7 @@ KERNEL = {
     "limb": ("PIM_P24", PIM_LIGHT, "////", PIM, "s", (0, (4, 1.5))),
     "rns": ("PIM_RNS", PIM_PALE, "xxxx", PIM, "^", (0, (1.5, 1))),
     "generic": ("PIM_NAIVE", "white", "....", PIM, "v", (0, (4, 1, 1, 1))),
-    "avx2": ("CPU_OPT", CPU, None, CPU, "D", "-"),
-    "fflas": ("CPU_FFLAS", CPU_PALE, "\\\\\\\\", CPU, "P", (0, (4, 1.5))),
+    "fflas": ("CPU_FFLAS", CPU, None, CPU, "D", "-"),
 }
 # Supported primes, for legends that carry them.
 KERNEL_PRIMES = {"fermat": "p = 65537", "limb": r"p < $2^{24}$", "rns": "any p",
@@ -341,6 +341,13 @@ def kernel_patches(keys, primes=False):
     # facecolor, not color: Patch(color=) would also recolour the edge and hatch.
     return [Patch(label=kernel_label(k, primes), facecolor=KERNEL[k][1], hatch=KERNEL[k][2],
                   edgecolor=EDGE, linewidth=EDGE_WIDTH) for k in keys]
+
+
+def row_major(handles, ncol):
+    """Reorder legend handles so they read row by row (matplotlib fills a
+    multi-column legend column by column)."""
+    rows = [handles[i:i + ncol] for i in range(0, len(handles), ncol)]
+    return [r[c] for c in range(ncol) for r in rows if c < len(r)]
 
 
 def kernel_lines(keys, primes=False):
@@ -388,10 +395,9 @@ def grouped_x(n_groups, n_bars, slot=0.16, gap=0.35):
     return centres, offsets, pitch
 
 
-def save(fig, stem):
-    """Write benchmarks/plots/<stem>.pdf (vector, no timestamp) and .png
-    (600 dpi). Every figure goes to that one folder."""
-    out_dir = PLOTS
+def save(fig, stem, out_dir=PLOTS):
+    """Write <out_dir>/<stem>.pdf (vector, no timestamp) and .png (600 dpi):
+    benchmarks/plots/ for plots, benchmarks/figures/ (FIGURES) for diagrams."""
     out_dir.mkdir(parents=True, exist_ok=True)
     pdf = out_dir / f"{stem}.pdf"
     png = out_dir / f"{stem}.png"
