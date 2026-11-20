@@ -21,9 +21,9 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
 import style
-from common import CPU_QUERIES, LATENCY_QUERIES, ROOT, latest_labelled, run_queries
+from common import CPU_QUERIES, LATENCY_QUERIES, RESULTS, ROOT, latest_labelled, run_queries
 
-SEARCH = ROOT / "benchmarks" / "results" / "search"
+SEARCH = RESULTS / "search"
 DATASETS = ["deep1b-10M", "deep1b-50M"]
 # Thread counts drawn: x4 steps, evenly spaced on the log axis (64 = all
 # logical CPUs of the 2 x 16-core machine); other measured counts, including
@@ -41,16 +41,14 @@ def cpu_points():
     """{dataset: {threads: answer_ms}} from the newest run per thread count."""
     newest = {}
     for run in sorted(SEARCH.glob("*-cputhreads-t*")):
-        params = json.loads((run / "manifest.json").read_text())["params"]
-        threads = params["server_threads"]
-        if params.get("build") != CPU_BUILD:
-            continue
-        if (run / "server.csv").is_file() and run_queries(run) == CPU_QUERIES:
+        threads = int(run.name.rsplit("-t", 1)[1])   # label cputhreads-t<N>
+        if (run / "server.csv").is_file() and run_queries(run) == CPU_QUERIES and any(
+                r["backend"] == "cpu" and r["build"] == CPU_BUILD for r in server_rows(run)):
             newest[threads] = run
     out = {}
     for threads, run in newest.items():
         for row in server_rows(run):
-            if row["backend"] == "cpu":
+            if row["backend"] == "cpu" and row["build"] == CPU_BUILD:
                 out.setdefault(row["dataset"], {})[threads] = float(row["avg_answer_ms"])
     return out
 

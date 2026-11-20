@@ -1,0 +1,9 @@
+system,dataset,network,queries,recall_exact,mrr_at10,latency_ms,full_latency_ms,bytes,rounds,estimated,clusters,ef_search
+compass,ms_marco,fast,20,0.242507,0.106737,134.162,251.417,2.6592e+07,4.025,0,,12
+compass,ms_marco,slow,20,0.242507,0.106737,427.453,1427.42,2.6592e+07,4.025,0,,12
+compass,ms_marco,fast,20,0.833138,0.295418,95.4112,435.88,7.51822e+07,6.025,0,,24
+compass,ms_marco,slow,20,0.833138,0.295418,720.432,3238.8,7.51822e+07,6.025,0,,24
+compass,ms_marco,fast,20,0.968352,0.328052,364.018,1017.27,1.45926e+08,9.075,0,,48
+compass,ms_marco,slow,20,0.968352,0.328052,1141.32,6025.33,1.45926e+08,9.075,0,,48
+compass,ms_marco,fast,20,0.985903,0.334864,490.586,1743.67,2.87031e+08,15.025,0,,96
+compass,ms_marco,slow,20,0.985903,0.334864,1904.99,11229.2,2.87031e+08,15.025,0,,96

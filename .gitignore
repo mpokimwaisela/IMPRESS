@@ -7,10 +7,11 @@
 !benchmarks/
 benchmarks/*
 !benchmarks/plots/
+!benchmarks/figures/
 !benchmarks/results/
-benchmarks/results/*
-!benchmarks/results/old_data/
-!benchmarks/results/pim-eval/
-!benchmarks/results/cpu-threads/
+benchmarks/results/**
+!benchmarks/results/**/
+!benchmarks/results/**/*.csv
+!benchmarks/results/datasets.json
 
 __pycache__/

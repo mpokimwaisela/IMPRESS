@@ -37,9 +37,9 @@ from matplotlib.ticker import MaxNLocator
 import style
 from matplotlib.lines import Line2D
 
-from common import CPU_QUERIES, LATENCY_QUERIES, ROOT, latest_labelled, run_queries, timed_row
+from common import CPU_QUERIES, LATENCY_QUERIES, RESULTS, ROOT, latest_labelled, run_queries, timed_row
 
-SEARCH = ROOT / "benchmarks" / "results" / "search"
+SEARCH = RESULTS / "search"
 RUN_LABELS = [
     "emvp-comp-q10",              # PIM Generic, Limb (1M-50M)
     "emvp-comp-q10-rns",          # PIM RNS (1M-20M; 50M exceeds MRAM)

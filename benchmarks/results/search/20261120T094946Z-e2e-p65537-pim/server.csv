@@ -1,0 +1,11 @@
+backend,build,kernel,dataset,n_probe,repeat,samples,avg_recv_ms,avg_answer_ms,med_answer_ms,avg_send_ms,avg_total_ms,prime,network
+pim,default,dpu_gemv_fermat16,deep1b-1M,1,1,10,1.190171,13.29969,13.4269,14.50567,30.7414,65537,fast
+pim,default,dpu_gemv_fermat16,deep1b-1M,1,1,10,28.99284,14.13801,14.29265,186.5316,229.7765,65537,slow
+pim,default,dpu_gemv_fermat16,deep1b-10M,1,1,10,3.420046,88.24927,87.57875,58.74063,153.4735,65537,fast
+pim,default,dpu_gemv_fermat16,deep1b-10M,1,1,10,110.3756,90.00413,88.8223,658.1639,858.6558,65537,slow
+pim,default,dpu_gemv_fermat16,deep1b-20M,1,1,10,5.623164,167.7462,166.8185,88.70143,265.6489,65537,fast
+pim,default,dpu_gemv_fermat16,deep1b-20M,1,1,10,124.4059,165.4168,163.8075,955.1323,1245.1,65537,slow
+pim,default,dpu_gemv_fermat16,deep1b-50M,1,1,10,7.765924,396.9135,395.216,136.2173,546.2132,65537,fast
+pim,default,dpu_gemv_fermat16,deep1b-50M,1,1,10,137.0108,399.9142,397.6605,1539.894,2076.962,65537,slow
+pim,default,dpu_gemv_fermat16,deep1b-100M,1,1,10,11.48412,759.4968,754.182,225.5224,1005.214,65537,fast
+pim,default,dpu_gemv_fermat16,deep1b-100M,1,1,10,206.916,763.5169,764.9895,2487.957,3458.528,65537,slow

@@ -1,0 +1,9 @@
+system,dataset,network,queries,recall_exact,mrr_at10,latency_ms,full_latency_ms,bytes,rounds,estimated,clusters,ef_search
+compass,tripclick,fast,20,0.408936,0.203932,52.0428,152.672,2.72679e+07,4.025,0,,10
+compass,tripclick,slow,20,0.408936,0.203932,335.101,1313.83,2.72679e+07,4.025,0,,10
+compass,tripclick,fast,20,0.939915,0.303926,87.538,369.546,7.08392e+07,6.075,0,,18
+compass,tripclick,slow,20,0.939915,0.303926,636.772,2961.65,7.08392e+07,6.075,0,,18
+compass,tripclick,fast,20,0.986383,0.306644,135.684,664.95,1.3613e+08,9.025,0,,36
+compass,tripclick,slow,20,0.986383,0.306644,1025.35,5413.78,1.36157e+08,9.075,0,,36
+compass,tripclick,fast,20,0.994383,0.307666,241.182,1279.76,2.67769e+08,16.675,0,,72
+compass,tripclick,slow,20,0.994383,0.307666,1858.46,10242.4,2.67796e+08,16.525,0,,72

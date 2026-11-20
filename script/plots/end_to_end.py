@@ -24,9 +24,9 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 
 import style
-from common import CPU_QUERIES, LATENCY_QUERIES, ROOT, row_network, run_queries, timed_row
+from common import CPU_QUERIES, LATENCY_QUERIES, RESULTS, ROOT, row_network, run_queries, timed_row
 
-SEARCH = ROOT / "benchmarks" / "results" / "search"
+SEARCH = RESULTS / "search"
 PRIME, KERNEL, PIM_STYLE = 65537, "dpu_gemv_fermat16", "fermat"
 NETWORK = "fast"   # Compass's fast network, measured under netem
 CPU_BUILD, CPU_STYLE = "fflas", "fflas"

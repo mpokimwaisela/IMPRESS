@@ -20,9 +20,9 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
 import style
-from common import ROOT
+from common import RESULTS as ALL_RESULTS, ROOT
 
-RESULTS = ROOT / "benchmarks" / "results" / "throughput"
+RESULTS = ALL_RESULTS / "throughput"
 DATASET = "deep1b-10M"
 SERIES = [("pim", "fermat"), ("cpu", "fflas")]   # backend -> style.KERNEL key
 

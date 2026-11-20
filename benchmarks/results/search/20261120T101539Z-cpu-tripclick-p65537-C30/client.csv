@@ -1,0 +1,3 @@
+backend,build,kernel,dataset,n_docs,dim,clusters,n_probe,repeat,num_queries,total_avg_ms,total_p95_ms,query_prep_avg_ms,send_avg_ms,recv_avg_ms,decode_avg_ms,ranking_avg_ms,mrr_at10,recall_at10,recall_exact,upload_bytes_avg,download_bytes_avg,prime,network
+cpu,fflas,,tripclick,1523878,768,1152,30,1,20,414.3558,439.7548,26.18596,3.913561,382.8383,1.036596,0.3800218,0.2335317,0.1172222,0.96,2247288,6115975,65537,fast
+cpu,fflas,,tripclick,1523878,768,1152,30,1,20,870.9342,894.5361,26.99341,4.109065,837.4882,1.350934,0.9906261,0.2335317,0.1172222,0.96,2247262,6115946,65537,slow

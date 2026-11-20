@@ -1,0 +1,5 @@
+system,dataset,network,queries,recall_exact,mrr_at10,latency_ms,full_latency_ms,bytes,rounds,estimated,clusters,ef_search
+compass,deep1b-10M,fast,20,0.9004,,164.513,487.718,6.81556e+07,39.525,0,,112
+compass,deep1b-10M,slow,20,0.9004,,3366.88,5693.94,6.81556e+07,39.625,0,,112
+compass,deep1b-10M,fast,20,0.9111,,187.799,592.046,7.62449e+07,44.175,0,,128
+compass,deep1b-10M,slow,20,0.9111,,3767.1,6371.33,7.62508e+07,44.275,0,,128

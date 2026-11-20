@@ -15,7 +15,7 @@ import argparse
 import csv
 from pathlib import Path
 
-from common import PLOTS, ROOT
+from common import PLOTS, RESULTS, ROOT
 
 NAMES = [("deep1b-10M", "DEEP1B-10M"), ("ms_marco", "MS MARCO"), ("tripclick", "TripClick"),
          ("deep1b-100M", "DEEP1B-100M")]   # the last row shows scale
@@ -35,7 +35,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", type=Path, help="setup run folder")
     args = parser.parse_args()
-    runs = [args.run] if args.run else sorted((ROOT / "benchmarks" / "results" / "setup").glob("*Z-*"))
+    runs = [args.run] if args.run else sorted((RESULTS / "setup").glob("*Z-*"))
     data = {}
     for run in runs:   # later runs override earlier ones per (dataset, stage)
         if not (run / "setup.csv").is_file():

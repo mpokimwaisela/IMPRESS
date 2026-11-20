@@ -1,0 +1,3 @@
+system,dataset,network,queries,recall_exact,mrr_at10,latency_ms,full_latency_ms,bytes,rounds,estimated,clusters
+he-cluster,deep1b-50M,fast,20,0.4329,,3.76915e+06,,5.38979e+09,1,1,10053
+he-cluster,deep1b-50M,slow,20,0.4329,,3.86265e+06,,5.38979e+09,1,2,10053

@@ -1,0 +1,3 @@
+backend,build,kernel,dataset,n_probe,repeat,samples,avg_recv_ms,avg_answer_ms,med_answer_ms,avg_send_ms,avg_total_ms,prime,network
+pim,default,dpu_gemv_p24,ms_marco,1,1,50,17.28413,560.344,559.6035,121.4402,699.9039,7340033,fast
+pim,default,dpu_gemv_p24,ms_marco,1,1,50,216.3554,561.7644,561.587,1425.209,2203.459,7340033,slow

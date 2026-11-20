@@ -25,7 +25,7 @@ FIGURES = {
     "quality-latency": "plots/quality_latency.py",          # run quality + search (qsweep-*) + baselines
     "recall-breakdown": "plots/recall_breakdown.py",        # run quality --label paper
     "summary-table": "plots/summary_table.py",              # table: quality + search (qsweep-*) + baselines
-    "roofline": "plots/roofline.py",                        # run roofline (data in results/old_data/)
+    "roofline": "plots/roofline.py",                        # run roofline
     # Concept diagrams (no data); script/figures/to_drawio.py exports them to draw.io.
     "ann-overview": "figures/ann_overview.py",
     "pim-architecture": "figures/pim_architecture.py",

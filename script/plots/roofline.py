@@ -1,8 +1,8 @@
 """Figure: CPU execution breakdown (a) and DRAM roofline of EMVP (b), with the
 in-cache control point (control.csv) on the roofline.
 
-Reads roofline.csv of the newest `impress.py run roofline` (falls back to
-benchmarks/results/old_data/roofline.csv), rows with THREADS OpenMP threads
+Reads roofline.csv of the newest `impress.py run roofline` (benchmarks/results),
+rows with THREADS OpenMP threads
 (`-- --threads N` to pick another count). Work and traffic count the encoded
 matrix the server streams (m x n, n ~ 1.25 l): 2mn operations, 4mn + 4n + 4ms
 bytes. The roofs are the read-stream bandwidth and the peak of Answer's AVX2
@@ -18,14 +18,13 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 import style
-from common import OLD_DATA, latest
+from common import latest
 
 THREADS = 32   # the whole server (both sockets); 16 = one socket
 _args = argparse.ArgumentParser()
 _args.add_argument("--threads", type=int, default=THREADS)
 THREADS = _args.parse_args().threads
-DATA_FILE = (latest("roofline") / "roofline.csv"
-             if (latest("roofline") / "roofline.csv").is_file() else OLD_DATA / "roofline.csv")
+DATA_FILE = latest("roofline") / "roofline.csv"
 # EMVP on the CPU: the pale ochre of the scalar PU in pim_architecture.py.
 EMVP_COLOUR = tuple(np.array(matplotlib.colors.to_rgb(style.CPU)) * 0.4 + 0.6)
 

@@ -4,12 +4,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PLOTS = ROOT / "benchmarks" / "plots"        # paper plots and tables
 FIGURES = ROOT / "benchmarks" / "figures"    # concept diagrams (script/figures/)
-OLD_DATA = ROOT / "benchmarks" / "results" / "old_data"
+# Experiment runs; the ones the figures read are tracked in git (`impress.py track`).
+RESULTS = ROOT / "benchmarks" / "results"
 
 
 def latest(experiment):
-    """Newest successful run of an impress.py experiment."""
-    return ROOT / "benchmarks" / "results" / experiment / "latest"
+    """Newest run of an impress.py experiment."""
+    runs = sorted(r for r in (RESULTS / experiment).glob("*Z-*") if r.is_dir())
+    if not runs:
+        raise SystemExit(f"no `{experiment}` run in {RESULTS}")
+    return runs[-1]
 
 
 # Timed queries (or Answers) per latency run that the latency figures use:
@@ -28,18 +32,25 @@ def timed_row(run, backend):
 
 
 def run_queries(run):
-    """`queries` parameter recorded in a run's manifest (None if absent)."""
-    import json
-    manifest = Path(run) / "manifest.json"
-    if not manifest.is_file():
-        return None
-    return json.loads(manifest.read_text()).get("params", {}).get("queries")
+    """Timed queries per configuration of a run, from its CSVs (kernels.csv
+    `queries`, client.csv `num_queries`, server.csv `samples`); None if absent.
+    (The run's manifest.json records it too, but manifests are not tracked.)"""
+    import csv
+    for name, column in (("kernels.csv", "queries"), ("client.csv", "num_queries"),
+                         ("server.csv", "samples")):
+        path = Path(run) / name
+        if path.is_file():
+            with open(path, newline="") as f:
+                row = next(csv.DictReader(f), None)
+            if row and row.get(column):
+                return int(float(row[column]))
+    return None
 
 
 def latest_labelled(experiment, label, queries=None):
     """Newest run of an experiment whose run id ends with -<label> (and, if
     given, that timed `queries` queries)."""
-    runs = sorted((ROOT / "benchmarks" / "results" / experiment).glob(f"*-{label}"))
+    runs = sorted((RESULTS / experiment).glob(f"*-{label}"))
     if queries is not None:
         runs = [r for r in runs if run_queries(r) == queries]
     if not runs:
@@ -59,8 +70,72 @@ NETWORKS = {
 
 
 # --- quality data shared by the quality figures -------------------------------
-SEARCH = ROOT / "benchmarks" / "results" / "search"
-BASELINES = ROOT / "benchmarks" / "results" / "baselines"
+SEARCH = RESULTS / "search"
+BASELINES = RESULTS / "baselines"
+
+
+DATASETS_DIR = ROOT / "datasets"
+DATASETS_JSON = RESULTS / "datasets.json"
+
+
+def _size(path):
+    if path.is_dir():
+        return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+    return path.stat().st_size if path.is_file() else None
+
+
+def _first_config(path):
+    import json
+    return next(iter(json.loads(path.read_text()).values())) if path.is_file() else None
+
+
+def _facts(name):
+    """Facts about one dataset's artifacts in datasets/ (the summary table's
+    state sizes and the baselines' settings)."""
+    import json
+    ds, facts = DATASETS_DIR / name, {}
+    for folder in sorted((ds / "ivf").glob("K=*")):   # the chosen p = 65537 index
+        meta = json.loads((folder / "meta.json").read_text())
+        if meta.get("prime", 65537) == 65537 and not meta.get("chunks_fixed"):
+            state = folder / "impress_state.bin"
+            payload = state.with_name(state.name + ".payload.bin")
+            if state.is_file() and payload.is_file():
+                facts["impress"] = {"index": folder.name, "state_bytes": state.stat().st_size,
+                                    "payload_bytes": payload.stat().st_size,
+                                    "points": meta["points"], "dim": meta["dim"]}
+            break
+    comp = ds / "compass"
+    if (cfg := _first_config(comp / "config_ring.json")) is not None:
+        facts["compass"] = {"config": cfg,
+                            # client: its ORAM snapshot plus the PQ codes it ranks with
+                            "client_bytes": (_size(comp / "snap" / "client") or 0)
+                                            + (_size(comp / "pq.index") or 0),
+                            "server_bytes": _size(comp / "snap" / "server")}
+    if (cfg := _first_config(comp / "cluster_config.json")) is not None:
+        facts["he_cluster"] = {"config": cfg,
+                               "client_bytes": sum(_size(comp / "cluster" / f) or 0
+                                                   for f in ("centroids.index", "assignment.bin"))}
+    return facts
+
+
+_FACTS = None
+
+
+def dataset_facts():
+    """{dataset: facts}: encrypted state sizes of the chosen index, Compass and
+    HE-cluster settings and state sizes. Read from datasets/ when it is there
+    (and saved to benchmarks/results/datasets.json, which git tracks), else
+    from that file (a clone without the multi-GB datasets)."""
+    import json
+    global _FACTS
+    if _FACTS is None:
+        if DATASETS_DIR.is_dir():
+            names = sorted(p.name for p in DATASETS_DIR.iterdir() if p.is_dir())
+            _FACTS = {n: f for n in names if (f := _facts(n))}
+            DATASETS_JSON.write_text(json.dumps(_FACTS, indent=1, sort_keys=True) + "\n")
+        else:
+            _FACTS = json.loads(DATASETS_JSON.read_text()) if DATASETS_JSON.is_file() else {}
+    return _FACTS
 
 
 def quality_curves(label="paper"):
@@ -101,9 +176,7 @@ COMPASS_LEGACY = {"deep1b-10M": (4, 12), "tripclick": (6, 24), "ms_marco": (8, 2
 def compass_config(ds):
     """Compass's operating point for `ds` (its config_ring.json entry: ef_search,
     ef_spec, ef_neighbor, ...), or {} without a prepared Compass."""
-    import json
-    path = ROOT / "datasets" / ds / "compass" / "config_ring.json"
-    return next(iter(json.loads(path.read_text()).values())) if path.is_file() else {}
+    return dataset_facts().get(ds, {}).get("compass", {}).get("config", {})
 
 
 def _current_compass(r):

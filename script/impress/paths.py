@@ -9,4 +9,3 @@ DATASETS = Path(os.environ.get("IMPRESS_DATASETS", ROOT / "datasets"))
 BENCHMARKS = ROOT / "benchmarks"
 RESULTS = BENCHMARKS / "results"
 PLOTS = BENCHMARKS / "plots"
-OLD_DATA = RESULTS / "old_data"

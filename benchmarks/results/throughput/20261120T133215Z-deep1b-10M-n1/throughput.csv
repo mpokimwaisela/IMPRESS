@@ -1,0 +1,3 @@
+backend,kernel,build,dataset,prime,server_threads,concurrency,duration_s,distinct_queries,completed,qps,latency_mean_ms,latency_p50_ms,latency_p95_ms,latency_p99_ms,latency_max_ms,server_answer_mean_ms,server_wait_mean_ms,responses_checked,mismatches,reference_recall,reference_mrr
+pim,dpu_gemv_fermat16,fflas,deep1b-10M,65537,16,1,60,32,495,8.25,120.6405392,120.71607,122.770061,126.816818,129.400221,92.72103669064748,0.016587321942446043,32,0,1,1
+cpu,,fflas,deep1b-10M,65537,32,1,60,32,196,3.266666667,304.9646846,310.714914,325.038874,330.598064,331.148517,284.7375163934426,0.015908389344262294,32,0,1,1

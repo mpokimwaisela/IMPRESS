@@ -1,0 +1,6 @@
+dataset,stage,seconds,detail
+deep1b-100M,clustering,5164.42,K=9984 x 11018 rows
+deep1b-100M,router,95.28,R=16
+deep1b-100M,placement,6.58,C=47
+deep1b-100M,encryption,942.55,quantize 33.5 s + encode 909.1 s; process 1050.2 s incl. reading the database
+deep1b-100M,load_pim,12.69,packing + DPU transfer; file read 31.4 s before it; whole load 48.3 s

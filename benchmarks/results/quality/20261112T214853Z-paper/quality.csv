@@ -1,0 +1,346 @@
+dataset,C,stage,recall_exact,mrr_at10
+deep1b-10M,,exhaustive,1,1
+deep1b-10M,8,top-C,0.8569,1
+deep1b-10M,8,placed,0.8042,1
+deep1b-10M,8,placed centroid,0.795,1
+deep1b-10M,8,oracle,0.9133,1
+deep1b-10M,8,random,0.7671,1
+deep1b-10M,10,top-C,0.8857,1
+deep1b-10M,10,placed,0.8431,1
+deep1b-10M,10,placed centroid,0.8351,1
+deep1b-10M,10,oracle,0.9402,1
+deep1b-10M,10,random,0.7929,1
+deep1b-10M,11,top-C,0.8962,1
+deep1b-10M,11,placed,0.8448,1
+deep1b-10M,11,placed centroid,0.8426,1
+deep1b-10M,11,oracle,0.9438,1
+deep1b-10M,11,random,0.8133,1
+deep1b-10M,13,top-C,0.9133,1
+deep1b-10M,13,placed,0.8697,1
+deep1b-10M,13,placed centroid,0.865,1
+deep1b-10M,13,oracle,0.954,1
+deep1b-10M,13,random,0.819,1
+deep1b-10M,16,top-C,0.9331,1
+deep1b-10M,16,placed,0.8908,1
+deep1b-10M,16,placed centroid,0.8856,1
+deep1b-10M,16,oracle,0.9667,1
+deep1b-10M,16,random,0.8461,1
+deep1b-10M,19,top-C,0.947,1
+deep1b-10M,19,placed,0.9094,1
+deep1b-10M,19,placed centroid,0.9041,1
+deep1b-10M,19,oracle,0.9756,1
+deep1b-10M,19,random,0.863,1
+deep1b-10M,23,top-C,0.9581,1
+deep1b-10M,23,placed,0.9287,1
+deep1b-10M,23,placed centroid,0.9231,1
+deep1b-10M,23,oracle,0.9816,1
+deep1b-10M,23,random,0.8816,1
+deep1b-10M,27,top-C,0.9671,1
+deep1b-10M,27,placed,0.9347,1
+deep1b-10M,27,placed centroid,0.9334,1
+deep1b-10M,27,oracle,0.9843,1
+deep1b-10M,27,random,0.8947,1
+deep1b-10M,32,top-C,0.9756,1
+deep1b-10M,32,placed,0.9467,1
+deep1b-10M,32,placed centroid,0.9447,1
+deep1b-10M,32,oracle,0.9885,1
+deep1b-10M,32,random,0.8976,1
+deep1b-10M,38,top-C,0.9814,1
+deep1b-10M,38,placed,0.9563,1
+deep1b-10M,38,placed centroid,0.9527,1
+deep1b-10M,38,oracle,0.9922,1
+deep1b-10M,38,random,0.9179,1
+deep1b-10M,45,top-C,0.9866,1
+deep1b-10M,45,placed,0.9628,1
+deep1b-10M,45,placed centroid,0.9598,1
+deep1b-10M,45,oracle,0.9938,1
+deep1b-10M,45,random,0.9294,1
+deep1b-10M,54,top-C,0.99,1
+deep1b-10M,54,placed,0.9703,1
+deep1b-10M,54,placed centroid,0.9674,1
+deep1b-10M,54,oracle,0.9944,1
+deep1b-10M,54,random,0.9374,1
+deep1b-10M,64,top-C,0.9927,1
+deep1b-10M,64,placed,0.9766,1
+deep1b-10M,64,placed centroid,0.9757,1
+deep1b-10M,64,oracle,0.9964,1
+deep1b-10M,64,random,0.9468,1
+deep1b-10M,75,top-C,0.9946,1
+deep1b-10M,75,placed,0.9821,1
+deep1b-10M,75,placed centroid,0.9805,1
+deep1b-10M,75,oracle,0.9981,1
+deep1b-10M,75,random,0.9561,1
+deep1b-10M,91,top-C,0.9965,1
+deep1b-10M,91,placed,0.9828,1
+deep1b-10M,91,placed centroid,0.9815,1
+deep1b-10M,91,oracle,0.9972,1
+deep1b-10M,91,random,0.9634,1
+deep1b-10M,8,p=7340033,0.8005,1
+deep1b-10M,10,p=7340033,0.8391,1
+deep1b-10M,11,p=7340033,0.8411,1
+deep1b-10M,13,p=7340033,0.8657,1
+deep1b-10M,16,p=7340033,0.8865,1
+deep1b-10M,19,p=7340033,0.9049,1
+deep1b-10M,23,p=7340033,0.924,1
+deep1b-10M,27,p=7340033,0.9297,1
+deep1b-10M,32,p=7340033,0.9415,1
+deep1b-10M,38,p=7340033,0.9509,1
+deep1b-10M,45,p=7340033,0.9574,1
+deep1b-10M,54,p=7340033,0.9648,1
+deep1b-10M,64,p=7340033,0.9706,1
+deep1b-10M,75,p=7340033,0.9761,1
+deep1b-10M,91,p=7340033,0.9768,1
+deep1b-10M,8,p=7340033 nearest,0.7999,0.999
+deep1b-10M,10,p=7340033 nearest,0.8382,0.999
+deep1b-10M,11,p=7340033 nearest,0.8404,0.999
+deep1b-10M,13,p=7340033 nearest,0.8646,0.999
+deep1b-10M,16,p=7340033 nearest,0.8854,0.999
+deep1b-10M,19,p=7340033 nearest,0.904,0.999
+deep1b-10M,23,p=7340033 nearest,0.923,0.999
+deep1b-10M,27,p=7340033 nearest,0.9285,0.999
+deep1b-10M,32,p=7340033 nearest,0.9405,0.999
+deep1b-10M,38,p=7340033 nearest,0.9495,0.999
+deep1b-10M,45,p=7340033 nearest,0.956,0.999
+deep1b-10M,54,p=7340033 nearest,0.9636,0.999
+deep1b-10M,64,p=7340033 nearest,0.9692,0.999
+deep1b-10M,75,p=7340033 nearest,0.9747,0.999
+deep1b-10M,91,p=7340033 nearest,0.9754,0.999
+deep1b-10M,8,p=65537,0.7855,0.99925
+deep1b-10M,10,p=65537,0.8214,0.99925
+deep1b-10M,11,p=65537,0.8224,0.99925
+deep1b-10M,13,p=65537,0.8457,0.99925
+deep1b-10M,16,p=65537,0.8635,0.99925
+deep1b-10M,19,p=65537,0.8793,0.99925
+deep1b-10M,23,p=65537,0.8971,0.99925
+deep1b-10M,27,p=65537,0.9011,0.99925
+deep1b-10M,32,p=65537,0.9118,0.99925
+deep1b-10M,38,p=65537,0.9201,0.99925
+deep1b-10M,45,p=65537,0.9243,0.99925
+deep1b-10M,54,p=65537,0.9308,0.99925
+deep1b-10M,64,p=65537,0.9356,0.99925
+deep1b-10M,75,p=65537,0.9403,0.99925
+deep1b-10M,91,p=65537,0.9406,0.99925
+deep1b-10M,8,p=65537 nearest,0.7685,0.999
+deep1b-10M,10,p=65537 nearest,0.8026,0.999
+deep1b-10M,11,p=65537 nearest,0.8046,0.999
+deep1b-10M,13,p=65537 nearest,0.8271,0.999
+deep1b-10M,16,p=65537 nearest,0.8447,0.999
+deep1b-10M,19,p=65537 nearest,0.8619,0.999
+deep1b-10M,23,p=65537 nearest,0.8781,0.999
+deep1b-10M,27,p=65537 nearest,0.8816,0.999
+deep1b-10M,32,p=65537 nearest,0.8929,0.999
+deep1b-10M,38,p=65537 nearest,0.8985,0.999
+deep1b-10M,45,p=65537 nearest,0.9038,0.999
+deep1b-10M,54,p=65537 nearest,0.9104,0.999
+deep1b-10M,64,p=65537 nearest,0.915,0.999
+deep1b-10M,75,p=65537 nearest,0.9189,0.999
+deep1b-10M,91,p=65537 nearest,0.9184,0.999
+ms_marco,,exhaustive,1,0.33768
+ms_marco,26,top-C,0.90262,0.31308
+ms_marco,26,placed,0.87754,0.30704
+ms_marco,26,placed centroid,0.85842,0.30484
+ms_marco,26,oracle,0.98613,0.33551
+ms_marco,26,random,0.85297,0.30183
+ms_marco,31,top-C,0.91239,0.31466
+ms_marco,31,placed,0.88744,0.31069
+ms_marco,31,placed centroid,0.87059,0.30758
+ms_marco,31,oracle,0.98974,0.33628
+ms_marco,31,random,0.86307,0.30055
+ms_marco,37,top-C,0.92191,0.31669
+ms_marco,37,placed,0.90072,0.31286
+ms_marco,37,placed centroid,0.88513,0.31202
+ms_marco,37,oracle,0.99172,0.33632
+ms_marco,37,random,0.87547,0.30639
+ms_marco,44,top-C,0.93024,0.31874
+ms_marco,44,placed,0.9084,0.31544
+ms_marco,44,placed centroid,0.89509,0.31198
+ms_marco,44,oracle,0.99374,0.33612
+ms_marco,44,random,0.8833,0.30849
+ms_marco,52,top-C,0.93787,0.32145
+ms_marco,52,placed,0.91832,0.31819
+ms_marco,52,placed centroid,0.90642,0.31684
+ms_marco,52,oracle,0.99523,0.33719
+ms_marco,52,random,0.89289,0.30986
+ms_marco,62,top-C,0.9452,0.32356
+ms_marco,62,placed,0.92722,0.32014
+ms_marco,62,placed centroid,0.9158,0.31837
+ms_marco,62,oracle,0.99622,0.33713
+ms_marco,62,random,0.90503,0.31527
+ms_marco,74,top-C,0.95183,0.32574
+ms_marco,74,placed,0.93612,0.32309
+ms_marco,74,placed centroid,0.92622,0.32274
+ms_marco,74,oracle,0.99713,0.33708
+ms_marco,74,random,0.9115,0.31934
+ms_marco,88,top-C,0.95758,0.32856
+ms_marco,88,placed,0.94307,0.32392
+ms_marco,88,placed centroid,0.93375,0.32306
+ms_marco,88,oracle,0.99799,0.3375
+ms_marco,88,random,0.92258,0.31677
+ms_marco,103,top-C,0.96295,0.32987
+ms_marco,103,placed,0.94891,0.32765
+ms_marco,103,placed centroid,0.94067,0.32591
+ms_marco,103,oracle,0.99802,0.33746
+ms_marco,103,random,0.93086,0.32081
+ms_marco,120,top-C,0.96725,0.33122
+ms_marco,120,placed,0.95454,0.32791
+ms_marco,120,placed centroid,0.94665,0.32767
+ms_marco,120,oracle,0.99871,0.33756
+ms_marco,120,random,0.93529,0.32212
+ms_marco,144,top-C,0.97264,0.33199
+ms_marco,144,placed,0.95997,0.32942
+ms_marco,144,placed centroid,0.95468,0.32868
+ms_marco,144,oracle,0.99908,0.33777
+ms_marco,144,random,0.9407,0.32528
+ms_marco,170,top-C,0.97646,0.333
+ms_marco,170,placed,0.96643,0.33039
+ms_marco,170,placed centroid,0.96117,0.32966
+ms_marco,170,oracle,0.99914,0.33777
+ms_marco,170,random,0.95047,0.32731
+ms_marco,206,top-C,0.98043,0.33395
+ms_marco,206,placed,0.97069,0.33061
+ms_marco,206,placed centroid,0.96701,0.33083
+ms_marco,206,oracle,0.99948,0.33761
+ms_marco,206,random,0.95529,0.32652
+ms_marco,26,p=7340033,0.8757,0.30712
+ms_marco,31,p=7340033,0.88552,0.31074
+ms_marco,37,p=7340033,0.89878,0.31288
+ms_marco,44,p=7340033,0.90638,0.31547
+ms_marco,52,p=7340033,0.91623,0.31822
+ms_marco,62,p=7340033,0.92513,0.32019
+ms_marco,74,p=7340033,0.93385,0.3231
+ms_marco,88,p=7340033,0.94076,0.32396
+ms_marco,103,p=7340033,0.94659,0.32771
+ms_marco,120,p=7340033,0.95215,0.32795
+ms_marco,144,p=7340033,0.95754,0.32947
+ms_marco,170,p=7340033,0.96401,0.33043
+ms_marco,206,p=7340033,0.96811,0.33065
+ms_marco,26,p=7340033 nearest,0.87468,0.30684
+ms_marco,31,p=7340033 nearest,0.88448,0.31052
+ms_marco,37,p=7340033 nearest,0.89761,0.31273
+ms_marco,44,p=7340033 nearest,0.90514,0.31528
+ms_marco,52,p=7340033 nearest,0.91509,0.31803
+ms_marco,62,p=7340033 nearest,0.92394,0.31992
+ms_marco,74,p=7340033 nearest,0.93265,0.32293
+ms_marco,88,p=7340033 nearest,0.93943,0.32375
+ms_marco,103,p=7340033 nearest,0.9453,0.32749
+ms_marco,120,p=7340033 nearest,0.9508,0.3278
+ms_marco,144,p=7340033 nearest,0.95616,0.32928
+ms_marco,170,p=7340033 nearest,0.96252,0.33024
+ms_marco,206,p=7340033 nearest,0.96659,0.33046
+ms_marco,26,p=65537,0.85781,0.30688
+ms_marco,31,p=65537,0.86716,0.31043
+ms_marco,37,p=65537,0.87961,0.31295
+ms_marco,44,p=65537,0.88659,0.3154
+ms_marco,52,p=65537,0.89592,0.31816
+ms_marco,62,p=65537,0.90418,0.31984
+ms_marco,74,p=65537,0.91236,0.32299
+ms_marco,88,p=65537,0.919,0.32383
+ms_marco,103,p=65537,0.92436,0.3277
+ms_marco,120,p=65537,0.92917,0.32798
+ms_marco,144,p=65537,0.93424,0.32958
+ms_marco,170,p=65537,0.94011,0.33042
+ms_marco,206,p=65537,0.94384,0.33062
+ms_marco,26,p=65537 nearest,0.84711,0.30741
+ms_marco,31,p=65537 nearest,0.85606,0.31119
+ms_marco,37,p=65537 nearest,0.86814,0.31361
+ms_marco,44,p=65537 nearest,0.87467,0.31596
+ms_marco,52,p=65537 nearest,0.8839,0.31887
+ms_marco,62,p=65537 nearest,0.89239,0.32059
+ms_marco,74,p=65537 nearest,0.9001,0.32359
+ms_marco,88,p=65537 nearest,0.90625,0.32431
+ms_marco,103,p=65537 nearest,0.91169,0.32791
+ms_marco,120,p=65537 nearest,0.91678,0.32818
+ms_marco,144,p=65537 nearest,0.9216,0.32972
+ms_marco,170,p=65537 nearest,0.92734,0.33084
+ms_marco,206,p=65537 nearest,0.93082,0.33079
+tripclick,,exhaustive,1,0.30689
+tripclick,18,top-C,0.94936,0.3056
+tripclick,18,placed,0.9297,0.30585
+tripclick,18,placed centroid,0.91991,0.30294
+tripclick,18,oracle,0.98587,0.30728
+tripclick,18,random,0.90902,0.30544
+tripclick,21,top-C,0.95523,0.30622
+tripclick,21,placed,0.932,0.30298
+tripclick,21,placed centroid,0.92298,0.30192
+tripclick,21,oracle,0.9874,0.30765
+tripclick,21,random,0.91328,0.29962
+tripclick,25,top-C,0.96085,0.30653
+tripclick,25,placed,0.9457,0.30381
+tripclick,25,placed centroid,0.93677,0.30251
+tripclick,25,oracle,0.99251,0.30719
+tripclick,25,random,0.92017,0.30337
+tripclick,30,top-C,0.96681,0.30577
+tripclick,30,placed,0.94809,0.30305
+tripclick,30,placed centroid,0.94094,0.3015
+tripclick,30,oracle,0.99294,0.30626
+tripclick,30,random,0.93072,0.30722
+tripclick,36,top-C,0.97345,0.30654
+tripclick,36,placed,0.95821,0.30501
+tripclick,36,placed centroid,0.94945,0.30299
+tripclick,36,oracle,0.99506,0.30722
+tripclick,36,random,0.93966,0.30736
+tripclick,42,top-C,0.97677,0.30671
+tripclick,42,placed,0.96026,0.30512
+tripclick,42,placed centroid,0.95362,0.30316
+tripclick,42,oracle,0.99489,0.30705
+tripclick,42,random,0.94647,0.3069
+tripclick,48,top-C,0.98,0.30661
+tripclick,48,placed,0.96664,0.30533
+tripclick,48,placed centroid,0.96034,0.30348
+tripclick,48,oracle,0.99677,0.30726
+tripclick,48,random,0.95489,0.30799
+tripclick,58,top-C,0.98443,0.30704
+tripclick,58,placed,0.9714,0.30613
+tripclick,58,placed centroid,0.96494,0.30587
+tripclick,58,oracle,0.99762,0.30626
+tripclick,58,random,0.95387,0.3054
+tripclick,68,top-C,0.98672,0.3071
+tripclick,68,placed,0.97557,0.30637
+tripclick,68,placed centroid,0.97047,0.3053
+tripclick,68,oracle,0.99745,0.30699
+tripclick,68,random,0.96026,0.30548
+tripclick,83,top-C,0.99013,0.30713
+tripclick,83,placed,0.97974,0.30459
+tripclick,83,placed centroid,0.97506,0.3048
+tripclick,83,oracle,0.99821,0.307
+tripclick,83,random,0.96443,0.3047
+tripclick,18,p=7340033,0.9263,0.30693
+tripclick,21,p=7340033,0.92885,0.30403
+tripclick,25,p=7340033,0.94264,0.30495
+tripclick,30,p=7340033,0.94451,0.30415
+tripclick,36,p=7340033,0.95438,0.30612
+tripclick,42,p=7340033,0.95634,0.30615
+tripclick,48,p=7340033,0.96272,0.30644
+tripclick,58,p=7340033,0.96749,0.30724
+tripclick,68,p=7340033,0.97157,0.30744
+tripclick,83,p=7340033,0.9754,0.30562
+tripclick,18,p=7340033 nearest,0.92409,0.30526
+tripclick,21,p=7340033 nearest,0.92621,0.3024
+tripclick,25,p=7340033 nearest,0.94,0.30333
+tripclick,30,p=7340033 nearest,0.94204,0.30248
+tripclick,36,p=7340033 nearest,0.952,0.30461
+tripclick,42,p=7340033 nearest,0.95404,0.30448
+tripclick,48,p=7340033 nearest,0.95974,0.30485
+tripclick,58,p=7340033 nearest,0.96426,0.30569
+tripclick,68,p=7340033 nearest,0.96843,0.30598
+tripclick,83,p=7340033 nearest,0.97191,0.30418
+tripclick,18,p=65537,0.89115,0.30743
+tripclick,21,p=65537,0.89311,0.30395
+tripclick,25,p=65537,0.904,0.30502
+tripclick,30,p=65537,0.90672,0.30472
+tripclick,36,p=65537,0.91634,0.30652
+tripclick,42,p=65537,0.91626,0.30544
+tripclick,48,p=65537,0.92213,0.30573
+tripclick,58,p=65537,0.92519,0.30691
+tripclick,68,p=65537,0.92928,0.30748
+tripclick,83,p=65537,0.93123,0.30547
+tripclick,18,p=65537 nearest,0.86826,0.30689
+tripclick,21,p=65537 nearest,0.86911,0.30444
+tripclick,25,p=65537 nearest,0.8806,0.30469
+tripclick,30,p=65537 nearest,0.88247,0.30514
+tripclick,36,p=65537 nearest,0.89055,0.307
+tripclick,42,p=65537 nearest,0.89089,0.306
+tripclick,48,p=65537 nearest,0.89728,0.30683
+tripclick,58,p=65537 nearest,0.8994,0.30832
+tripclick,68,p=65537 nearest,0.90306,0.30767
+tripclick,83,p=65537 nearest,0.90553,0.30609

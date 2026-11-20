@@ -20,7 +20,7 @@ Writes summary_table.csv and summary_table.tex next to the figures.
 import csv
 import json
 
-from common import (PLOTS, ROOT, baseline_rows, compass_config, impress_latency_ms, impress_run,
+from common import (dataset_facts, PLOTS, ROOT, baseline_rows, compass_config, impress_latency_ms, impress_run,
                     latest_labelled, quality_curves)
 
 DATASETS = [("deep1b-10M", "DEEP1B-10M"), ("ms_marco", "MS MARCO"), ("tripclick", "TripClick")]
@@ -29,40 +29,26 @@ TARGET = 0.9
 BFV_CT = 2 * 8192 * 4 * 8   # bytes per fresh HE-cluster (BFV) ciphertext
 
 
-def size(path):
-    path = ROOT / path
-    if path.is_dir():
-        return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
-    return path.stat().st_size if path.exists() else None
-
-
 def impress_state(ds):
     """(client bytes, server bytes at 16 / 32 bits, N, D) of the chosen
-    p = 65537 index."""
-    for folder in sorted((ROOT / "datasets" / ds / "ivf").glob("K=*")):
-        meta = json.loads((folder / "meta.json").read_text())
-        if meta.get("prime", PRIME) == PRIME and not meta.get("chunks_fixed"):
-            state = folder / "impress_state.bin"
-            if not state.exists():
-                return None
-            payload = state.with_name(state.name + ".payload.bin").stat().st_size
-            return (state.stat().st_size, payload // 4 * 2, payload, meta["points"],
-                    meta["dim"])
-    return None
+    p = 65537 index (benchmarks/results/datasets.json)."""
+    f = dataset_facts().get(ds, {}).get("impress")
+    if not f:
+        return None
+    payload = f["payload_bytes"]
+    return f["state_bytes"], payload // 4 * 2, payload, f["points"], f["dim"]
 
 
 def he_cluster(ds):
     """(client bytes, server bytes) of HE-cluster: centroids + assignment on the
     client, one BFV ciphertext per packed cluster slice on the server."""
-    cfg_path = ROOT / "datasets" / ds / "compass" / "cluster_config.json"
-    if not cfg_path.exists():
+    f = dataset_facts().get(ds, {}).get("he_cluster")
+    if not f:
         return None
-    cfg = next(iter(json.loads(cfg_path.read_text()).values()))
+    cfg = f["config"]
     per_ct = 8192 // cfg["dim"]
     cts = cfg["nc"] * (cfg["node_per_cluster"] // per_ct + 1)
-    client = sum(size(f"datasets/{ds}/compass/cluster/{f}") or 0
-                 for f in ("centroids.index", "assignment.bin"))
-    return client, cts * BFV_CT
+    return f["client_bytes"], cts * BFV_CT
 
 
 def fmt(b):
@@ -137,9 +123,8 @@ def main():
                         "mb": float(fast["bytes"]) / 1e6, "rounds": float(fast["rounds"]),
                         # client: its ORAM snapshot plus the PQ codes it ranks
                         # neighbours with (loaded by the client only)
-                        **state_cols(size(f"datasets/{ds}/compass/snap/client")
-                                     + (size(f"datasets/{ds}/compass/pq.index") or 0),
-                                     size(f"datasets/{ds}/compass/snap/server"))})
+                        **state_cols(*(lambda c: (c.get("client_bytes"), c.get("server_bytes")))(
+                            dataset_facts().get(ds, {}).get("compass", {})))})
         he = {r["network"]: r for r in base if r["system"] == "he-cluster" and r["dataset"] == ds}
         if "fast" in he and "slow" in he:
             r = he["fast"]

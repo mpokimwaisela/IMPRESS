@@ -31,6 +31,22 @@ to `benchmarks/figures/`.
 client machine `script/impress.py run search --host <server-ip> --datasets tripclick`.
 Without `--host`, `run search` starts and stops a local server itself.
 
+## Paper runs
+
+The experiments behind the paper figures, as `script/impress.py run ...`
+commands in three scripts (`script/paper/`). Each runs for hours and uses
+netem on loopback and/or the DPUs, so run one at a time, alone on the machine,
+detached so it survives the terminal:
+`setsid -f nohup script/paper/<name>.sh > benchmarks/results/<name>.log 2>&1 < /dev/null`.
+
+| Script | Runs | Figures and tables |
+|---|---|---|
+| `impress.sh` | PIM kernel micro-benchmarks, every IMPRESS search (PIM and CPU_FFLAS): kernel comparison, end-to-end, CPU threads, quality-latency sweep | kernel-speedup, end-to-end, dpu-tasklet-scaling, cpu-thread-scaling, quality-latency, summary-table |
+| `baselines.sh` | Compass ef sweeps (incl. the retuned operating points) and HE-cluster | quality-latency, summary-table |
+| `extras.sh` | one-time setup cost (3 datasets + DEEP1B-100M), throughput on DEEP1B-10M | setup-table, throughput |
+
+Then `script/impress.py plot all`, and commit the new result CSVs.
+
 ## Where things go
 
 - **PIM kernel data:** `run pim-kernels` writes `kernels.csv` to
@@ -41,11 +57,14 @@ Without `--host`, `run search` starts and stops a local server itself.
 - **Server CPU threads:** `run search` uses 16 OpenMP threads unless
   `--server-threads` says otherwise; `cpu-thread-scaling` reads search runs
   labelled `cputhreads-t<N>`.
-- **Search and test results:** `benchmarks/results/<experiment>/<run-id>/`
+- **Experiment results:** `benchmarks/results/<experiment>/<run-id>/`
   with `client.csv`/`server.csv`, logs, and a `manifest.json` (git commit,
   arguments, environment, binary sha256, status); `latest` points at the
-  newest successful run. Not tracked by git.
-- **Paper data:** `benchmarks/results/old_data/roofline.csv` (tracked) for `roofline`.
+  newest successful run. Git tracks only the CSVs (not logs or manifests),
+  plus `benchmarks/results/datasets.json` (encrypted state sizes, Compass /
+  HE-cluster settings and state sizes; the plots refresh it from `datasets/`
+  when present), so a fresh clone can redraw every figure. Keep only the runs
+  the figures use: delete test and superseded runs before committing.
 - **Paper figures:** `benchmarks/plots/` (tracked):
 
 | Figure | Script | Output | Data |
@@ -58,8 +77,8 @@ Without `--host`, `run search` starts and stops a local server itself.
 | `setup-table` | `plots/setup_table.py` | `setup_table.{csv,tex}` | `run setup` |
 | `quality-latency` | `plots/quality_latency.py` | `quality_latency.{pdf,png}` | `run quality --label paper`, `run search` (qsweep-*), `run baselines` |
 | `recall-breakdown` | `plots/recall_breakdown.py` | `recall_breakdown.{pdf,png}` | `run quality --label paper` |
-| `summary-table` | `plots/summary_table.py` | `summary_table.{csv,tex}` | `run quality --label paper`, `run search` (qsweep-*), `run baselines`, state files |
-| `roofline` | `plots/roofline.py` | `execution_roofline.{pdf,png}` | `old_data/roofline.csv` |
+| `summary-table` | `plots/summary_table.py` | `summary_table.{csv,tex}` | `run quality --label paper`, `run search` (qsweep-*, cpu-*), `run baselines`, `datasets.json` |
+| `roofline` | `plots/roofline.py` | `execution_roofline.{pdf,png}` | `run roofline --label paper` |
 
 - **Concept diagrams:** `script/figures/` -> `benchmarks/figures/` (tracked; no
   data): `ann-overview`, `pim-architecture`, `bin-layout`, `encrypted-bin-layout`,
