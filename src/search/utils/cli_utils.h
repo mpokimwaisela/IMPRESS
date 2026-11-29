@@ -1,7 +1,5 @@
 #pragma once
 
-// Small command-line helpers shared by the search tools.
-
 #include <algorithm>
 #include <iostream>
 #include <sstream>
@@ -14,7 +12,6 @@
 
 namespace IMPRESS {
 
-// Value following `key` (e.g. "--k 10"), or `def` when absent.
 inline std::string GetArg(int argc, char** argv, const std::string& key,
                           const std::string& def) {
   for (int i = 1; i + 1 < argc; ++i)
@@ -28,8 +25,6 @@ inline bool HasFlag(int argc, char** argv, const std::string& key) {
   return false;
 }
 
-// Parse "1,2,4,8" -> sorted unique {1,2,4,8}; drops empty/non-positive
-// entries and throws std::invalid_argument on non-numeric tokens.
 inline std::vector<int> ParsePositiveInts(const std::string& raw) {
   std::vector<int> out;
   std::stringstream ss(raw);
@@ -57,4 +52,4 @@ inline void ConfigureOpenMpThreads(int threads) {
 #endif
 }
 
-}  // namespace IMPRESS
+}

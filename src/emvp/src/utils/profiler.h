@@ -11,9 +11,6 @@
 
 namespace emvp {
 
-// Lightweight monotonic interval timer: the single ad-hoc timing abstraction
-// for the emvp/PIM code (mirrors the search-side Timer). Use Profiler /
-// Profiler::ScopedTimer below for accumulated per-stage breakdowns.
 class Timer {
  public:
   Timer() : start_(Clock::now()) {}
@@ -127,6 +124,6 @@ class Profiler {
   std::vector<uint64_t> totals_ns_;
 };
 
-}  // namespace emvp
+}
 
-#endif  // EMVP_PROFILER_H_
+#endif

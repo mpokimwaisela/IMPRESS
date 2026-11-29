@@ -1,35 +1,3 @@
-/*
- * Batched Fermat GEMV (p = 65537), matrix stored as uint16 (as
- * dpu_gemv_fermat16.c): BATCH_SIZE queries per launch, each answered exactly
- * as by the single-query kernel.
- *
- * Batching only pays where a value already in a register can be reused: the
- * inner loop computes a 1-row x 2-query tile, so each matrix value (and its
- * shift) serves two queries. Queries are stored in interleaved pairs, so one
- * 64-bit load brings both queries' values of a column. Per 8 columns: 2
- * matrix loads, 4 shifts, 8 query-pair loads for 16 multiply-adds; the 4
- * byte-multiplies and 4 adds per multiply-add stay. (A 2-row x 2-query tile
- * needs more registers than a DPU tasklet has and spills: slower.)
- * Odd batches use a single-query path for the final query, skipping the
- * padded partner while preserving the interleaved MRAM layout.
- *
- * Two accumulators per (row, query): with a = al + 256 ah, b = bl + 256 bh and
- * 65536 = -1 mod p, a*b = al*bl - ah*bh + 256 (al*bh + ah*bl) mod p, so
- *   base += al*bl - ah*bh   (signed)      mid += al*bh + ah*bl
- * and the chunk total is base + 256 (mid & 0xFF) - (mid >> 8) (mod p). Per
- * column |base| grows by at most 65535 (a guarded 65536 query value adds -a)
- * and mid by at most 2 * 255^2, so over a chunk of at most 256 columns
- * |base| <= 16776960 and mid < 2^25: 32-bit sums cannot overflow, and the
- * chunk total stays above -256 p (add_chunk adds 256 p before reducing).
- *
- * Query values may be 65536 (the matrix cannot: see dpu_gemv_fermat16.c): a
- * query pair whose chunk contains one takes a guarded per-row, per-query path.
- *
- * MRAM layout (per DPU), nq = BATCH_SIZE, pairs = ceil(nq / 2):
- *   A: [nr_blocks][max_rows][n_size_pad]     uint16  (n_size_pad % 4 == 0)
- *   B: [pairs][nr_blocks][n_size_pad][2]     uint32  (odd nq: zero last query)
- *   C: [nq][nr_blocks][max_rows]             uint32
- */
 #include <stdint.h>
 
 #include <alloc.h>
@@ -47,7 +15,6 @@ BARRIER_INIT(global_barrier, NR_TASKLETS);
 #ifndef MAX_BATCH
 #define MAX_BATCH 8u
 #endif
-/* Per-tasklet WRAM budgets (bytes): query chunk and output accumulators. */
 #define B_CACHE_BYTES 2048u
 #define ACC_BYTES 1024u
 
@@ -67,18 +34,12 @@ static inline uint32_t fermat_reduce(uint32_t x)
     return r;
 }
 
-/* Add the previous residue before folding, avoiding a second modular
- * correction after the chunk reduction. For acc < p and chunk <= 256,
- * t > -256 p and 0 <= t + 256 p + acc < 2^26, so the 32-bit fold is safe. */
 static inline uint32_t add_chunk(uint32_t acc, int32_t base, uint32_t mid)
 {
     const int32_t t = base + (int32_t)((mid & 0xFFu) << 8) - (int32_t)(mid >> 8);
     return fermat_reduce((uint32_t)(t + (int32_t)(256u * FERMAT_P)) + acc);
 }
 
-/* base += al*bl - ah*bh; mid += al*bh + ah*bl (byte-select multiplies read
- * bits 0..15 only, so a register holding two packed uint16 values is passed
- * as is for the low one). */
 #define MAC2(base, mid, aval, bval)                                      \
     do                                                                   \
     {                                                                    \
@@ -93,11 +54,10 @@ static inline uint32_t add_chunk(uint32_t acc, int32_t base, uint32_t mid)
         (base) -= (int32_t)p11_;                                         \
         (mid) += p01_;                                                   \
         (mid) += p10_;                                                   \
-        /* keep the sums in registers, in order (as dpu_gemv_fermat16.c) */ \
+         \
         __asm__ volatile("" : "+r"(base), "+r"(mid));                    \
     } while (0)
 
-/* As MAC2, for a query value that may be 65536 (= -1 mod p: a*b = -a). */
 #define MAC2_GUARDED(base, mid, aval, bval)                              \
     do                                                                   \
     {                                                                    \
@@ -113,9 +73,6 @@ static inline uint32_t add_chunk(uint32_t acc, int32_t base, uint32_t mid)
         }                                                                \
     } while (0)
 
-/* The final query of an odd batch occupies only the low word of each
- * interleaved pair. Keep that layout, but skip all work for the padded query,
- * including the guarded path and the column tail. */
 static inline uint32_t add_single_query_chunk(uint32_t acc, const uint16_t *a,
                                              const uint64_t *q, uint32_t chunk,
                                              uint32_t high)
@@ -126,12 +83,6 @@ static inline uint32_t add_single_query_chunk(uint32_t acc, const uint16_t *a,
     {
         if (chunk >> 3)
         {
-            /* 8 columns / 8 MACs: 81 instructions, no register-bank replays.
-             * r0/r2: base/mid; r4/r5: matrix/query pointers; r6: groups left;
-             * d12: matrix columns 0/1 in r13, columns 2/3 in r12.
-             * Load each query into the bank opposite its matrix word (r8 for
-             * r13, r9 for r12). Products in r11 bypass into the even sums.
-             * Query words are 8 bytes apart; the padded word is never loaded. */
             register int32_t sum_base __asm__("r0") = base;
             register uint32_t sum_mid __asm__("r2") = mid;
             register const uint16_t *ap __asm__("r4") = a;
@@ -275,9 +226,6 @@ int main(void)
     }
     const uint32_t pairs = (nq + 1u) >> 1;
 
-    /* Column chunk: the query chunks of every pair must fit B_CACHE_BYTES
-     * (8 bytes per pair and column); multiple of 4, at most 256 (overflow
-     * bound above). Rows per tile: the nq accumulators fit ACC_BYTES. */
     uint32_t chunk_max = B_CACHE_BYTES / (8u * pairs);
     if (chunk_max > 256u)
     {
@@ -290,10 +238,10 @@ int main(void)
         tile_rows_max = 2u;
     }
 
-    const uint32_t row_stride_A = n_size_pad << 1; /* bytes */
+    const uint32_t row_stride_A = n_size_pad << 1;
     const uint32_t matrix_block_bytes = max_rows * row_stride_A;
     const uint32_t matrix_bytes = nr_blocks * matrix_block_bytes;
-    const uint32_t pair_block_bytes = n_size_pad << 3; /* one block of a pair */
+    const uint32_t pair_block_bytes = n_size_pad << 3;
     const uint32_t pair_bytes = nr_blocks * pair_block_bytes;
     const uint32_t output_block_bytes = max_rows << 2;
     const uint32_t output_query_bytes = nr_blocks * output_block_bytes;
@@ -310,7 +258,6 @@ int main(void)
         return 0;
     }
 
-    /* Work items: (block, 2-row packet), split evenly over the tasklets. */
     const uint32_t packets_per_block = div_ceil_u32(nr_rows, 2u);
     if (packets_per_block == 0u)
     {
@@ -348,7 +295,6 @@ int main(void)
             (base_row + tile_rows > nr_rows) ? (nr_rows - base_row) : tile_rows;
         const uint32_t block_A = mram_A + cur_blk * matrix_block_bytes;
 
-        /* acc[q * tile_rows + r] */
         for (uint32_t i = 0; i < nq * tile_rows; i++)
         {
             acc[i] = 0u;
@@ -357,10 +303,9 @@ int main(void)
         for (uint32_t col = 0; col < n_size; col += chunk_max)
         {
             const uint32_t chunk = (n_size - col > chunk_max) ? chunk_max : n_size - col;
-            const uint32_t read_elems = (chunk + 3u) & ~3u; /* padded columns are zero */
+            const uint32_t read_elems = (chunk + 3u) & ~3u;
 
-            /* The pairs' query chunks: pair k at cache_B + k * read_elems. */
-            uint32_t pair_high = 0u; /* bit k: pair k's chunk holds a 65536 */
+            uint32_t pair_high = 0u;
             for (uint32_t k = 0; k < pairs; k++)
             {
                 uint64_t *dst = cache_B + k * read_elems;
@@ -385,7 +330,6 @@ int main(void)
                 mram_read((__mram_ptr void const *)row_addr, cache_A, read_elems << 1);
                 row_addr += row_stride_A;
 
-                /* Running pointers: a multiply is a library call on a DPU. */
                 const uint64_t *qbase = cache_B;
                 uint32_t *a0 = acc + r;
                 for (uint32_t k = 0; k < pairs; k++, qbase += read_elems, a0 += tile_rows << 1)
@@ -397,29 +341,12 @@ int main(void)
                             *a0, cache_A, qbase, chunk, (pair_high >> k) & 1u);
                         continue;
                     }
-                    int32_t b0 = 0, b1 = 0; /* query q0, q0 + 1 */
+                    int32_t b0 = 0, b1 = 0;
                     uint32_t m0 = 0, m1 = 0;
                     const uint64_t *qp = qbase;
 
                     if (__builtin_expect(((pair_high >> k) & 1u) == 0u, 1))
                     {
-                        /* 8 columns / 16 MACs: 145 instructions, no register-bank
-                         * replays. Keep q0 sums odd and q1 sums even; each
-                         * product uses the opposite bank from its sum. Start
-                         * each column with the query opposite to the matrix
-                         * register's bank, then alternate queries so a same-bank
-                         * multiply follows an opposite-bank accumulator write.
-                         * The add/sub immediately after a multiply bypasses its
-                         * product. Loads, shifts and the loop edge also stay
-                         * within two accesses per bank.
-                         *
-                         * r1/r3: b0/m0, r0/r2: b1/m1; r4/r5: matrix/query
-                         * pointers; r6: groups left; d8: q0 in r9, q1 in r8;
-                         * r11/r10: q1/q0 products; d12: columns 0/1 in r13,
-                         * columns 2/3 in r12 (ld puts the low word in the odd
-                         * register, the high word in the even register).
-                         * The two-sum arithmetic and overflow bounds above are
-                         * unchanged. The zero-group case goes straight to C's tail. */
                         if (chunk >> 3)
                         {
                             register int32_t base0 __asm__("r1") = b0;
@@ -618,7 +545,6 @@ int main(void)
             }
         }
 
-        /* Rows beyond nr_rows stay 0 (written as padding). */
         for (uint32_t q = 0; q < nq; q++)
         {
             mram_write(acc + q * tile_rows,

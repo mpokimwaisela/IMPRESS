@@ -1,42 +1,3 @@
-"""IVF index for IMPRESS (replacement for the OGP partition).
-
-Built offline by the data owner with `impress.py prepare ivf`; the client only
-reads the files, encrypts them and runs the protocol.
-
-1. Balanced k-means: K ~ sqrt(N) clusters (rounded to a multiple of 192 so
-   that 24, 32, 48, 64, 96 ... chunks divide K), each holding at most
-   `balance` x N/K points.
-2. Fill: every cluster gets exactly M = cap rows. Free rows hold duplicates of
-   real vectors assigned elsewhere: points displaced by balancing first, then
-   the points closest to the cluster's border. No row is zero padding.
-3. Placement: clusters go into C EMVP chunks of B = ceil(K/C) clusters (the
-   last chunk may hold fewer) so that clusters often probed together sit in
-   different chunks (greedy colouring + swaps). A query fetches one cluster of
-   every chunk in one pass, chosen by the sub-centroid router (4.). C is the fewest chunks whose recall on
-   held-out database vectors (or tuning queries) reaches the target (default
-   0.9), found by a geometric search and bisection. Recall is measured as the
-   client gets it (src/search/quantize.cpp): queries rounded to nearest at
-   scale S_q; database vectors minus a centre c (when it shrinks the radius
-   max |x - c|) rounded score-aware at scale S_x, ranked by integer inner
-   product. So the target holds after encryption (decoding is exact;
-   quantization is the only loss).
-4. Router: R k-means sub-centroids u_kr per cluster (from up to ROUTER_SAMPLE
-   members), stored int8 with one scale per cluster. In each chunk the client
-   probes the cluster maximising (1 - s) max_r sim(q, u_kr) + s sim(q, c_k),
-   sim = q.x (inner product) or 2 q.x - |x|^2 (L2), s = ROUTER_SHRINK; a
-   single centroid misses clusters whose members spread around it.
-
-Index folder:
-  clusters.ibin   int32 (K, M) header + K x M document ids (-1 = empty row);
-                  cluster s lies in chunk s // B
-  centroids.fbin  int32 (K, D) header + K x D float32, same cluster order
-  center.fbin     int32 (1, D) header + D float32, only when centring helps
-  subcentroids.i8bin       int32 (K*R, D) header + int8 router codes
-  subcentroid_scales.fbin  int32 (K, 1) header + float32 scale per cluster
-  index.txt       what the client reads: metric, chunks, chunk_B, radius, ...
-  meta.json       build parameters, sizes and measured recall
-"""
-
 import os
 import json
 import math
@@ -48,29 +9,24 @@ from pathlib import Path
 import numpy as np
 
 TOPK = 10
-DEFAULT_PRIME = 65537   # Fermat prime; other primes get their own index folder
-# faiss flat search is ~single-threaded in this wheel; run blocks in threads.
-# IMPRESS_WORKERS lowers it when several builds share the machine.
+DEFAULT_PRIME = 65537
 WORKERS = int(os.environ.get("IMPRESS_WORKERS", "32"))
-BLOCK = 65536  # rows per search block
-CHUNK = 262144  # rows per exact-search / centroid-update chunk
-CANDIDATES = 8  # nearest centroids each point may fall back to per pass
-FILL_CANDIDATES = 8  # nearest centroids a point may be duplicated into
-MAX_WIDTH = 49152  # widest EMVP chunk (plaintext columns) with 128-bit parameters
-PSEUDO_QUERIES = 30000  # database vectors used to learn which clusters co-occur
-MAX_PAIRS = 150_000_000  # cap on co-occurrence pairs (bounds memory for large C)
-VALIDATION = 1000  # held-out database vectors that choose the chunk count
-K_MULTIPLE = 192  # K is a multiple of this (from when C had to divide K)
-ANISO_T = 0.9  # score-aware rounding: neighbours that matter have q.x >= T
+BLOCK = 65536
+CHUNK = 262144
+CANDIDATES = 8
+FILL_CANDIDATES = 8
+MAX_WIDTH = 49152
+PSEUDO_QUERIES = 30000
+MAX_PAIRS = 150_000_000
+VALIDATION = 1000
+K_MULTIPLE = 192
+ANISO_T = 0.9
 ANISO_FLIPS = 8
-CENTRE_GAIN = 0.97  # centre the database only if it shrinks the radius below this
-ROUTER_REPS = 16  # sub-centroids per cluster (0: route by centroids alone)
-ROUTER_SHRINK = 0.5  # weight of the centroid in the router score
-ROUTER_SAMPLE = 1024  # members per cluster the sub-centroid k-means sees
+CENTRE_GAIN = 0.97
+ROUTER_REPS = 16
+ROUTER_SHRINK = 0.5
+ROUTER_SAMPLE = 1024
 ROUTER_ITERS = 20
-
-
-# ----------------------------------------------------------------------------- io
 
 
 def read_bin(path, dtype, rows=None):
@@ -87,7 +43,6 @@ def write_bin(path, array):
 
 
 def qrels_metrics(ids, qrels):
-    """Recall@10 / MRR@10 exactly as search_utils.cpp computes them."""
     recall, mrr = [], []
     for row, truth in zip(ids, qrels):
         rel = {int(t) for t in truth if t >= 0}
@@ -102,7 +57,6 @@ def qrels_metrics(ids, qrels):
 
 
 def recall_exact(ids, truth):
-    """Mean overlap of each result row's top-10 with the exhaustive top-10."""
     return float(
         np.mean(
             [
@@ -118,8 +72,6 @@ def recall_exact(ids, truth):
 
 
 def query_truth(path, xq, xb, metric):
-    """Exhaustive top-10 of the queries, cached at `path` (rows = queries).
-    A cached file with fewer rows than queries is recomputed."""
     path = Path(path)
     if path.is_file():
         cached = read_bin(path, np.int32)
@@ -130,14 +82,11 @@ def query_truth(path, xq, xb, metric):
     return truth
 
 
-# ------------------------------------------------------------------------- search
-
-
 def _parallel(fn, starts):
     import faiss
 
     def work(s):
-        faiss.omp_set_num_threads(1)  # parallelism comes from the threads
+        faiss.omp_set_num_threads(1)
         return fn(s)
 
     with ThreadPoolExecutor(WORKERS) as ex:
@@ -145,7 +94,6 @@ def _parallel(fn, starts):
 
 
 def search_blocks(index, x, k, rows=None):
-    """index.search(x[rows], k) in parallel blocks -> (dist float32, ids int32)."""
     n = len(x) if rows is None else len(rows)
     dist, ids = np.empty((n, k), np.float32), np.empty((n, k), np.int32)
 
@@ -174,13 +122,7 @@ def exact_knn(xq, xb, k, metric):
     return np.take_along_axis(ids, order[:, :k], axis=1)
 
 
-# ------------------------------------------------------------- balanced k-means
-
-
 def _capped_rounds(points, cand, cost, free, assign):
-    """Round j: every unplaced point proposes its j-th nearest centroid and each
-    centroid keeps its closest proposers up to its free room. Returns the
-    points still unplaced."""
     pending = np.arange(len(points))
     for j in range(cand.shape[1]):
         if not len(pending):
@@ -198,9 +140,6 @@ def _capped_rounds(points, cand, cost, free, assign):
 
 
 def balanced_assign(xb, centroids, metric, cap):
-    """Assign every point to a centroid holding at most `cap` points.
-    Returns (assign, fraction in nearest centroid, nearest centroids, their
-    costs); costs ascend (L2 distance, or minus inner product)."""
     import faiss
 
     K, D = centroids.shape
@@ -213,7 +152,7 @@ def balanced_assign(xb, centroids, metric, cap):
     assign = np.full(len(xb), -1, np.int32)
     free = np.full(K, cap, np.int64)
     left = _capped_rounds(np.arange(len(xb)), cand, cost, free, assign)
-    while len(left):  # fall back to the nearest centroids with room
+    while len(left):
         room = np.flatnonzero(free > 0)
         flat = faiss.IndexFlat(D, metric)
         flat.add(centroids[room])
@@ -243,8 +182,6 @@ def centroid_means(xb, assign, old, spherical):
 def train_balanced(
     xb, K, metric, balance, refine, niter, seed, train_per_centroid, log
 ):
-    """faiss k-means, then `refine` rounds of capped assignment + centroid update.
-    Returns (centroids, assign, nearest centroids, costs, cap, in_nearest)."""
     import faiss
 
     N, D = xb.shape
@@ -271,14 +208,7 @@ def train_balanced(
     return centroids, assign, cand, cost, cap, in_nearest
 
 
-# --------------------------------------------------------------------------- fill
-
-
 def fill_rows(assign, cand, cost, K, M):
-    """K x M document ids: each cluster's members, then its free rows filled with
-    points assigned elsewhere that are closest to it, ranked by how much farther
-    the cluster is than the point's nearest centroid (points displaced by
-    balancing rank first). Returns (rows, members per cluster, rows filled)."""
     N = len(assign)
     sizes = np.bincount(assign, minlength=K)
     order = np.argsort(assign, kind="stable")
@@ -303,10 +233,6 @@ def fill_rows(assign, cand, cost, K, M):
 
 
 def top_up(rows, centroids, xb, metric, neighbours=8):
-    """Fill rows that fill_rows left empty (clusters few points rank among their
-    nearest centroids) with the points of the neighbouring clusters nearest to
-    the cluster's centroid. Empty rows are at the end of each cluster's row
-    list. Modifies `rows` in place; returns the number of rows filled."""
     import faiss
 
     K, M = rows.shape
@@ -321,9 +247,12 @@ def top_up(rows, centroids, xb, metric, neighbours=8):
     for c, nb in zip(todo, near):
         pool = rows[nb[(nb >= 0) & (nb != c)]].ravel()
         pool = np.setdiff1d(np.unique(pool[pool >= 0]), rows[c][rows[c] >= 0])
-        X = np.asarray(xb[pool])  # pool is sorted: sequential-ish reads
-        cost = (((X - centroids[c]) ** 2).sum(axis=1) if metric == faiss.METRIC_L2
-                else -(X @ centroids[c]))
+        X = np.asarray(xb[pool])
+        cost = (
+            ((X - centroids[c]) ** 2).sum(axis=1)
+            if metric == faiss.METRIC_L2
+            else -(X @ centroids[c])
+        )
         take = pool[np.argsort(cost, kind="stable")[: free[c]]]
         rows[c, M - free[c] : M - free[c] + len(take)] = take
         filled += len(take)
@@ -331,7 +260,6 @@ def top_up(rows, centroids, xb, metric, neighbours=8):
 
 
 def top_up_index(folder, xb):
-    """Top up a saved index folder in place; drops its now-stale encrypted state."""
     import faiss
 
     folder = Path(folder)
@@ -352,22 +280,16 @@ def top_up_index(folder, xb):
 
 
 def safe_scale(p, dim):
-    """Largest scale for nearest rounding on both sides whose scores cannot wrap
-    mod p (ComputeSafeScale in src/search/quantize.cpp; the earlier method)."""
     half_p, sqrt_d = p / 2.0, math.sqrt(dim)
     disc = sqrt_d * sqrt_d + 4.0 * (half_p - dim / 4.0)
     return max(1, math.floor((-sqrt_d + math.sqrt(disc)) / 2.0)) if disc > 0 else 1
 
 
 def quantize(x, scale):
-    """round(x * scale) as float32 (queries; nearest rounding). Integer inner
-    products stay exact in float32 (|score| < p/2, far below 2^24 for p < 2^24)."""
     return np.round(np.asarray(x, dtype=np.float32) * scale).astype(np.float32)
 
 
 def query_scale(p, dim):
-    """Query scale S_q (ComputeQueryScale): (S_q + sqrt(D)/2)(S_q + sqrt(D))
-    <= (p-1)/2, i.e. the database scale at radius 1."""
     half, rq = (p - 1) // 2, math.sqrt(dim) / 2
     rx = 2 * rq
     b = (rq + rx) / 2
@@ -376,25 +298,18 @@ def query_scale(p, dim):
 
 
 def database_scale(p, dim, radius=1.0):
-    """Database scale S_x (ComputeDatabaseScale): score-aware rounding keeps each
-    coordinate within 1 of S_x (x - c), so with max |x - c| <= radius scores stay
-    within (S_q + sqrt(D)/2)(S_x radius + sqrt(D)) <= (p-1)/2."""
     half, rq = (p - 1) // 2, math.sqrt(dim) / 2
     return max(1, math.floor((half / (query_scale(p, dim) + rq) - 2 * rq) / radius))
 
 
 def quantize_database(x, scale, center=None):
-    """Score-aware rounding of scale * (x - center) (QuantizeDatabaseVec): from
-    nearest rounding, flip single coordinates while that lowers
-    eta (e.u)^2 + |e|^2 (e = rounding error, u = x/|x|, eta = (D-1)T^2/(1-T^2)):
-    the error along x is what reaches the scores of x's near neighbours."""
     x = np.asarray(x, np.float32)
     D = x.shape[1]
-    eta = (D - 1) * ANISO_T ** 2 / (1 - ANISO_T ** 2)
+    eta = (D - 1) * ANISO_T**2 / (1 - ANISO_T**2)
     out = np.empty(x.shape, np.float32)
 
     def block(s):
-        xs = x[s:s + 16384].astype(np.float64)
+        xs = x[s : s + 16384].astype(np.float64)
         y = (xs - (0.0 if center is None else center.astype(np.float64))) * scale
         q = np.rint(y)
         e = q - y
@@ -413,21 +328,18 @@ def quantize_database(x, scale, center=None):
             e[r, c] += de[r, c]
             q[r, c] += de[r, c]
             par[r] += de[r, c] * u[r, c]
-        out[s:s + 16384] = q
+        out[s : s + 16384] = q
 
     _parallel(block, range(0, len(x), 16384))
     return out
 
 
 def database_center(xb, sample=200_000, iters=100, seed=0):
-    """(centre or None, radius): an approximate smallest enclosing ball of the
-    database (Badoiu-Clarkson on a sample), kept only when its radius over ALL
-    vectors beats the origin's by CENTRE_GAIN. Shifting every database vector by
-    the same c shifts all of a query's scores by q.c, so the ranking is unchanged
-    while the score range (hence the safe scale) improves."""
     N = len(xb)
     rng = np.random.default_rng(seed)
-    xs = np.asarray(xb[np.sort(rng.choice(N, min(N, sample), replace=False))], np.float32)
+    xs = np.asarray(
+        xb[np.sort(rng.choice(N, min(N, sample), replace=False))], np.float32
+    )
     c = xs.mean(0)
     for t in range(1, iters + 1):
         far = int(np.argmax(((xs - c) ** 2).sum(1)))
@@ -438,7 +350,7 @@ def database_center(xb, sample=200_000, iters=100, seed=0):
     lock = __import__("threading").Lock()
 
     def block(s):
-        xx = np.asarray(xb[s:s + CHUNK], np.float32)
+        xx = np.asarray(xb[s : s + CHUNK], np.float32)
         a = float(np.sqrt(((xx - c) ** 2).sum(1).max()))
         b = float(np.sqrt((xx * xx).sum(1).max()))
         with lock:
@@ -453,14 +365,13 @@ def database_center(xb, sample=200_000, iters=100, seed=0):
 
 
 class Quant:
-    """The client's quantization for one prime: queries rounded to nearest at
-    S_q, the database score-aware (optionally centred) at S_x. aware=False is
-    the earlier method (nearest rounding, one safe scale) for comparison."""
 
     def __init__(self, prime, dim, center=None, radius=1.0, aware=True):
         self.prime, self.center, self.radius, self.aware = prime, center, radius, aware
         if aware:
-            self.sq, self.sx = query_scale(prime, dim), database_scale(prime, dim, radius)
+            self.sq, self.sx = query_scale(prime, dim), database_scale(
+                prime, dim, radius
+            )
         else:
             self.sq = self.sx = safe_scale(prime, dim)
             self.center = None
@@ -469,14 +380,14 @@ class Quant:
         return quantize(x, self.sq)
 
     def database(self, x):
-        return (quantize_database(x, self.sx, self.center) if self.aware
-                else quantize(x, self.sx))
+        return (
+            quantize_database(x, self.sx, self.center)
+            if self.aware
+            else quantize(x, self.sx)
+        )
 
 
 def filled_ivf(xb, rows, centroids, metric, quant=None):
-    """faiss IVF whose lists are exactly the filled cluster rows (ids = doc ids).
-    With a Quant it stores the quantized database scored by inner product, the
-    way the client ranks decoded scores. Callers always pass the lists to search."""
     import faiss
     from faiss.contrib.ivf_tools import add_preassigned
 
@@ -488,11 +399,9 @@ def filled_ivf(xb, rows, centroids, metric, quant=None):
     flat = rows.ravel()
     keep = flat >= 0
     ids, lists = flat[keep], np.repeat(np.arange(K), M)[keep]
-    order = np.argsort(ids, kind="stable")  # read the corpus front to back
+    order = np.argsort(ids, kind="stable")
     for s in range(0, len(order), CHUNK):
         sel = order[s : s + CHUNK]
-        # Keep named references: add_preassigned rebinds `ids` to a raw pointer,
-        # so a temporary array would be freed before faiss reads it.
         labels = ids[sel].astype(np.int64)
         targets = lists[sel].astype(np.int64)
         vectors = np.ascontiguousarray(xb[labels])
@@ -503,8 +412,6 @@ def filled_ivf(xb, rows, centroids, metric, quant=None):
 
 
 def search_lists(index, xq, lists, exclude=None, block=64):
-    """Top-10 distinct ids from the given lists (a row may hold duplicates).
-    Query blocks run in threads (faiss releases the GIL)."""
     from faiss.contrib.ivf_tools import search_preassigned
 
     lists = np.ascontiguousarray(lists, dtype=np.int64)
@@ -512,23 +419,24 @@ def search_lists(index, xq, lists, exclude=None, block=64):
     out = np.full((len(xq), TOPK), -1, np.int64)
 
     def run(s):
-        _, ids = search_preassigned(index, np.ascontiguousarray(xq[s : s + block]),
-                                    4 * TOPK, lists[s : s + block])
+        _, ids = search_preassigned(
+            index,
+            np.ascontiguousarray(xq[s : s + block]),
+            4 * TOPK,
+            lists[s : s + block],
+        )
         for q, row in enumerate(ids, start=s):
             skip = -1 if exclude is None else exclude[q]
-            top = list(dict.fromkeys(int(i) for i in row if i >= 0 and i != skip))[:TOPK]
+            top = list(dict.fromkeys(int(i) for i in row if i >= 0 and i != skip))[
+                :TOPK
+            ]
             out[q, : len(top)] = top
 
     _parallel(run, range(0, len(xq), block))
     return out
 
 
-# ---------------------------------------------------------------------- placement
-
-
 def cooccurrence(cand, K):
-    """CSR graph over clusters: w(i, j) = rows of `cand` that hold both.
-    (Weighting pairs by rank gave the same recall on DEEP1B-1M, and was slower.)"""
     iu, ju = np.triu_indices(cand.shape[1], 1)
     a, b = cand[:, iu].astype(np.int64).ravel(), cand[:, ju].astype(np.int64).ravel()
     keys, w = np.unique(np.minimum(a, b) * K + np.maximum(a, b), return_counts=True)
@@ -539,17 +447,11 @@ def cooccurrence(cand, K):
 
 
 def chunk_layout(K, C):
-    """(B, C') for a requested chunk count: B = ceil(K/C) clusters per chunk and
-    C' = ceil(K/B) chunks (the last one may be short); C' == C for C*C <= K+C."""
     B = math.ceil(K / C)
     return B, math.ceil(K / B)
 
 
 def colour_buckets(graph, K, C, seed, passes=30):
-    """Buckets (colours) that rarely hold two clusters probed together: greedy
-    colouring, then moves/swaps that lower the shared weight. Buckets 0..C-2
-    hold B = ceil(K/C) clusters, the last one the rest (C must satisfy
-    chunk_layout). Returns (colour per cluster, weight left inside buckets)."""
     indptr, nbr, w = graph
     B, C_eff = chunk_layout(K, C)
     if C_eff != C:
@@ -558,7 +460,7 @@ def colour_buckets(graph, K, C, seed, passes=30):
     cap[-1] = K - (C - 1) * B
     colour = np.full(K, -1, np.int64)
     size = np.zeros(C, np.int64)
-    cost = np.zeros((K, C))  # cost[i, c]: weight between i and clusters coloured c
+    cost = np.zeros((K, C))
     degree = np.bincount(
         np.repeat(np.arange(K), np.diff(indptr)), weights=w, minlength=K
     )
@@ -588,7 +490,7 @@ def colour_buckets(graph, K, C, seed, passes=30):
                 move(i, a, b)
                 changed += 1
                 continue
-            mem = np.flatnonzero(colour == b)  # swap i with a member of b
+            mem = np.flatnonzero(colour == b)
             s, e = indptr[i], indptr[i + 1]
             wi[nbr[s:e]] = w[s:e]
             delta = gain + cost[mem, a] - cost[mem, b] - 2 * wi[mem]
@@ -605,7 +507,6 @@ def colour_buckets(graph, K, C, seed, passes=30):
 
 
 def place_clusters(quantizer, xb, C, seed):
-    """Colour the quantizer's K clusters into C equal chunks."""
     K = quantizer.ntotal
     n = min(PSEUDO_QUERIES, max(1000, MAX_PAIRS // max(1, C * (C - 1) // 2)))
     rng = np.random.default_rng(seed)
@@ -615,7 +516,6 @@ def place_clusters(quantizer, xb, C, seed):
 
 
 def nearest_per_bucket(order, colour, C):
-    """order: clusters by distance per query -> nearest cluster of each bucket."""
     out = np.full((len(order), C), -1, np.int64)
     for q, row in enumerate(order):
         _, first = np.unique(colour[row], return_index=True)
@@ -623,12 +523,7 @@ def nearest_per_bucket(order, colour, C):
     return out
 
 
-# ------------------------------------------------------------------------- router
-
-
 def sub_centroids(xb, rows, R, seed):
-    """int8 codes (K, R, D) and per-cluster scales (K,) of R k-means
-    sub-centroids per cluster (from up to ROUTER_SAMPLE distinct members)."""
     import faiss
 
     K, D = len(rows), xb.shape[1]
@@ -642,8 +537,15 @@ def sub_centroids(xb, rows, R, seed):
         if len(x) <= R:
             reps[k] = x[np.arange(R) % len(x)]
             continue
-        km = faiss.Kmeans(D, R, niter=ROUTER_ITERS, seed=seed + k, verbose=False,
-                          min_points_per_centroid=1, max_points_per_centroid=10**6)
+        km = faiss.Kmeans(
+            D,
+            R,
+            niter=ROUTER_ITERS,
+            seed=seed + k,
+            verbose=False,
+            min_points_per_centroid=1,
+            max_points_per_centroid=10**6,
+        )
         km.train(x)
         reps[k] = km.centroids
     scales = (np.abs(reps).max(axis=(1, 2)) / 127.0).astype(np.float32)
@@ -653,12 +555,10 @@ def sub_centroids(xb, rows, R, seed):
 
 
 class Router:
-    """Cluster scores exactly as the client computes them (src/search/client.cpp:
-    float64 sums of float query x int8 code, times the cluster's scale):
-    higher is better; with R = 0 the nearest centroid wins."""
 
-    def __init__(self, centroids, metric_name, codes=None, scales=None,
-                 shrink=ROUTER_SHRINK):
+    def __init__(
+        self, centroids, metric_name, codes=None, scales=None, shrink=ROUTER_SHRINK
+    ):
         self.l2 = metric_name == "l2"
         self.c = np.asarray(centroids, dtype=np.float32).astype(np.float64)
         self.R = 0 if codes is None else codes.shape[1]
@@ -668,27 +568,36 @@ class Router:
             K, R, D = codes.shape
             self.codes, self.scales = codes, np.asarray(scales, np.float32)
             self.codes_flat = codes.reshape(K * R, D).astype(np.float64)
-            sq = (codes.astype(np.int64) ** 2).sum(-1).astype(np.float64)   # (K, R)
+            sq = (codes.astype(np.int64) ** 2).sum(-1).astype(np.float64)
             self.u_norm = self.scales.astype(np.float64)[:, None] ** 2 * sq
 
     @classmethod
     def from_folder(cls, folder, metric_name, centroids):
         folder = Path(folder)
-        layout = dict(l.split() for l in (folder / "index.txt").read_text().splitlines())
+        layout = dict(
+            l.split() for l in (folder / "index.txt").read_text().splitlines()
+        )
         R = int(layout.get("router_reps", 0))
         if not R:
             return cls(centroids, metric_name)
         codes = np.array(read_bin(folder / "subcentroids.i8bin", np.int8))
-        scales = np.array(read_bin(folder / "subcentroid_scales.fbin", np.float32))[:, 0]
-        return cls(centroids, metric_name, codes.reshape(len(centroids), R, -1), scales,
-                   float(layout["router_shrink"]))
+        scales = np.array(read_bin(folder / "subcentroid_scales.fbin", np.float32))[
+            :, 0
+        ]
+        return cls(
+            centroids,
+            metric_name,
+            codes.reshape(len(centroids), R, -1),
+            scales,
+            float(layout["router_shrink"]),
+        )
 
     def scores(self, x, block=512):
         x = np.asarray(x, dtype=np.float32)
         K = len(self.c)
         out = np.empty((len(x), K), np.float64)
         for s in range(0, len(x), block):
-            xs = x[s:s + block].astype(np.float64)
+            xs = x[s : s + block].astype(np.float64)
             sc = xs @ self.c.T
             if self.l2:
                 sc = 2 * sc - self.c_norm
@@ -698,32 +607,29 @@ class Router:
                 if self.l2:
                     su = 2 * su - self.u_norm[None]
                 sc = (1 - self.shrink) * su.max(2) + self.shrink * sc
-            out[s:s + block] = sc
+            out[s : s + block] = sc
         return out
 
     def save(self, folder, perm):
-        """Router files for clusters renumbered by perm (none for R = 0)."""
         for f in ("subcentroids.i8bin", "subcentroid_scales.fbin"):
             (Path(folder) / f).unlink(missing_ok=True)
         if self.R:
             K, R, D = self.codes.shape
-            write_bin(Path(folder) / "subcentroids.i8bin",
-                      self.codes[perm].reshape(K * R, D))
-            write_bin(Path(folder) / "subcentroid_scales.fbin", self.scales[perm][:, None])
+            write_bin(
+                Path(folder) / "subcentroids.i8bin", self.codes[perm].reshape(K * R, D)
+            )
+            write_bin(
+                Path(folder) / "subcentroid_scales.fbin", self.scales[perm][:, None]
+            )
 
 
 def best_per_bucket(scores, colour, C):
-    """Highest-scoring cluster of each bucket per query (nearest_per_bucket
-    for router scores)."""
     out = np.full((len(scores), C), -1, np.int64)
     for b in range(C):
         members = np.flatnonzero(colour == b)
         if len(members):
             out[:, b] = members[np.argmax(scores[:, members], axis=1)]
     return out
-
-
-# -------------------------------------------------------------------------- build
 
 
 def num_clusters(N, factor=1.0):
@@ -750,9 +656,6 @@ def build(
     tune=None,
     router_reps=ROUTER_REPS,
 ):
-    """Cluster, fill, place and save one dataset's IVF index; returns its folder.
-    `tune` = (queries, exhaustive top-10) chooses the chunk count; without it,
-    held-out database vectors do (fine when queries resemble the database)."""
     import faiss
 
     def log(msg):
@@ -788,18 +691,40 @@ def build(
         "stored_rows_per_point": round(K * M / N, 4),
         "cluster_s": round(time.time() - t0, 1),
     }
-    return place_and_save(name, xb, xq, qrels, rows, centroids, metric_name,
-                          out_root, build_meta, target, chunks, seed, truth, prime,
-                          tune, log, router_reps=router_reps)
+    return place_and_save(
+        name,
+        xb,
+        xq,
+        qrels,
+        rows,
+        centroids,
+        metric_name,
+        out_root,
+        build_meta,
+        target,
+        chunks,
+        seed,
+        truth,
+        prime,
+        tune,
+        log,
+        router_reps=router_reps,
+    )
 
 
-def replace(folder, xb, xq, qrels, target=0.9, chunks=None, truth=None,
-            prime=65537, tune=None, keep_source=False, router_reps=ROUTER_REPS):
-    """Choose the chunk count and placement again for a saved index, reusing its
-    clusters (no re-clustering) and its router (built with router_reps
-    sub-centroids when the folder has none and router_reps > 0). The new index
-    replaces `folder`, unless it is for a different prime or keep_source is set
-    (then both are kept)."""
+def replace(
+    folder,
+    xb,
+    xq,
+    qrels,
+    target=0.9,
+    chunks=None,
+    truth=None,
+    prime=65537,
+    tune=None,
+    keep_source=False,
+    router_reps=ROUTER_REPS,
+):
     folder = Path(folder)
     meta = json.loads((folder / "meta.json").read_text())
     name = meta["dataset"]
@@ -809,28 +734,72 @@ def replace(folder, xb, xq, qrels, target=0.9, chunks=None, truth=None,
 
     rows = np.array(read_bin(folder / "clusters.ibin", np.int32))
     centroids = np.array(read_bin(folder / "centroids.fbin", np.float32))
-    keep = ("dataset", "balance", "refine", "k_factor", "seed", "in_nearest",
-            "members", "rows_filled", "rows_topped_up", "rows_empty",
-            "stored_rows_per_point", "cluster_s")
+    keep = (
+        "dataset",
+        "balance",
+        "refine",
+        "k_factor",
+        "seed",
+        "in_nearest",
+        "members",
+        "rows_filled",
+        "rows_topped_up",
+        "rows_empty",
+        "stored_rows_per_point",
+        "cluster_s",
+    )
     build_meta = {k: meta[k] for k in keep if k in meta}
     log(f"re-placing {folder.name} ({len(rows)} clusters x {rows.shape[1]} rows)")
     router = Router.from_folder(folder, meta["metric"], centroids)
-    new = place_and_save(name, xb, xq, qrels, rows, centroids, meta["metric"],
-                         folder.parent, build_meta, target, chunks,
-                         meta.get("seed", 42), truth, prime, tune, log,
-                         router=router if router.R else None, router_reps=router_reps)
-    if (new.resolve() != folder.resolve() and not keep_source
-            and meta.get("prime", DEFAULT_PRIME) == prime):
+    new = place_and_save(
+        name,
+        xb,
+        xq,
+        qrels,
+        rows,
+        centroids,
+        meta["metric"],
+        folder.parent,
+        build_meta,
+        target,
+        chunks,
+        meta.get("seed", 42),
+        truth,
+        prime,
+        tune,
+        log,
+        router=router if router.R else None,
+        router_reps=router_reps,
+    )
+    if (
+        new.resolve() != folder.resolve()
+        and not keep_source
+        and meta.get("prime", DEFAULT_PRIME) == prime
+    ):
         shutil.rmtree(folder)
     return new
 
 
-def place_and_save(name, xb, xq, qrels, rows, centroids, metric_name, out_root,
-                   build_meta, target, chunks, seed, truth, prime, tune, log,
-                   router=None, router_reps=ROUTER_REPS):
-    """Choose C (the fewest chunks reaching `target` with client quantization
-    and routing), place clusters into chunks, measure the real queries and save
-    the index. `router` (in the order of `rows`) is built when not given."""
+def place_and_save(
+    name,
+    xb,
+    xq,
+    qrels,
+    rows,
+    centroids,
+    metric_name,
+    out_root,
+    build_meta,
+    target,
+    chunks,
+    seed,
+    truth,
+    prime,
+    tune,
+    log,
+    router=None,
+    router_reps=ROUTER_REPS,
+):
     import faiss
 
     t0 = time.time()
@@ -839,21 +808,27 @@ def place_and_save(name, xb, xq, qrels, rows, centroids, metric_name, out_root,
     K, M = rows.shape
     center, radius = database_center(xb)
     quant = Quant(prime, D, center, radius)
-    log(f"quantization: query S={quant.sq}, database S={quant.sx} (score-aware"
-        + (f", centred, radius {radius:.3f})" if center is not None else ")"))
+    log(
+        f"quantization: query S={quant.sq}, database S={quant.sx} (score-aware"
+        + (f", centred, radius {radius:.3f})" if center is not None else ")")
+    )
     index, quantizer = filled_ivf(xb, rows, centroids, metric, quant)
     if router is None:
         if router_reps:
             t = time.time()
-            router = Router(centroids, metric_name, *sub_centroids(xb, rows, router_reps, seed))
-            log(f"router: {router_reps} sub-centroids per cluster ({time.time() - t:.0f}s)")
+            router = Router(
+                centroids, metric_name, *sub_centroids(xb, rows, router_reps, seed)
+            )
+            log(
+                f"router: {router_reps} sub-centroids per cluster ({time.time() - t:.0f}s)"
+            )
         else:
             router = Router(centroids, metric_name)
 
-    if tune is not None:  # dedicated tuning queries (e.g. MS MARCO train)
+    if tune is not None:
         xv, truth_v = np.ascontiguousarray(tune[0]), tune[1]
         exclude, selection = None, f"tuning queries (n={len(xv)})"
-    else:  # held-out database vectors; self excluded from truth and results
+    else:
         rng = np.random.default_rng(seed + 1)
         exclude = np.sort(rng.choice(N, min(N, VALIDATION), replace=False))
         xv = np.ascontiguousarray(xb[exclude])
@@ -870,23 +845,29 @@ def place_and_save(name, xb, xq, qrels, rows, centroids, metric_name, out_root,
         if C not in tried:
             colours[C] = place_clusters(quantizer, xb, C, seed)
             lists_v = best_per_bucket(scores_v, colours[C], C)
-            tried[C] = recall_exact(search_lists(index, xv_q, lists_v, exclude), truth_v)
-            log(f"C={C}: {chunk_layout(K, C)[0]} clusters/chunk, "
-                f"selection recall {tried[C]:.3f}")
+            tried[C] = recall_exact(
+                search_lists(index, xv_q, lists_v, exclude), truth_v
+            )
+            log(
+                f"C={C}: {chunk_layout(K, C)[0]} clusters/chunk, "
+                f"selection recall {tried[C]:.3f}"
+            )
         return tried[C]
 
-    # Fewest chunks: B = ceil(K/C) clusters of D columns may not exceed MAX_WIDTH.
-    c_min = next(c for c in range(1, K + 1)
-                 if chunk_layout(K, c)[0] * D <= MAX_WIDTH and chunk_layout(K, c)[1] == c)
+    c_min = next(
+        c
+        for c in range(1, K + 1)
+        if chunk_layout(K, c)[0] * D <= MAX_WIDTH and chunk_layout(K, c)[1] == c
+    )
     if chunks:
         C = chunk_layout(K, chunks)[1]
         if chunk_layout(K, C)[0] * D > MAX_WIDTH:
-            raise SystemExit(f"{name}: {chunks} chunks give chunks over {MAX_WIDTH} columns")
+            raise SystemExit(
+                f"{name}: {chunks} chunks give chunks over {MAX_WIDTH} columns"
+            )
         evaluate(C)
     else:
-        # Geometric search for a passing C, then bisection on the integers below it
-        # (chunk counts that do not tile K are mapped to ones that do).
-        def tiling_counts(a, b):  # chunk counts in (a, b) that tile K
+        def tiling_counts(a, b):
             return sorted({chunk_layout(K, c)[1] for c in range(a + 1, b)} - {a, b})
 
         lo, C = None, c_min
@@ -894,10 +875,12 @@ def place_and_save(name, xb, xq, qrels, rows, centroids, metric_name, out_root,
             lo = C
             if C >= K:
                 raise SystemExit(f"{name}: no chunk count reaches recall {target}")
-            C = (tiling_counts(C, min(K, max(C + 1, math.ceil(C * 1.25))) + 1) or [K])[-1]
+            C = (tiling_counts(C, min(K, max(C + 1, math.ceil(C * 1.25))) + 1) or [K])[
+                -1
+            ]
         hi = C
         between = tiling_counts(lo, hi) if lo is not None else []
-        while between:  # bisection: recall grows with C
+        while between:
             mid = between[len(between) // 2]
             if evaluate(mid) >= target:
                 hi, between = mid, [c for c in between if c < mid]
@@ -906,7 +889,6 @@ def place_and_save(name, xb, xq, qrels, rows, centroids, metric_name, out_root,
         C = hi
     colour = colours[C]
 
-    # Real queries, for the record: quantized (what the client gets) and float.
     lists_q = best_per_bucket(router.scores(xq), colour, C)
     ids = search_lists(index, quant.queries(xq), lists_q)
     if truth is None:
@@ -922,15 +904,14 @@ def place_and_save(name, xb, xq, qrels, rows, centroids, metric_name, out_root,
         f"qrels recall {rq:.3f}, MRR@10 {mq:.3f}"
     )
 
-    # Renumber clusters so chunk c holds clusters c*B .. c*B+B-1, then save.
     perm = np.argsort(colour, kind="stable")
     B = chunk_layout(K, C)[0]
     assert (colour[perm] == np.arange(K) // B).all()
     folder = Path(out_root) / f"K={K}.C={C}.bal={build_meta.get('balance')}"
-    if prime != DEFAULT_PRIME:   # one index per prime: C depends on the quantization
+    if prime != DEFAULT_PRIME:
         folder = folder.with_name(f"{folder.name}.p={prime}")
     folder.mkdir(parents=True, exist_ok=True)
-    for stale in folder.glob("impress_state.bin*"):  # placement changed
+    for stale in folder.glob("impress_state.bin*"):
         stale.unlink()
     write_bin(folder / "clusters.ibin", rows[perm])
     write_bin(folder / "centroids.fbin", centroids[perm].astype(np.float32))
@@ -956,7 +937,7 @@ def place_and_save(name, xb, xq, qrels, rows, centroids, metric_name, out_root,
         **layout,
         "target_recall": target,
         "selection": selection,
-        "chunks_fixed": chunks is not None,   # --chunks (a sweep point), not chosen
+        "chunks_fixed": chunks is not None,
         "selection_recall": {str(c): round(r, 4) for c, r in tried.items()},
         "prime": prime,
         "rounding": "score-aware",
@@ -975,14 +956,10 @@ def place_and_save(name, xb, xq, qrels, rows, centroids, metric_name, out_root,
     return folder
 
 
-# ------------------------------------------------------------------- quality
-
 _POPCOUNT = np.array([bin(m).count("1") for m in range(1 << TOPK)], np.int64)
 
 
 def truth_masks(rows, truth):
-    """(Q, K) uint16: bit j of [q, k] is set when cluster k stores truth[q, j]
-    (filled rows may replicate a document in several clusters)."""
     K, M = rows.shape
     flat = rows.ravel()
     keep = np.flatnonzero(flat >= 0)
@@ -993,15 +970,11 @@ def truth_masks(rows, truth):
     masks = np.zeros((len(truth), K), np.uint16)
     for f in range(len(t)):
         q, j = divmod(f, TOPK)
-        masks[q, clusters[lo[f]:hi[f]]] |= np.uint16(1 << j)
+        masks[q, clusters[lo[f] : hi[f]]] |= np.uint16(1 << j)
     return masks
 
 
 def bin_oracle(masks, colour, fallback):
-    """Per query, one cluster per bin whose stored rows hold the most of its
-    exhaustive top-10 (a ceiling for any router on this placement; replicas
-    count once). Exact: a DP over the 2^10 sets of covered neighbours, bin by
-    bin. Bins with no top-10 neighbour keep the fallback's cluster."""
     out = np.array(fallback, np.int64, copy=True)
     n = 1 << TOPK
     for q in range(len(masks)):
@@ -1014,7 +987,7 @@ def bin_oracle(masks, colour, fallback):
         for b, choices in opts.items():
             src, new = np.flatnonzero(reach), reach.copy()
             par_s, par_c = np.full(n, -1, np.int64), np.full(n, -1, np.int64)
-            for m, k in choices.items():   # one cluster per bin: all from src
+            for m, k in choices.items():
                 dst = src | m
                 fresh = ~new[dst]
                 new[dst[fresh]] = True
@@ -1030,22 +1003,6 @@ def bin_oracle(masks, colour, fallback):
 
 
 def quality_sweep(folder, xb, xq, truth, qrels, chunk_counts, primes, log, seed=42):
-    """Recall@10 (vs the exhaustive top-10) and MRR@10 (vs qrels) of the
-    evaluation queries for a saved index's clusters, per chunk count C:
-      exhaustive   the exhaustive top-10 itself (MRR ceiling)
-      top-C        float, the C best clusters by router score (no chunks)
-      placed       float, the best cluster of each chunk of a 1-copy placement,
-                   by the index's router (sub-centroids when it has them)
-      placed centroid   the same, routed by the centroids alone
-      oracle       float, the same placement with each chunk's cluster chosen
-                   from the exhaustive top-10 (bin_oracle): the routing ceiling
-      random       float, the index's router with clusters assigned to chunks
-                   at random (same chunk sizes): the placement ablation
-      p=<prime>    placed, quantized for that prime as the client does (score-aware
-                   database rounding, centred when that helps; equal to what the
-                   encrypted search returns)
-      p=<prime> nearest   the same with the earlier nearest rounding at one scale
-    Returns rows {"C", "stage", "recall_exact", "mrr_at10"}."""
     import faiss
 
     meta = json.loads((Path(folder) / "meta.json").read_text())
@@ -1056,41 +1013,67 @@ def quality_sweep(folder, xb, xq, truth, qrels, chunk_counts, primes, log, seed=
     _, mrr = qrels_metrics(truth, qrels)
     out = [{"C": "", "stage": "exhaustive", "recall_exact": 1.0, "mrr_at10": mrr}]
     float_index, quantizer = filled_ivf(xb, rows, centroids, metric)
-    router = Router.from_folder(folder, meta["metric"], centroids)   # as the client
+    router = Router.from_folder(folder, meta["metric"], centroids)
     scores = router.scores(xq)
-    centroid_scores = Router(centroids, meta["metric"]).scores(xq) if router.R else scores
+    centroid_scores = (
+        Router(centroids, meta["metric"]).scores(xq) if router.R else scores
+    )
     masks = truth_masks(rows, truth)
-    order = np.argsort(-scores, axis=1, kind="stable")[:, :max(chunk_counts)]
+    order = np.argsort(-scores, axis=1, kind="stable")[:, : max(chunk_counts)]
     lists, colours = {}, {}
     for C in chunk_counts:
         ids = search_lists(float_index, xq, order[:, :C])
-        out.append({"C": C, "stage": "top-C", "recall_exact": recall_exact(ids, truth),
-                    "mrr_at10": qrels_metrics(ids, qrels)[1]})
+        out.append(
+            {
+                "C": C,
+                "stage": "top-C",
+                "recall_exact": recall_exact(ids, truth),
+                "mrr_at10": qrels_metrics(ids, qrels)[1],
+            }
+        )
         colours[C] = place_clusters(quantizer, xb, C, seed)
         lists[C] = best_per_bucket(scores, colours[C], C)
-        perm = np.random.default_rng(seed + C).permutation(K)   # random placement
+        perm = np.random.default_rng(seed + C).permutation(K)
         random_colour = np.empty(K, np.int64)
         random_colour[perm] = np.arange(K) // chunk_layout(K, C)[0]
         for stage, probe in (
-                ("placed", lists[C]),
-                ("placed centroid", best_per_bucket(centroid_scores, colours[C], C)),
-                ("oracle", bin_oracle(masks, colours[C], lists[C])),
-                ("random", best_per_bucket(scores, random_colour, C))):
+            ("placed", lists[C]),
+            ("placed centroid", best_per_bucket(centroid_scores, colours[C], C)),
+            ("oracle", bin_oracle(masks, colours[C], lists[C])),
+            ("random", best_per_bucket(scores, random_colour, C)),
+        ):
             ids = search_lists(float_index, xq, probe)
-            out.append({"C": C, "stage": stage, "recall_exact": recall_exact(ids, truth),
-                        "mrr_at10": qrels_metrics(ids, qrels)[1]})
-        log(f"C={C}: " + ", ".join(f"{r['stage']} {r['recall_exact']:.3f}" for r in out[-5:]))
+            out.append(
+                {
+                    "C": C,
+                    "stage": stage,
+                    "recall_exact": recall_exact(ids, truth),
+                    "mrr_at10": qrels_metrics(ids, qrels)[1],
+                }
+            )
+        log(
+            f"C={C}: "
+            + ", ".join(f"{r['stage']} {r['recall_exact']:.3f}" for r in out[-5:])
+        )
     del float_index
     center, radius = database_center(xb)
     for prime in primes:
-        for quant, stage in ((Quant(prime, D, center, radius), f"p={prime}"),
-                             (Quant(prime, D, aware=False), f"p={prime} nearest")):
+        for quant, stage in (
+            (Quant(prime, D, center, radius), f"p={prime}"),
+            (Quant(prime, D, aware=False), f"p={prime} nearest"),
+        ):
             index, _ = filled_ivf(xb, rows, centroids, metric, quant)
             xq_q = quant.queries(xq)
             for C in chunk_counts:
                 ids = search_lists(index, xq_q, lists[C])
-                out.append({"C": C, "stage": stage, "recall_exact": recall_exact(ids, truth),
-                            "mrr_at10": qrels_metrics(ids, qrels)[1]})
+                out.append(
+                    {
+                        "C": C,
+                        "stage": stage,
+                        "recall_exact": recall_exact(ids, truth),
+                        "mrr_at10": qrels_metrics(ids, qrels)[1],
+                    }
+                )
                 log(f"C={C}: {stage} {out[-1]['recall_exact']:.3f}")
             del index
     return out

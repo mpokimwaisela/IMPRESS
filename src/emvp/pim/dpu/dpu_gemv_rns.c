@@ -18,11 +18,6 @@ BARRIER_INIT(global_barrier, NR_TASKLETS);
 #define RNS_SEQREAD_BATCH_BYTES (RNS_SEQREAD_ROWS * RNS_SEQREAD_BATCH_COLS)
 #define RNS_SEQREAD_CACHE_COLS (SEQREAD_CACHE_SIZE / RNS_SEQREAD_ROWS)
 #define RNS_SEQREAD_CACHE_BATCHES (RNS_SEQREAD_CACHE_COLS / RNS_SEQREAD_BATCH_COLS)
-/* Moduli fit in uint8_t, so residues can reach 254 (modulo 255).
- * The u24 reducer requires the entire dot product to fit in 24 bits:
- * floor((2^24 - 1) / 254^2) = 260 columns. The old 268-column cutoff
- * only covered residues up to 250, as used by the prime-only basis.
- */
 #define RNS_MAX_RESIDUE (UINT8_MAX - 1u)
 #define RNS_U24_REDUCTION_MAX_COLS \
   (0xFFFFFFu / (RNS_MAX_RESIDUE * RNS_MAX_RESIDUE))
@@ -171,16 +166,6 @@ int main(void)
   const uint32_t row_groups_per_block = max_rows >> RNS_SEQREAD_ROWS_LOG2;
   const uint32_t row_group_stride_bytes = n_size_pad << RNS_SEQREAD_ROWS_LOG2;
 
-  /* MRAM layout:
-   * A: [nr_residues][nr_blocks][row_group][n_size_pad][8] (uint8_t)
-   * B: [nr_residues][nr_blocks][n_size_pad]               (uint8_t)
-   * C: [nr_residues][nr_blocks][max_rows]                 (uint8_t)
-   * meta: [nr_residues] rns_modulus_info_t, 8-byte aligned
-   *
-   * The hot loop walks A through a seqread cache in 32-byte
-   * [4 columns][8 rows] batches. It stops at n_size, so any host padding is
-   * present only to satisfy MRAM/seqread alignment, not to add arithmetic.
-   */
   const uint32_t matrix_block_bytes =
       row_groups_per_block * row_group_stride_bytes;
   const uint32_t matrix_plane_bytes = nr_blocks * matrix_block_bytes;
@@ -268,7 +253,6 @@ int main(void)
           const uint32_t packed_b = *((const uint32_t *)(const void *)b_ptr);
           DPU_ACCUMULATE_U8X8_BATCH4_SEQREAD_SUMS(
               sum0, sum1, sum2, sum3, sum4, sum5, sum6, sum7, a_ptr,
-              /* mul_*_ul reads only byte 0 of the scalar: no masking */
               packed_b, packed_b >> 8, packed_b >> 16, packed_b >> 24);
           b_ptr += RNS_SEQREAD_BATCH_COLS;
           a_ptr += RNS_SEQREAD_BATCH_BYTES;

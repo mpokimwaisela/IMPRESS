@@ -10,9 +10,6 @@
 #include <sys/random.h>
 #endif
 
-// Two generators per thread, never shared: `fresh` is seeded once from the OS
-// and only ever advanced, so key-derived reseeding cannot make query
-// randomness repeat; `keyed` is reseeded for every secret or test stream.
 static thread_local AES_Random fresh;
 static thread_local bool fresh_seeded = false;
 static thread_local AES_Random keyed;
@@ -67,7 +64,6 @@ static void fill(AES_Random& gen, uint32_t* data, uint32_t length) {
     }
 }
 
-// keyed <- AES-CTR under the subkey AES_key(tweak || "EMVPTDM\0").
 static void reseed_keyed(const uint8_t key[16], uint64_t tweak) {
     AES_Random prf;
     prf.reseed(key);

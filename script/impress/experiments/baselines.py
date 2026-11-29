@@ -1,26 +1,3 @@
-"""Compass (OSDI'25) and its HE-cluster baseline on IMPRESS datasets
-(prepared by `impress.py prepare compass`; binaries from `make compass`).
-
-  compass     accuracy: test_compass_accuracy (same results as the oblivious
-              protocol, access pattern leaked for speed) on all test queries;
-              latency, bytes and round trips: test_compass_ring (Ring ORAM)
-              on --latency-queries queries, per network. --compass-ef sweeps
-              the HNSW beam width ef_search (Compass's ef_spec / ef_neighbor
-              stay at the preset); default: the preset's ef_search only.
-  he-cluster  accuracy: kmeans_cluster's plaintext top-10 (BFV is exact);
-              latency, bytes, round trips: test_cluster_search on subsets of
-              --he-subsets clusters, fitted linearly in the cluster count and
-              extrapolated to all clusters (as Compass did for MS MARCO).
-              Measured on --he-network only (fast); other networks are
-              computed from it: HE-cluster spends seconds to minutes per
-              query in one round trip, so its latency is compute + rounds x
-              RTT + bytes / bandwidth (estimated = 2 in results.csv).
-Latency is measured under Compass's networks, emulated like Compass does (tc
-netem on loopback, needs sudo): fast = 0.5 ms + 3 Gb/s and slow = 40 ms +
-400 Mb/s per direction; `none` = plain loopback. Recall@10 is against the
-exhaustive top-10 (datasets/<name>/truth_top10.ibin), MRR@10 against qrels.
-Writes results.csv; plot with `impress.py plot quality-latency`.
-"""
 import csv
 import json
 import subprocess
@@ -38,7 +15,7 @@ from ..ivf_index import qrels_metrics, recall_exact, read_bin
 FIELDS = ["system", "dataset", "network", "queries", "recall_exact", "mrr_at10",
           "latency_ms", "full_latency_ms", "bytes", "rounds", "estimated", "clusters",
           "ef_search", "ef_spec", "ef_neighbor", "pq_m"]
-NET_MODEL = {"fast": (1.0, 3e9), "slow": (80.0, 400e6), "none": (0.0, None)}  # RTT ms, bit/s
+NET_MODEL = {"fast": (1.0, 3e9), "slow": (80.0, 400e6), "none": (0.0, None)}
 PORT = 8123
 
 
@@ -65,7 +42,6 @@ def add_arguments(p):
 
 
 def _pair(binary, name, args, log, env=None):
-    """Run a Compass server (r=1) and client (r=2) and wait for both."""
     env = env or compass.env(name)
     with open(log, "a") as f:
         cmd = [str(compass.tool(binary)), f"d={compass.key(name)}", f"p={PORT}", *args]
@@ -76,7 +52,6 @@ def _pair(binary, name, args, log, env=None):
         time.sleep(2)
         client = subprocess.Popen(cmd + ["r=2"], cwd=compass.BIN, env=env, stdout=f,
                                   stderr=subprocess.STDOUT)
-        # A crashed server leaves the client spinning on a closed socket: stop it.
         while client.poll() is None:
             if server.poll() not in (None, 0):
                 client.kill()
@@ -104,10 +79,6 @@ def _quality(name, ids):
 
 
 def _comm(path, queries):
-    """(bytes, round trips) per query from a Compass f_comm file. Compass's
-    NetIO counts a "round" each time the client switches between sending and
-    receiving, so one request + reply counts 2: halve it into round trips
-    (HE-cluster's single exchange reads 2 -> 1)."""
     total, switches = open(path).read().split()
     return int(total) / queries, int(switches) / 2 / queries
 
@@ -166,10 +137,10 @@ def run_he_cluster(name, nets, args, rec, rows):
     n = args.latency_queries
     net0 = args.he_network
     subsets = [total_nc] if args.he_full else [int(s) for s in args.he_subsets.split(",")]
-    if args.he_points:   # reuse an earlier measurement
+    if args.he_points:
         points = json.loads((Path(args.he_points) / f"he_{name}_{net0}_points.json").read_text())
     else:
-        points = []   # (clusters, latency ms, bytes, rounds)
+        points = []
         for nc in subsets:
             sub = {k: {**cfg[k], "nc": min(nc, total_nc)}}
             sub_path = rec.path(f"he_{name}_nc{nc}.json")
@@ -180,13 +151,12 @@ def run_he_cluster(name, nets, args, rec, rows):
                 _pair("test_cluster_search", name, [f"n={n}", f"f_latency={lat}", f"f_comm={com}"],
                       rec.path("logs", f"he_{name}_{net0}_nc{nc}.log"), env)
             b, r = _comm(com, n)
-            # test_cluster_search writes one value: the time of all n queries.
             ms = float(_read_vecs(lat, np.float32).sum()) * 1e3 / n
             points.append((min(nc, total_nc), ms, b, r))
     rec.path(f"he_{name}_{net0}_points.json").write_text(json.dumps(points))
     if args.he_full:
         _, ms, b, r = points[0]
-    else:   # linear in the cluster count: server work and upload grow with it
+    else:
         xs = np.array([p[0] for p in points], dtype=float)
         ms = float(np.polyval(np.polyfit(xs, [p[1] for p in points], 1), total_nc))
         b = float(np.polyval(np.polyfit(xs, [p[2] for p in points], 1), total_nc))
@@ -200,7 +170,6 @@ def run_he_cluster(name, nets, args, rec, rows):
 
 
 def _network_ms(net, b, r):
-    """Round trips and transfer time of `b` bytes on a Compass network."""
     rtt, bw = NET_MODEL[net]
     return r * rtt + (b * 8 / bw * 1e3 if bw else 0.0)
 

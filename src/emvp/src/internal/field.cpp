@@ -114,4 +114,4 @@ std::vector<uint32_t> PrimeField::InvertVector(const std::vector<uint32_t>& vec)
   return inv;
 }
 
-}  // namespace emvp
+}

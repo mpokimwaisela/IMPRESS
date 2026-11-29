@@ -1,3 +1,0 @@
-system,dataset,network,queries,recall_exact,mrr_at10,latency_ms,full_latency_ms,bytes,rounds,estimated,clusters
-he-cluster,tripclick,fast,20,0.601447,0.262035,1.11826e+06,,9.32909e+08,1,1,1513
-he-cluster,tripclick,slow,20,0.601447,0.262035,1.13451e+06,,9.32909e+08,1,2,1513

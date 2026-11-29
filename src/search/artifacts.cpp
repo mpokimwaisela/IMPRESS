@@ -14,12 +14,11 @@ namespace IMPRESS {
 
 namespace {
 
-constexpr uint32_t kBuildStateOptionalMagic = 0x42535432u;  // BST2
-// First word of a state with a 128-bit key; older states began with a 64-bit seed.
-constexpr uint32_t kBuildStateKeyMagic = 0x3359454Bu;       // KEY3
-constexpr uint32_t kRouterMagic = 0x31525452u;              // RTR1 (after the IVF metric)
+constexpr uint32_t kBuildStateOptionalMagic = 0x42535432u;
+constexpr uint32_t kBuildStateKeyMagic = 0x3359454Bu;
+constexpr uint32_t kRouterMagic = 0x31525452u;
 
-}  // namespace
+}
 
 std::string MatrixPathForState(const std::string& state_path) {
   return state_path + ".payload.bin";
@@ -63,7 +62,6 @@ void SaveBuildState(const std::string& path, const BuildState& state) {
   if (state.protocol == BuildState::Protocol::kChunkedIvf) {
     const uint32_t metric = static_cast<uint32_t>(state.metric);
     out.write(reinterpret_cast<const char*>(&metric), sizeof(uint32_t));
-    // Sub-centroid router; states written before it end after the metric.
     const uint32_t router_magic = kRouterMagic;
     out.write(reinterpret_cast<const char*>(&router_magic), sizeof(uint32_t));
     out.write(reinterpret_cast<const char*>(&state.router_R), sizeof(uint32_t));
@@ -167,7 +165,7 @@ BuildState LoadBuildState(const std::string& path) {
       if (!(in.eof() && in.gcount() == 0)) {
         throw std::runtime_error("Failed reading router header: " + path);
       }
-      in.clear();  // state from before the router: centroid routing
+      in.clear();
     } else {
       if (router_magic != kRouterMagic) {
         throw std::runtime_error("Invalid router header in " + path);
@@ -213,44 +211,6 @@ void SaveMatrixPayload(const std::string& path, const emvp::Matrix& payload) {
   }
 }
 
-emvp::Matrix LoadMatrixPayload(const std::string& path,
-                               uint32_t expected_rows,
-                               uint32_t expected_cols) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
-    throw std::runtime_error("Failed to open payload matrix file: " + path);
-  }
-
-  uint32_t rows = 0;
-  uint32_t cols = 0;
-  in.read(reinterpret_cast<char*>(&rows), sizeof(rows));
-  in.read(reinterpret_cast<char*>(&cols), sizeof(cols));
-  if (!in) {
-    throw std::runtime_error("Failed reading payload matrix header: " + path);
-  }
-  if (rows != expected_rows || cols != expected_cols) {
-    throw std::runtime_error("Payload matrix shape mismatch in " + path);
-  }
-
-  emvp::Matrix payload(rows, cols);
-  in.read(reinterpret_cast<char*>(payload.data.data()),
-          static_cast<std::streamsize>(payload.data.size() *
-                                       sizeof(uint32_t)));
-  if (!in) {
-    throw std::runtime_error("Failed reading payload matrix payload: " + path);
-  }
-  in.close();
-  // Drop the file's page cache (up to 50 GB at 100M): it is read once, and
-  // left-over cache fills one NUMA node, so the server's interleaved memory
-  // falls back to the other node.
-  const int fd = open(path.c_str(), O_RDONLY);
-  if (fd >= 0) {
-    posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-    close(fd);
-  }
-  return payload;
-}
-
 Meta BuildMetaFromState(const BuildState& state) {
   Meta meta;
   meta.m = state.m;
@@ -286,7 +246,7 @@ std::vector<T> ReadBinMatrix(const std::string& path, uint32_t* rows,
   return data;
 }
 
-}  // namespace
+}
 
 std::vector<std::vector<int>> IvfIndex::ClusterLists() const {
   std::vector<std::vector<int>> lists(K);
@@ -356,4 +316,4 @@ IvfIndex LoadIvfIndex(const std::string& dir) {
   return idx;
 }
 
-}  // namespace IMPRESS
+}

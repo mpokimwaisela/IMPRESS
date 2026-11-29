@@ -22,6 +22,6 @@ struct Matrix {
       : rows(r), cols(c), data(std::move(d)) {}
 };
 
-}  // namespace emvp
+}
 
-#endif  // EMVP_MATRIX_H_
+#endif

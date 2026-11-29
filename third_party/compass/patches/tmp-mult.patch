@@ -1,0 +1,15 @@
+--- a/tests/baseline/cluster/cluster_search.cpp	2026-11-29 10:23:58.989702667 +0000
++++ b/tests/baseline/cluster/cluster_search.cpp	2026-11-29 10:23:58.993702737 +0000
+@@ -432,12 +432,10 @@
+             #pragma omp parallel for
+             for(int i = 0; i < num_ctx_per_cluster; i++){
+                 Ciphertext sum;
+-                vector<Ciphertext> tmp_mult;
+                 for(int cid = 0; cid < nc; cid++){
+                     Ciphertext mult;
+                     evaluator.multiply(db[cid][i], query_ctxs[cid], mult);
+                     evaluator.relinearize_inplace(mult, relin_keys);
+-                    tmp_mult.push_back(mult);
+                     if(cid == 0){
+                         sum = mult;
+                     } else{

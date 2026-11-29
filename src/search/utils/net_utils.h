@@ -15,9 +15,6 @@
 
 namespace IMPRESS {
 
-// Disable Nagle's algorithm. The protocol interleaves tiny control words
-// (MsgType, n_probe) with large buffers; with Nagle on, a small write stalls
-// behind the peer's delayed ACK (~40 ms on Linux), inflating per-search latency.
 inline void SetTcpNoDelay(int fd) {
   int on = 1;
   setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
@@ -158,4 +155,4 @@ inline int CreateListenSocket(int port) {
   return CreateListenSocket("0.0.0.0", port);
 }
 
-}  // namespace IMPRESS
+}

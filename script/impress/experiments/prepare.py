@@ -1,17 +1,3 @@
-"""Dataset preparation.
-
-  ivf      IVF index (balanced k-means, filled rows, chunk placement) in
-           datasets/<name>/ivf/K=..C=..bal=../, see impress/ivf_index.py;
-           with --prime P (not 65537) the chunk count is chosen for P's
-           quantization and the index goes to K=..C=..bal=...p=P/, reusing
-           the clusters of an existing index when there is one
-  states   encrypted states (client --mode build) for every IVF index
-  compass  Compass and HE-cluster inputs from scratch in datasets/<name>/compass/
-           (see impress/compass.py; needs `make compass`); DEEP1B above 10M:
-           HE-cluster only (its cost is extrapolated, Compass's ORAM does not fit)
-  all      ivf, then states
-
-Existing artifacts are kept unless --force."""
 import shutil
 import sys
 
@@ -61,8 +47,6 @@ def _selected(args, known):
 def build_ivf(args):
     from .. import ivf_index
 
-    # Datasets named with --datasets are built even when not in DEFAULT_SEARCH
-    # (e.g. deep1b-100M); missing files fail loudly below.
     for name in [d for d in args.datasets.split(",") if d] or DEFAULT_SEARCH:
         ds = Dataset(name)
         ds.require(ds.corpus, ds.queries, ds.qrels)
@@ -70,12 +54,8 @@ def build_ivf(args):
         cap = default_query_cap(name) or None
         xq = np.ascontiguousarray(ivf_index.read_bin(ds.queries, np.float32, cap))
         metric = "l2" if distance(name) == "l2" else "ip"
-        # Exhaustive top-10 of the evaluation queries: `run search` reports
-        # recall_exact against it.
         truth = ivf_index.query_truth(
             ds.truth, xq, xb, faiss_metric(metric))
-        # Tuning queries (script/download/<dataset>.py tune) choose the chunk
-        # count when present, so the evaluation queries are only reported.
         tune = None
         if ds.tune_queries.is_file():
             xt = np.ascontiguousarray(ivf_index.read_bin(ds.tune_queries, np.float32))
@@ -87,8 +67,6 @@ def build_ivf(args):
         place = dict(target=args.target_recall, chunks=args.chunks, truth=truth,
                      prime=prime, tune=tune, router_reps=reps)
         if args.chunks and mine and not args.force:
-            # Sweep point: an extra index with exactly --chunks chunks, placed from
-            # the clusters of the existing index (which is kept).
             if ds.ivf_indexes(prime, args.chunks):
                 print(f"[skip] {name}: p={prime} index with C={args.chunks} exists",
                       file=sys.stderr)
@@ -100,7 +78,7 @@ def build_ivf(args):
                 ivf_index.replace(folder, xb, xq, qrels, **place)
             continue
         if mine and not args.force:
-            for folder in mine:  # older indexes: fill rows left empty
+            for folder in mine:
                 filled = ivf_index.top_up_index(folder, xb)
                 if filled:
                     print(f"[top-up] {name}: filled {filled:,} empty rows in {folder}; "
@@ -109,12 +87,12 @@ def build_ivf(args):
                   file=sys.stderr)
             continue
         others = ds.ivf_indexes()
-        if others and not args.force:  # index for another prime: reuse its clusters
+        if others and not args.force:
             print(f"[ivf] {name}: p={prime} index from the clusters of {others[0]}",
                   file=sys.stderr)
             ivf_index.replace(others[0], xb, xq, qrels, **place)
             continue
-        for old in mine:  # --force: the new index replaces this prime's index
+        for old in mine:
             shutil.rmtree(old)
         ivf_index.build(name, xb, xq, qrels, metric, ds.ivf_dir,
                         target=args.target_recall, chunks=args.chunks,
@@ -131,8 +109,6 @@ def faiss_metric(name):
 
 
 def _keyed_state(state):
-    """True if `state` exists and holds a 128-bit key (first word KEY3); states
-    from the 64-bit seed are rebuilt."""
     try:
         with open(state, "rb") as f:
             return f.read(4) == b"KEY3"
@@ -143,13 +119,12 @@ def _keyed_state(state):
 def build_states(args):
     client = build.ensure("default", ["client"]) / "search/client"
     names = _selected(args, sorted(p.name for p in paths.DATASETS.iterdir() if p.is_dir()))
-    common = ["--threads", args.threads]   # the client draws a fresh 128-bit key
+    common = ["--threads", args.threads]
     for name in names:
         ds = Dataset(name)
         if not ds.corpus.is_file():
             continue
-        jobs = []  # (state, payload, index arguments)
-        # --prime / --chunks restrict the states to those indexes.
+        jobs = []
         for folder in ds.ivf_indexes(args.prime, args.chunks):
             state, payload = Dataset.ivf_state(folder)
             jobs.append((state, payload, ["--ivf-index", folder, "--prime", ivf_prime(folder)]))
@@ -159,20 +134,17 @@ def build_states(args):
             if not args.force and payload.is_file() and _keyed_state(state):
                 print(f"[skip] {name}: state exists {state}", file=sys.stderr)
                 continue
-            run([client, "--mode", "build", "--build-only", "--corpus", ds.corpus,
+            run([client, "--mode", "build", "--corpus", ds.corpus,
                  "--state", state, *extra, *common])
 
 
 def build_compass(args):
     from .. import compass
-    from ..datasets import is_deep1b
-
     names = [d for d in args.datasets.split(",") if d] or ["deep1b-10M", "ms_marco", "tripclick"]
     for name in names:
         ds = Dataset(name)
         ds.require(ds.corpus, ds.queries, ds.qrels)
-        n = int(np.fromfile(ds.corpus, dtype=np.int32, count=1)[0])
-        compass.prepare(name, force=args.force, he_only=is_deep1b(name) and n > 10_000_000)
+        compass.prepare(name, force=args.force)
 
 
 def run_prepare(args):

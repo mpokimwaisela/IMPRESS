@@ -35,7 +35,6 @@ void RingSlsnMVP::EncodeWithTdmSliceInto(
         "RingSlsnMVP::EncodeWithTdmSliceInto output is null");
   }
 
-  // Build the coded portion (M x K row-major) via NTT-based EncodeDual.
   std::vector<uint32_t> coded(static_cast<size_t>(input.rows) * p.k);
 
 #if defined(_OPENMP)
@@ -115,7 +114,6 @@ std::vector<uint32_t> RingSlsnMVP::BuildQueryVector(
 void RingSlsnMVP::ScaleQueryBlocks(std::vector<uint32_t>& query_vector,
                                    const std::vector<uint32_t>& coeff) const {
   const SlsnParams& p = slsn_.Params();
-  // Scale each block by its secret coefficient; Decode divides it back out.
   for (uint32_t i = 0; i < p.s; ++i) {
     const size_t offset = static_cast<size_t>(i) * p.b;
     p.field.MulVector(query_vector, offset, query_vector, offset, coeff[i],
@@ -134,4 +132,4 @@ std::vector<uint32_t> RingSlsnMVP::Decode(const SecretKey& sk,
   return slsn_.Decode(sk, response, aux);
 }
 
-}  // namespace emvp
+}

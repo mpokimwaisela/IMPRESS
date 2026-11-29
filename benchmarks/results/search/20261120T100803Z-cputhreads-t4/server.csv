@@ -1,3 +1,0 @@
-backend,build,kernel,dataset,n_probe,repeat,samples,avg_recv_ms,avg_answer_ms,med_answer_ms,avg_send_ms,avg_total_ms,prime,network
-cpu,fflas,,deep1b-10M,1,1,20,3.520954,445.6672,445.6015,55.77041,506.284,65537,fast
-cpu,fflas,,deep1b-50M,1,1,20,7.086094,2240.87,2240.89,135.6783,2386.529,65537,fast

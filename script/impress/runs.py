@@ -1,11 +1,3 @@
-"""Result folders with provenance.
-
-Every experiment run writes to benchmarks/results/<experiment>/<run-id>/ with a
-manifest.json (git commit and dirty state, command line, parameters, host,
-relevant environment, sha256 of the binaries used, start/finish time and
-status). benchmarks/results/<experiment>/latest points at the newest run that
-finished successfully.
-"""
 import datetime as dt
 import hashlib
 import json
@@ -27,8 +19,9 @@ def _now():
 
 
 def _git(*args):
-    return subprocess.run(["git", "-C", str(paths.ROOT), *args],
-                          capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["git", "-C", str(paths.ROOT), *args], capture_output=True, text=True
+    ).stdout.strip()
 
 
 def sha256(path):
@@ -43,7 +36,7 @@ class Run:
     def __init__(self, experiment, params, label=None):
         stamp = _now().strftime("%Y%m%dT%H%M%SZ")
         self.run_id = f"{stamp}-{label}" if label else stamp
-        self.dir = paths.RESULTS / experiment / self.run_id
+        self.dir = paths.DATA / experiment / self.run_id
         self.dir.mkdir(parents=True, exist_ok=False)
         self.experiment = experiment
         self.manifest = {
@@ -53,10 +46,15 @@ class Run:
             "started_utc": _now().isoformat(),
             "command": sys.argv,
             "params": params,
-            "git": {"head": _git("rev-parse", "HEAD"),
-                    "dirty": bool(_git("status", "--porcelain", "--untracked-files=no"))},
-            "host": {"name": socket.gethostname(), "cpus": os.cpu_count(),
-                     "platform": platform.platform()},
+            "git": {
+                "head": _git("rev-parse", "HEAD"),
+                "dirty": bool(_git("status", "--porcelain", "--untracked-files=no")),
+            },
+            "host": {
+                "name": socket.gethostname(),
+                "cpus": os.cpu_count(),
+                "platform": platform.platform(),
+            },
             "env": {k: v for k, v in os.environ.items() if k.startswith(ENV_PREFIXES)},
             "binaries": {},
         }
@@ -81,7 +79,9 @@ class Run:
         self._write()
 
     def _write(self):
-        (self.dir / "manifest.json").write_text(json.dumps(self.manifest, indent=2) + "\n")
+        (self.dir / "manifest.json").write_text(
+            json.dumps(self.manifest, indent=2) + "\n"
+        )
 
     def finish(self, status):
         self.manifest["status"] = status
@@ -101,19 +101,23 @@ def start(experiment, params, label=None):
     try:
         yield run
     except BaseException:
-        run.finish("failed" if not isinstance(sys.exc_info()[1], KeyboardInterrupt)
-                   else "interrupted")
+        run.finish(
+            "failed"
+            if not isinstance(sys.exc_info()[1], KeyboardInterrupt)
+            else "interrupted"
+        )
         raise
     run.finish("ok")
     print(f"[done] {run.dir.relative_to(paths.ROOT)}", file=sys.stderr)
 
 
 def resolve(experiment, spec="latest"):
-    """A run folder from 'latest', a run id, or an explicit path."""
     candidate = Path(spec)
     if candidate.is_dir():
         return candidate.resolve()
-    folder = paths.RESULTS / experiment / spec
+    folder = paths.DATA / experiment / spec
     if folder.is_dir():
         return folder.resolve()
-    raise SystemExit(f"No '{spec}' run for {experiment} under {paths.RESULTS / experiment}")
+    raise SystemExit(
+        f"No '{spec}' run for {experiment} under {paths.DATA / experiment}"
+    )

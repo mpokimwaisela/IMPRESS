@@ -1,3 +1,0 @@
-backend,build,kernel,dataset,n_probe,repeat,samples,avg_recv_ms,avg_answer_ms,med_answer_ms,avg_send_ms,avg_total_ms,prime,network
-pim,default,dpu_gemv_fermat16,ms_marco,1,1,50,12.87972,292.8006,291.941,185.4037,492.6662,65537,fast
-pim,default,dpu_gemv_fermat16,ms_marco,1,1,50,188.5343,296.3626,294.8085,2163.478,2648.512,65537,slow

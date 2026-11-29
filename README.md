@@ -25,10 +25,9 @@ The repository is organized as follows:
   - `plots/`: the figure and table scripts.
   - `download/`: the dataset scripts.
   - See [script/README.md](script/README.md) for all commands.
-- **`benchmarks/`**:
-  - `results/`: the raw result CSVs behind every figure.
+- **`results/`**:
+  - `data/`: the experiment runs (not in git; written by `impress.py run`).
   - `plots/`: the paper figures and tables.
-  - `figures/`: the concept diagrams.
 - **`third_party/compass/`**: the Compass and HE-cluster baselines, as a
   submodule plus patches.
 
@@ -129,9 +128,9 @@ on the machine. Start each one detached so that it survives the end of your
 SSH session:
 
 ```sh
-setsid -f nohup script/paper/impress.sh   > benchmarks/results/impress.log   2>&1 < /dev/null
-setsid -f nohup script/paper/baselines.sh > benchmarks/results/baselines.log 2>&1 < /dev/null
-setsid -f nohup script/paper/extras.sh    > benchmarks/results/extras.log    2>&1 < /dev/null
+setsid -f nohup script/paper/impress.sh   > results/data/impress.log   2>&1 < /dev/null
+setsid -f nohup script/paper/baselines.sh > results/data/baselines.log 2>&1 < /dev/null
+setsid -f nohup script/paper/extras.sh    > results/data/extras.log    2>&1 < /dev/null
 ```
 
 The scripts `cd` into `/home/ubuntu/mpoki/IMPRESS` and use the Python at
@@ -142,9 +141,9 @@ top of each script.
 |---|---|
 | `impress.sh` | The PIM kernel micro-benchmarks and every IMPRESS search, on PIM and on CPU (FFLAS) |
 | `baselines.sh` | The Compass and HE-cluster baselines |
-| `extras.sh` | The one-time setup cost and the throughput experiment |
+| `extras.sh` | The one-time setup cost |
 
-Follow progress with `tail -f benchmarks/results/<name>.log`. When the runs
+Follow progress with `tail -f results/data/<name>.log`. When the runs
 finish, redraw every figure and table:
 
 ```sh
@@ -153,12 +152,12 @@ script/impress.py plot all
 
 ### Output
 
-- **Raw data:** `benchmarks/results/<experiment>/<run>/` (`client.csv`,
-  `server.csv`, `kernels.csv`, ...). The CSVs from our runs are in the
-  repository. `script/impress.py plot all` redraws the paper figures from them
-  without running anything.
-- **Figures and tables:** `benchmarks/plots/` (PDF and PNG, tables as CSV and
-  LaTeX).
+- **Raw data:** `results/data/<experiment>/<run>/` (`client.csv`,
+  `server.csv`, `kernels.csv`, logs, `manifest.json`). This folder is not in
+  git: run the experiments first, then `script/impress.py plot all` draws the
+  figures from it.
+- **Figures and tables:** `results/plots/` (figures as PDF, `figure<N>.pdf`;
+  tables as CSV).
 
 ### Figures
 
@@ -167,34 +166,31 @@ All CPU numbers use the FFLAS-FFPACK baseline (`CPU_FFLAS`) with 32 threads and
 Fermat DPU kernel (`PIM_Fermat`). The fast and slow networks are emulated with
 `tc netem` on loopback.
 
-- **`kernel_speedup`**: the speedup of the EMVP server computation on PIM over
-  CPU_FFLAS. Panel (a) varies the DEEP1B size and panel (b) the modulus
-  (Fermat, Limb, RNS and generic kernels). PIM is about 3.3× faster than the
-  CPU from 10M vectors up; at 1M, it is 2.1× faster.
-- **`end_to_end`**: the end-to-end query latency (client encryption, upload,
-  server answer, download, decryption) on the fast network, PIM vs CPU, for
-  DEEP1B from 1M to 100M vectors. PIM is 1.4–2.6× faster.
-- **`dpu_tasklet_scaling`**: the kernel time as the number of DPUs and the
-  number of tasklets per DPU grow.
-- **`cpu_thread_scaling`**: the CPU_FFLAS server time from 1 to 64 threads, at
-  10M and 50M vectors.
-- **`throughput`**: queries/s and median latency on DEEP1B-10M under 1–16
-  concurrent clients. PIM saturates at about 11 queries/s and the CPU at about
-  3.5.
-- **`quality_latency`**: Recall@10 against latency per query for IMPRESS (PIM)
-  and Compass, on DEEP1B-10M, MS MARCO and TripClick, on the fast and slow
-  networks. HE-cluster takes minutes per query and appears only in the
-  summary table.
-- **`recall_breakdown`**: where recall is lost in the index (routing,
+- **Figure 2 (`figure2.pdf`)**: the EMVP kernel against the memory-bandwidth
+  and compute roofs of the CPU.
+- **Figure 7 (`figure7.pdf`)**: the end-to-end query latency (client
+  encryption, upload, server answer, download, decryption) on the fast network,
+  PIM vs CPU, for DEEP1B from 1M to 100M vectors. PIM is 1.4–2.6× faster.
+- **Figure 8 (`figure8.pdf`)**: the CPU_FFLAS server time from 1 to 64
+  threads, at 10M and 50M vectors.
+- **Figure 9 (`figure9.pdf`)**: the speedup of the EMVP server computation on
+  PIM over CPU_FFLAS. Panel (a) varies the DEEP1B size and panel (b) the
+  modulus (Fermat, Limb, RNS and generic kernels). PIM is about 3.3× faster
+  than the CPU from 10M vectors up; at 1M, it is 2.1× faster.
+- **Figure 10 (`figure10.pdf`)**: the kernel time as the number of DPUs and
+  the number of tasklets per DPU grow.
+- **Figure 11 (`figure11.pdf`)**: where recall is lost in the index (routing,
   placement into bins, quantization), against the number of bins, on
-  DEEP1B-10M and MS MARCO.
+  DEEP1B-10M, MS MARCO and TripClick.
+- **Figure 12 (`figure12.pdf`)**: Recall@10 against latency per query for
+  IMPRESS (PIM) and Compass, on DEEP1B-10M, MS MARCO and TripClick, on the
+  fast and slow networks. HE-cluster takes minutes per query and appears only
+  in the summary table.
 - **`summary_table`**: one operating point per system (IMPRESS on PIM and on
   CPU, Compass, HE-cluster) and dataset: Recall@10, MRR@10, latency on the fast
   and slow networks, data per query, round trips, and client and server state.
 - **`setup_table`**: the one-time setup cost per dataset (clustering, router,
   placement, encryption, loading the DPUs), including DEEP1B-100M.
-- **`execution_roofline`**: the EMVP kernel against the memory-bandwidth and
-  compute roofs of the CPU.
 
 ## Evaluation Parameters
 

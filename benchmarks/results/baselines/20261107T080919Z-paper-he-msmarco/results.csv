@@ -1,3 +1,0 @@
-system,dataset,network,queries,recall_exact,mrr_at10,latency_ms,full_latency_ms,bytes,rounds,estimated,clusters
-he-cluster,ms_marco,fast,20,0.496218,0.179515,2.473e+06,,2.41329e+09,1,1,4212
-he-cluster,ms_marco,slow,20,0.496218,0.179515,2.51491e+06,,2.41329e+09,1,2,4212

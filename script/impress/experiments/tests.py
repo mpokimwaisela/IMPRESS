@@ -1,4 +1,3 @@
-"""C++ correctness tests: EMVP core, chunked encoding, and RNS on PIM."""
 from .. import build, runs
 from ..proc import run
 

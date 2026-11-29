@@ -1,12 +1,3 @@
-"""CMake build variants.
-
-Each variant has its own build folder so benchmark/experiment options never
-reconfigure the production build that client/server use:
-
-  default  build/          client, server, tools (ENABLE_PIM auto-detected)
-  bench    build/bench     + Google Benchmark targets and PIM experiments
-  fflas    build/fflas     default + fflas-ffpack MatVec baseline
-"""
 import os
 import subprocess
 
@@ -19,17 +10,14 @@ VARIANTS = {
     "default": (paths.BUILD, paths.SRC, ["-DCMAKE_BUILD_TYPE=Release"]),
     "bench": (paths.BUILD / "bench", paths.SRC,
               ["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_BENCHMARKS=ON",
-               "-DBUILD_EXPERIMENTS=ON", "-DENABLE_FFLAS=ON"]),
+               "-DENABLE_FFLAS=ON"]),
     "fflas": (paths.BUILD / "fflas", paths.SRC,
               ["-DCMAKE_BUILD_TYPE=Release", "-DENABLE_FFLAS=ON"]),
 }
 
 
 def ensure(variant, targets=None, *, rebuild=True):
-    """Configure `variant` and build `targets` (all when None); returns its dir."""
     build_dir, source, options = VARIANTS[variant]
-    # IMPRESS_NO_REBUILD=1: jobs running side by side must not run CMake on the
-    # same build directory at once; the binaries are built before they start.
     if os.environ.get("IMPRESS_NO_REBUILD") == "1":
         rebuild = False
     if not rebuild and targets and all(

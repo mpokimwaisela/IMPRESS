@@ -1,5 +1,0 @@
-system,dataset,network,queries,recall_exact,mrr_at10,latency_ms,full_latency_ms,bytes,rounds,estimated,clusters,ef_search
-compass,ms_marco,fast,20,0.833138,0.295418,253.493,603.285,7.51822e+07,6.025,0,,30
-compass,ms_marco,slow,20,0.833138,0.295418,612.666,3111.97,7.51822e+07,6.025,0,,30
-compass,ms_marco,fast,20,0.921762,0.315856,113.28,536.767,9.7319e+07,7.025,0,,36
-compass,ms_marco,slow,20,0.921762,0.315856,699.273,4044.12,9.7319e+07,7.025,0,,36

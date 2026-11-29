@@ -5,7 +5,7 @@
 #include <vector>
 
 #ifdef ENABLE_PIM
-#include "pim_accelerator.h"
+#include "pim_host.h"
 #endif
 
 #include "mvp/mvp.h"
@@ -26,15 +26,14 @@ std::vector<uint32_t> RandomVector(uint32_t n, uint32_t p, int64_t seed) {
   std::vector<uint32_t> out(n);
   std::mt19937_64 rng(static_cast<uint64_t>(seed));
   std::uniform_int_distribution<uint32_t> dist(0, p - 1);
-  for (uint32_t& value : out) {
+  for (uint32_t &value : out) {
     value = dist(rng);
   }
   return out;
 }
 
-bool ExpectEqual(const std::vector<uint32_t>& got,
-                 const std::vector<uint32_t>& expected,
-                 const char* label) {
+bool ExpectEqual(const std::vector<uint32_t> &got,
+                 const std::vector<uint32_t> &expected, const char *label) {
   if (got.size() != expected.size()) {
     std::cerr << "[FAIL] " << label << " size mismatch: got=" << got.size()
               << " expected=" << expected.size() << '\n';
@@ -43,15 +42,14 @@ bool ExpectEqual(const std::vector<uint32_t>& got,
   for (size_t i = 0; i < got.size(); ++i) {
     if (got[i] != expected[i]) {
       std::cerr << "[FAIL] " << label << " mismatch at index " << i
-                << ": got=" << got[i] << " expected=" << expected[i]
-                << '\n';
+                << ": got=" << got[i] << " expected=" << expected[i] << '\n';
       return false;
     }
   }
   return true;
 }
 
-bool RunCase(const TestCase& tc) {
+bool RunCase(const TestCase &tc) {
   const uint32_t n = tc.l + tc.k;
   if (n % tc.s != 0) {
     std::cerr << "[FAIL] invalid test case: n must be divisible by s\n";
@@ -69,10 +67,10 @@ bool RunCase(const TestCase& tc) {
   emvp::RingSlsnMVP slsn(params);
   const emvp::Matrix matrix =
       emvp::GeneratePrimeFieldMatrix(tc.m, tc.l, tc.p, tc.seed);
-  emvp::SecretKey sk = slsn.KeyGen(emvp::Key128FromSeed(static_cast<uint64_t>(tc.seed)));
+  emvp::SecretKey sk =
+      slsn.KeyGen(emvp::Key128FromSeed(static_cast<uint64_t>(tc.seed)));
   emvp::Matrix encoded(tc.m, n);
-  slsn.EncodeWithTdmSliceInto(sk, matrix, /*slice_num=*/0,
-                              encoded.data.data());
+  slsn.EncodeWithTdmSliceInto(sk, matrix, 0, encoded.data.data());
 
 #ifdef ENABLE_PIM
   auto pim = std::make_unique<emvp::PimContext>(0u, nullptr);
@@ -102,8 +100,7 @@ bool RunCase(const TestCase& tc) {
   }
 
   std::cout << "[PASS] m=" << tc.m << " l=" << tc.l << " k=" << tc.k
-            << " s=" << tc.s << " p=" << tc.p
-            << " queries=" << tc.queries;
+            << " s=" << tc.s << " p=" << tc.p << " queries=" << tc.queries;
 #ifdef ENABLE_PIM
   std::cout << " pim=on";
 #endif
@@ -111,14 +108,13 @@ bool RunCase(const TestCase& tc) {
   return true;
 }
 
-
 int main() {
   const TestCase cases[] = {
       {256, 256, 16, 2, 65537u, 1, 2},
       {512, 512, 64, 8, 65537u, 13, 3},
   };
 
-  for (const TestCase& tc : cases) {
+  for (const TestCase &tc : cases) {
     if (!RunCase(tc)) {
       return 1;
     }

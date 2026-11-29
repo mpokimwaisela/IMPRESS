@@ -1,4 +1,3 @@
-
 set(SEARCH_UTILS_SRCS
   utils/io_utils.cpp
   utils/search_utils.cpp

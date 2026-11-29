@@ -42,10 +42,6 @@ void PrintSizeExpansion(std::ostream& out,
   out << "\n\n";
 }
 
-// -----------------------------------------------------------------------------
-// PickChunkB
-// -----------------------------------------------------------------------------
-
 namespace {
 
 inline uint32_t NextPow2(uint32_t n) {
@@ -71,7 +67,7 @@ inline uint32_t LargestPow2Dividing(uint32_t n) {
   return p;
 }
 
-}  // namespace
+}
 
 uint32_t PickChunkB(uint32_t p, uint32_t D, uint32_t K, uint32_t M_max,
                     double security_bits, double expansion) {
@@ -100,10 +96,6 @@ uint32_t PickChunkB(uint32_t p, uint32_t D, uint32_t K, uint32_t M_max,
       "PickChunkB: no power-of-2 B in [1, prev_pow2(K)] satisfies the EMVP "
       "NTT divisibility for this (p, D)");
 }
-
-// -----------------------------------------------------------------------------
-// ChunkedRingMVP
-// -----------------------------------------------------------------------------
 
 ChunkedRingMVP::ChunkedRingMVP(const ChunkedRingConfig& cfg,
                                uint32_t M_max, uint32_t K, uint32_t D)
@@ -137,8 +129,6 @@ ChunkedRingMVP::ChunkedRingMVP(const ChunkedRingConfig& cfg,
   chunk_params_.n = chunk_derived_.n;
   chunk_params_.m = chunk_derived_.m;
 
-  // Combined params: same m / b / p, scale n and s by num_chunks. l/k are
-  // unused at the Answer stage so we leave them at chunk-sized values.
   combined_params_.m = chunk_params_.m;
   combined_params_.b = chunk_params_.b;
   combined_params_.s = chunk_params_.s * num_chunks_;
@@ -165,36 +155,22 @@ void ChunkedRingMVP::Encode(MatrixData&& matrix, emvp::SecretKey& sk) {
   }
 
   const uint32_t m = chunk_params_.m;
-  const uint32_t L_pad = chunk_derived_.l;    // padded plaintext width
+  const uint32_t L_pad = chunk_derived_.l;
   const uint32_t n_chunk = chunk_params_.n;
   const uint32_t n_combined = combined_params_.n;
 
-  // The encoded matrix is laid out block-row-major
-  // (out[blk * m * b + row * b + col]). Within one chunk that's
-  // m * n_chunk uint32s. Concatenating num_chunks of those end-to-end
-  // already produces the combined block-row-major layout we need:
-  // chunk b's blocks are at combined block indices [b*s_chunk, (b+1)*s_chunk).
   combined_payload_ = emvp::Matrix(m, n_combined);
   const size_t per_chunk_data =
       static_cast<size_t>(m) * static_cast<size_t>(n_chunk);
 
-  // chunk_plain is m × chunk_derived_.l (the EMVP-required plaintext width).
-  // Live columns occupy [0, B*D); the rest is zero padding.
   emvp::Matrix chunk_plain(m, L_pad);
 
-  // Per-chunk TDM mask. Each chunk uses TDM slice b: every secret stream is
-  // keyed by AES_key(component | b << 24 | block), so chunks get distinct
-  // masks under the one client key. Generate and Evaluation build the same
-  // tweak, so CirculantMatrixMul and CirculantVectorMulRaw sample the same
-  // poly and the two paths agree by commutativity.
   for (uint32_t b = 0; b < num_chunks_; ++b) {
     const uint32_t cluster_first = b * B_;
     const uint32_t cluster_last = std::min(cluster_first + B_, K_);
     const uint32_t clusters_in_chunk = cluster_last - cluster_first;
     const uint32_t cols_real = clusters_in_chunk * D_;
 
-    // Copy the live cluster columns row-by-row; pad the tail with 0
-    // (both per-chunk slack and the GetSlsnParams expansion padding).
     const uint32_t kd = matrix.K * matrix.D;
     for (uint32_t row = 0; row < m; ++row) {
       const size_t src_off =
@@ -217,7 +193,6 @@ void ChunkedRingMVP::Encode(MatrixData&& matrix, emvp::SecretKey& sk) {
         combined_payload_.data.data() + b * per_chunk_data);
   }
 
-  // Free the source matrix.
   matrix = MatrixData{};
 }
 
@@ -270,20 +245,13 @@ ChunkedRingMVP::CombinedQueryPerChunk(const std::vector<uint32_t>& q_fp,
 
   std::vector<emvp::SlsnAux> aux_by_chunk(num_chunks_);
 
-  // RingSlsnMVP::QueryWithRandomness per chunk, in three phases so that the
-  // TDM mask -- most of the work -- runs as (chunk, column block, row block)
-  // tasks over all threads instead of one chunk per thread (with fewer chunks
-  // than threads, a per-chunk loop leaves threads idle). Same result.
   emvp::TDM& tdm = sk.tdm;
-  tdm.PrepareMaskTasks();   // lazy setup, before any thread uses it
+  tdm.PrepareMaskTasks();
   const uint32_t row_blocks = tdm.MaskRowBlocks();
   const uint32_t col_blocks = tdm.MaskColBlocks();
   const uint32_t block = tdm.MaskBlock();
   const size_t tasks_per_chunk = static_cast<size_t>(row_blocks) * col_blocks;
 
-  // 1. Unscaled query vector per chunk, padded to the TDM width. Selected
-  //    chunks place the query at the cluster's offset; the others encode a
-  //    zero query. Both look the same to the server.
   std::vector<std::vector<uint32_t>> query_vec(num_chunks_);
   std::vector<std::vector<uint32_t>> padded(num_chunks_);
 #if defined(_OPENMP)
@@ -299,7 +267,6 @@ ChunkedRingMVP::CombinedQueryPerChunk(const std::vector<uint32_t>& q_fp,
     padded[chunk].resize(std::max<size_t>(padded[chunk].size(), tdm.MaskPaddedCols()), 0);
   }
 
-  // 2. Every mask task of every chunk, one per iteration.
   std::vector<std::vector<uint32_t>> col_masks(
       static_cast<size_t>(num_chunks_) * col_blocks,
       std::vector<uint32_t>(tdm.MaskPaddedRows(), 0));
@@ -317,7 +284,6 @@ ChunkedRingMVP::CombinedQueryPerChunk(const std::vector<uint32_t>& q_fp,
                              static_cast<size_t>(i) * block);
   }
 
-  // 3. Per chunk: sum the column-block masks, scale the blocks, assemble.
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static) if(num_chunks_ > 1)
 #endif
@@ -381,4 +347,4 @@ std::vector<uint32_t> ChunkedRingMVP::DecodeChunk(
   return ring_->Decode(sk, slice, aux);
 }
 
-}  // namespace IMPRESS
+}

@@ -1,32 +1,3 @@
-"""Roofline inputs for EMVP on the CPU (figure roofline).
-
-Runs emvp/emvp_roofline (default build) once per thread count, with OpenMP
-threads pinned to cores (OMP_PROC_BIND=close, OMP_PLACES=cores) and memory
-placed with numactl, so that the EMVP phases and the two roofs are measured
-under the same configuration: up to --socket-cores threads run on socket 0
-with all memory on node 0 (--cpunodebind=0 --membind=0); more threads span
-both sockets with memory interleaved over both nodes (--interleave=all).
-Without this, large allocations land on whichever node has free memory and
-the bandwidth of the roof and of EMVP no longer match. Measurements:
-  bandwidth  best read-only uint32 stream (what Answer does with the encoded
-             matrix) and STREAM triad, over --mib MiB; the same read stream
-             over --cache-mib MiB (the control's footprint) re-read in cache
-  peak       Answer's AVX2 multiply-accumulate loop from registers (2 ops per
-             32-bit element)
-  emvp       per database size: query encryption, CPU evaluation (Answer) and
-             decryption of one query, averaged over --queries queries, for a
-             random --rows x l matrix (l from the size); m, l, n, s, b
-  control    the same kernel shape as the first size (same l, n, s, b) on only
-             --control-rows rows, so the encoded matrix (~17 MB) stays in one
-             socket's last-level cache across --control-queries queries: if
-             EMVP is memory-bound, this runs several times faster per byte
-
-Writes roofline.csv: one row per (threads, size) with
-size_gib, query_encrypt_ms, emvp_ms, decrypt_ms, m, l, n, s, b, threads,
-b_dram_gbs (read stream), b_triad_gbs, b_cache_gbs, p_peak_gops; and control.csv: per
-thread count, Answer's rate (GB/s of encoded matrix, GOPS) at the first size
-and in cache.
-"""
 import csv
 
 from .. import build, runs

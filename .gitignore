@@ -1,17 +1,7 @@
 **/data/
 **/datasets/
 **/build/
-.vscode/
-.claude/
-**/benchmarks/
-!benchmarks/
-benchmarks/*
-!benchmarks/plots/
-!benchmarks/figures/
-!benchmarks/results/
-benchmarks/results/**
-!benchmarks/results/**/
-!benchmarks/results/**/*.csv
-!benchmarks/results/datasets.json
+results/*
+!results/plots/
 
 __pycache__/

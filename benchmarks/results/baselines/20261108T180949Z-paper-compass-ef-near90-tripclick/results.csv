@@ -1,5 +1,0 @@
-system,dataset,network,queries,recall_exact,mrr_at10,latency_ms,full_latency_ms,bytes,rounds,estimated,clusters,ef_search
-compass,tripclick,fast,20,0.799149,0.291464,57.5186,249.318,4.90403e+07,5.025,0,,14
-compass,tripclick,slow,20,0.799149,0.291464,508.062,2176.34,4.90403e+07,5.025,0,,14
-compass,tripclick,fast,20,0.799149,0.291464,64.9572,258.275,4.90403e+07,5.025,0,,16
-compass,tripclick,slow,20,0.799149,0.291464,511.125,2175.57,4.90403e+07,5.025,0,,16

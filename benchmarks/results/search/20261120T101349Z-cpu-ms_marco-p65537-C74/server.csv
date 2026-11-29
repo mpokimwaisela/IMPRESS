@@ -1,3 +1,0 @@
-backend,build,kernel,dataset,n_probe,repeat,samples,avg_recv_ms,avg_answer_ms,med_answer_ms,avg_send_ms,avg_total_ms,prime,network
-cpu,fflas,,ms_marco,1,1,20,12.68981,949.0362,945.0485,110.0999,1074.537,65537,fast
-cpu,fflas,,ms_marco,1,1,20,197.7883,945.5971,945.2665,1373.683,2517.132,65537,slow

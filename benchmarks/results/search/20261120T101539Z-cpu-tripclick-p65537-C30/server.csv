@@ -1,3 +1,0 @@
-backend,build,kernel,dataset,n_probe,repeat,samples,avg_recv_ms,avg_answer_ms,med_answer_ms,avg_send_ms,avg_total_ms,prime,network
-cpu,fflas,,tripclick,1,1,20,10.27828,353.192,344.38,13.77216,377.9298,65537,fast
-cpu,fflas,,tripclick,1,1,20,180.4716,342.7813,336.527,200.5219,723.8272,65537,slow

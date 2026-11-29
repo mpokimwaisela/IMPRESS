@@ -1,3 +1,0 @@
-backend,build,kernel,dataset,n_docs,dim,clusters,n_probe,repeat,num_queries,total_avg_ms,total_p95_ms,query_prep_avg_ms,send_avg_ms,recv_avg_ms,decode_avg_ms,ranking_avg_ms,mrr_at10,recall_at10,recall_exact,upload_bytes_avg,download_bytes_avg,prime,network
-cpu,fflas,,deep1b-10M,10000000,96,3072,32,1,20,372.6609,381.435,11.00191,1.127367,354.8144,5.412605,0.303461,1,1,0.94,737379.2,2.062908e+07,65537,fast
-cpu,fflas,,deep1b-50M,50000000,96,7104,38,1,20,1509.502,1528.704,25.68706,2.436357,1469.544,11.37723,0.4566691,1,1,0.895,1708686,47083320,65537,fast

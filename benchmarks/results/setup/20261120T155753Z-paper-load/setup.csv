@@ -1,4 +1,0 @@
-dataset,stage,seconds,detail
-deep1b-10M,load_pim,5.12,file read 3.2 s + packing + DPU transfer 1.4 s
-ms_marco,load_pim,17.28,file read 11.1 s + packing + DPU transfer 4.6 s
-tripclick,load_pim,6.3,file read 4.0 s + packing + DPU transfer 1.7 s

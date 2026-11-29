@@ -1,22 +1,4 @@
 #!/usr/bin/env python3
-"""Table: one operating point per system and dataset (DEEP1B-10M, MS MARCO,
-TripClick): Recall@10 (vs the exhaustive top-10), MRR@10 (vs qrels, text),
-latency per query on Compass's fast and slow networks, data per query and
-round trips, and persistent client and server state (IMPRESS server at 16 bits,
-32-bit elements in parentheses).
-
-  IMPRESS (CPU)  the same index on the CPU server (CPU_FFLAS; runs labelled
-              cpu-<dataset>-p65537-C<B>); server state = the payload as double.
-
-  IMPRESS     the chosen index (fewest bins for 0.9 recall, p = 65537): quality
-              from `run quality --label paper` on all queries, latency and
-              bytes from its encrypted sweep run (local time + 1 round trip +
-              bytes on the wire).
-  Compass     at matched recall: the ef_search whose Recall@10 is closest to
-              IMPRESS's on that dataset; latency including ORAM eviction.
-  HE-cluster  `run baselines`, fitted to all clusters.
-Writes summary_table.csv and summary_table.tex next to the figures.
-"""
 import csv
 import json
 
@@ -26,12 +8,10 @@ from common import (dataset_facts, PLOTS, ROOT, baseline_rows, compass_config, i
 DATASETS = [("deep1b-10M", "DEEP1B-10M"), ("ms_marco", "MS MARCO"), ("tripclick", "TripClick")]
 PRIME = 65537
 TARGET = 0.9
-BFV_CT = 2 * 8192 * 4 * 8   # bytes per fresh HE-cluster (BFV) ciphertext
+BFV_CT = 2 * 8192 * 4 * 8
 
 
 def impress_state(ds):
-    """(client bytes, server bytes at 16 / 32 bits, N, D) of the chosen
-    p = 65537 index (benchmarks/results/datasets.json)."""
     f = dataset_facts().get(ds, {}).get("impress")
     if not f:
         return None
@@ -40,8 +20,6 @@ def impress_state(ds):
 
 
 def he_cluster(ds):
-    """(client bytes, server bytes) of HE-cluster: centroids + assignment on the
-    client, one BFV ciphertext per packed cluster slice on the server."""
     f = dataset_facts().get(ds, {}).get("he_cluster")
     if not f:
         return None
@@ -71,9 +49,6 @@ def state_cols(client, server, server32=None):
 
 
 def compass_row(base, ds, net, recall=TARGET):
-    """Compass at its operating point (compass.OPERATING: ef_search, ef_spec,
-    ef_neighbor, PQ chosen near IMPRESS's recall); without a row for that
-    ef_search, the one whose Recall@10 is closest to `recall`."""
     rows = [r for r in base if r["system"] == "compass" and r["dataset"] == ds
             and r["network"] == net]
     ef = str(compass_config(ds).get("ef_search", ""))
@@ -97,10 +72,8 @@ def main():
                     "slow_ms": impress_latency_ms(run_slow, "slow"),
                     "mb": (float(run_fast["upload_bytes_avg"])
                            + float(run_fast["download_bytes_avg"])) / 1e6,
-                    "rounds": 1, **state_cols(*impress_state(ds)[:3])})
-        # IMPRESS on CPU (CPU_FFLAS, same index and results): separates the
-        # protocol's share of the gain from PIM's. Server state: the payload as
-        # double, as fflas stores it.
+                    "rounds": 1,
+                    **state_cols(impress_state(ds)[0], impress_state(ds)[2])})
         cpu_fast, cpu_slow = (impress_run(ds, PRIME, bins[ds], n, kind="cpu")
                               for n in ("fast", "slow"))
         if cpu_fast and cpu_slow:
@@ -111,7 +84,7 @@ def main():
                         "slow_ms": impress_latency_ms(cpu_slow, "slow"),
                         "mb": (float(cpu_fast["upload_bytes_avg"])
                                + float(cpu_fast["download_bytes_avg"])) / 1e6,
-                        "rounds": 1, **state_cols(st[0], st[2] * 2 if st else None)})
+                        "rounds": 1, **state_cols(st[0], st[2] if st else None)})
         fast, slow = compass_row(base, ds, "fast", rec), compass_row(base, ds, "slow", rec)
         if fast and slow:
             ef = fast.get("ef_search") or "preset"
@@ -121,8 +94,6 @@ def main():
                         "fast_ms": float(fast["full_latency_ms"]),
                         "slow_ms": float(slow["full_latency_ms"]),
                         "mb": float(fast["bytes"]) / 1e6, "rounds": float(fast["rounds"]),
-                        # client: its ORAM snapshot plus the PQ codes it ranks
-                        # neighbours with (loaded by the client only)
                         **state_cols(*(lambda c: (c.get("client_bytes"), c.get("server_bytes")))(
                             dataset_facts().get(ds, {}).get("compass", {})))})
         he = {r["network"]: r for r in base if r["system"] == "he-cluster" and r["dataset"] == ds}
@@ -144,33 +115,13 @@ def main():
             return f"{ms / 60e3:.0f} min"
         return f"{ms / 1e3:.2f} s" if ms >= 1e3 else f"{ms:.0f} ms"
 
-    lines = [r"\begin{tabular}{ll cc rr rr rr}", r"\toprule",
-             r" & & & & \multicolumn{2}{c}{Latency} & Data & Round & \multicolumn{2}{c}{State} \\",
-             r"\cmidrule(lr){5-6}\cmidrule(lr){9-10}",
-             r"Dataset & System & R@10 & MRR@10 & Fast & Slow & (MB) & trips & Client & Server \\",
-             r"\midrule"]
-    last = None
-    for r in out:
-        if last and r["dataset"] != last:
-            lines.append(r"\midrule")
-        cells = [r["dataset"] if r["dataset"] != last else "", r["system"].replace("IMPRESS", r"\sys{}"),
-                 f"{r['recall']:.3f}", f"{r['mrr']:.3f}" if r["mrr"] is not None else "--",
-                 lat(r["fast_ms"]), lat(r["slow_ms"]),
-                 f"{r['mb']:.1f}" if r["mb"] < 100 else f"{r['mb']:,.0f}",
-                 f"{r['rounds']:.0f}", fmt(r["client_bytes"]),
-                 fmt(r["server_bytes"]) + (f" ({fmt(r['server_32bit_bytes'])})"
-                                           if r["server_32bit_bytes"] else "")]
-        lines.append(" & ".join(cells) + r" \\")
-        last = r["dataset"]
-    lines += [r"\bottomrule", r"\end{tabular}"]
-    (PLOTS / "summary_table.tex").write_text("\n".join(lines) + "\n")
     for r in out:
         print(f"{r['dataset']:11s} {r['system']:22s} R@10 {r['recall']:.3f}  "
               f"MRR {r['mrr'] if r['mrr'] is None else round(r['mrr'], 3)}  "
               f"fast {lat(r['fast_ms']):>8s}  slow {lat(r['slow_ms']):>8s}  "
               f"{r['mb']:9.1f} MB  {r['rounds']:.0f} round trips  client {fmt(r['client_bytes'])}  "
               f"server {fmt(r['server_bytes'])}")
-    print("Saved:", PLOTS / "summary_table.csv", PLOTS / "summary_table.tex")
+    print("Saved:", PLOTS / "summary_table.csv")
 
 
 if __name__ == "__main__":

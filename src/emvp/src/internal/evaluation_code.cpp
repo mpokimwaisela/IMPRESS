@@ -17,7 +17,7 @@ uint32_t NextPow2(uint32_t x) {
   return n;
 }
 
-}  // namespace
+}
 
 EvaluationCode::EvaluationCode(uint32_t k, uint32_t l, const PrimeField& field)
     : k_(k), l_(l), p_(field.Mod()) {
@@ -58,5 +58,5 @@ std::vector<uint32_t> EvaluationCode::EncodeLSN(const uint32_t* message) const {
   return out;
 }
 
-}  // namespace linear_code
-}  // namespace emvp
+}
+}

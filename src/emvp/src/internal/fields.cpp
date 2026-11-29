@@ -24,7 +24,6 @@ inline void NoSimdMulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, 
 inline void SSE2AddVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, uint64_t length, uint32_t p) {
     uint64_t i = 0;
 
-    // Process 4 elements at a time
     for (; i + 4 <= length; i += 4) {
         __m128i va = _mm_loadu_si128((__m128i*)(a + i));
         __m128i vb = _mm_loadu_si128((__m128i*)(b + i));
@@ -32,7 +31,6 @@ inline void SSE2AddVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
         _mm_storeu_si128((__m128i*)(r + i), vr);
     }
 
-    // Handle remaining elements
     for (; i < length; ++i) {
         r[i] = a[i] + b[i];
     }
@@ -43,7 +41,6 @@ inline void SSE2AddVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
 inline void SSE2MulVector(uint32_t* r, const uint32_t* a, uint32_t b, uint64_t length, uint32_t p) {
     uint64_t i = 0;
 
-    // Process 4 elements at a time
     _sse2_fermat_prime op(p);
     if (!op.init()) {
         NoSimdMulVector(r, a, b, length, p);
@@ -72,7 +69,6 @@ inline void SSE2MulVector(uint32_t* r, const uint32_t* a, uint32_t b, uint64_t l
         _mm_storeu_si128((__m128i*)(r + i), vr);
     }
 
-    // Handle remaining elements
     for (; i < length; ++i) {
         r[i] = uint32_t((uint64_t(a[i]) * uint64_t(b)) % uint64_t(p));
     }
@@ -81,7 +77,6 @@ inline void SSE2MulVector(uint32_t* r, const uint32_t* a, uint32_t b, uint64_t l
 inline void SSE2MulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, uint64_t length, uint32_t p) {
     uint64_t i = 0;
 
-    // Process 4 elements at a time
     _sse2_fermat_prime op(p);
     if (!op.init()) {
         NoSimdMulVectors(r, a, b, length, p);
@@ -111,7 +106,6 @@ inline void SSE2MulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
         _mm_storeu_si128((__m128i*)(r + i), vr);
     }
 
-    // Handle remaining elements
     for (; i < length; ++i) {
         r[i] = uint32_t((uint64_t(a[i]) * uint64_t(b[i])) % uint64_t(p));
     }
@@ -123,7 +117,6 @@ inline void SSE2MulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
 inline void AVX2AddVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, uint64_t length, uint32_t p) {
     uint64_t i = 0;
 
-    // Process 8 elements at a time
     for (; i + 8 <= length; i += 8) {
         __m256i va = _mm256_loadu_si256((__m256i*)(a + i));
         __m256i vb = _mm256_loadu_si256((__m256i*)(b + i));
@@ -131,7 +124,6 @@ inline void AVX2AddVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
         _mm256_storeu_si256((__m256i*)(r + i), vr);
     }
 
-    // Handle remaining elements
     for (; i < length; ++i) {
         r[i] = a[i] + b[i];
     }
@@ -146,7 +138,6 @@ inline void AVX2MulVector(uint32_t* r, const uint32_t* a, uint32_t b, uint64_t l
 
     uint64_t i = 0;
 
-    // Process 8 elements at a time
     _avx2_fermat_prime op(p);
     if (!op.init()) {
         NoSimdMulVector(r, a, b, length, p);
@@ -161,9 +152,6 @@ inline void AVX2MulVector(uint32_t* r, const uint32_t* a, uint32_t b, uint64_t l
         __m256i va1 = _mm256_srli_si256(va0, 4);
         __m256i vx0 = _mm256_mul_epu32(va0, vb);
         __m256i vx1 = _mm256_mul_epu32(va1, vb);
-        // __m256i vr0a = _mm256_and_si256(vx0, mask32);
-        // __m256i vr0b = _mm256_and_si256(vx1, mask32);
-        // __m256i vr0c = _mm256_slli_epi64(_mm256_and_si256(vx1, mask32), 32);
         __m256i vr0 = _mm256_or_si256(_mm256_and_si256(vx0, mask32), _mm256_slli_epi64(_mm256_and_si256(vx1, mask32), 32));
         __m256i vy0 = _mm256_srli_si256(vx0, 4);
         __m256i vy1 = _mm256_srli_si256(vx1, 4);
@@ -173,20 +161,9 @@ inline void AVX2MulVector(uint32_t* r, const uint32_t* a, uint32_t b, uint64_t l
         __m256i T1 = _mm256_slli_epi32(vr1, 32U - shift);
         __m256i T = _mm256_or_si256(T0, T1);
         __m256i vr = op.compute(T, U);
-        // if (i == 0) {
-        //     std::cerr << std::hex << "va0=" << *(uint32_t*)(&va0) << " va1=" << *(uint32_t*)(&va1)
-        //         << " vx0=" << *(uint32_t*)(&vx0) << " vx1=" << *(uint32_t*)(&vx1)
-        //         << " vr0a=" << *(uint32_t*)(&vr0a) << " vr0b=" << *(uint32_t*)(&vr0b) << " vr0c=" << *(uint32_t*)(&vr0c)
-        //         << " vr0=" << *(uint32_t*)(&vr0) << " vr1=" << *(uint32_t*)(&vr1)
-        //         << " T0=" << *(uint32_t*)(&T0) << " T1=" << *(uint32_t*)(&T1)
-        //         << " U=" << *(uint32_t*)(&U) << " T=" << *(uint32_t*)(&T)
-        //         << " mask=" << *(uint32_t*)(&mask) << " shift=" << shift << " mask32=" << *(uint32_t*)(&mask32)
-        //         << std::endl;
-        // }
         _mm256_storeu_si256((__m256i*)(r + i), vr);
     }
 
-    // Handle remaining elements
     for (; i < length; ++i) {
         r[i] = uint32_t((uint64_t(a[i]) * uint64_t(b)) % uint64_t(p));
     }
@@ -199,7 +176,6 @@ inline void AVX2MulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
 
     uint64_t i = 0;
 
-    // Process 8 elements at a time
     _avx2_fermat_prime op(p);
     if (!op.init()) {
         NoSimdMulVectors(r, a, b, length, p);
@@ -215,9 +191,6 @@ inline void AVX2MulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
         __m256i vb1 = _mm256_srli_si256(vb0, 4);
         __m256i vx0 = _mm256_mul_epu32(va0, vb0);
         __m256i vx1 = _mm256_mul_epu32(va1, vb1);
-        // __m256i vr0a = _mm256_and_si256(vx0, mask32);
-        // __m256i vr0b = _mm256_and_si256(vx1, mask32);
-        // __m256i vr0c = _mm256_slli_epi64(_mm256_and_si256(vx1, mask32), 32);
         __m256i vr0 = _mm256_or_si256(_mm256_and_si256(vx0, mask32), _mm256_slli_epi64(_mm256_and_si256(vx1, mask32), 32));
         __m256i vy0 = _mm256_srli_si256(vx0, 4);
         __m256i vy1 = _mm256_srli_si256(vx1, 4);
@@ -227,21 +200,9 @@ inline void AVX2MulVectors(uint32_t* r, const uint32_t* a, const uint32_t* b, ui
         __m256i T1 = _mm256_slli_epi32(vr1, 32U - shift);
         __m256i T = _mm256_or_si256(T0, T1);
         __m256i vr = op.compute(T, U);
-        // if (i == 0) {
-        //     std::cerr << std::hex << "a=" << *a << " b=" << *b
-        //         << " va0=" << *(uint32_t*)(&va0) << " va1=" << *(uint32_t*)(&va1)
-        //         << " vx0=" << *(uint32_t*)(&vx0) << " vx1=" << *(uint32_t*)(&vx1)
-        //         << " vr0a=" << *(uint32_t*)(&vr0a) << " vr0b=" << *(uint32_t*)(&vr0b) << " vr0c=" << *(uint32_t*)(&vr0c)
-        //         << " vr0=" << *(uint32_t*)(&vr0) << " vr1=" << *(uint32_t*)(&vr1)
-        //         << " T0=" << *(uint32_t*)(&T0) << " T1=" << *(uint32_t*)(&T1)
-        //         << " U=" << *(uint32_t*)(&U) << " T=" << *(uint32_t*)(&T) << " vr=" << *(uint32_t*)(&vr)
-        //         << " mask=" << *(uint32_t*)(&mask) << " shift=" << shift << " mask32=" << *(uint32_t*)(&mask32)
-        //         << std::endl;
-        // }
         _mm256_storeu_si256((__m256i*)(r + i), vr);
     }
 
-    // Handle remaining elements
     for (; i < length; ++i) {
         r[i] = uint32_t((uint64_t(a[i]) * uint64_t(b[i])) % uint64_t(p));
     }

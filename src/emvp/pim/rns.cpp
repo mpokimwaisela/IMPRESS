@@ -18,9 +18,8 @@ namespace {
 static constexpr uint32_t kFermatP = 65537u;
 
 RnsModuliMode GetRnsModuliMode() {
-  const char* raw = std::getenv("EMVP_PIM_RNS_MODULI_MODE");
-  if (raw == nullptr || raw[0] == '\0' || 
-      std::string(raw) == "coprime" || 
+  const char *raw = std::getenv("EMVP_PIM_RNS_MODULI_MODE");
+  if (raw == nullptr || raw[0] == '\0' || std::string(raw) == "coprime" ||
       std::string(raw) == "pairwise_coprime" ||
       std::string(raw) == "pairwise-coprime") {
     return RnsModuliMode::kPairwiseCoprime;
@@ -33,10 +32,10 @@ RnsModuliMode GetRnsModuliMode() {
       " (expected 'coprime' or 'prime').");
 }
 
-}  // namespace
+}
 
 static inline uint32_t ReduceU16ModSmall(uint32_t value,
-                                         const RnsModulusInfo& info) {
+                                         const RnsModulusInfo &info) {
   const uint32_t modulus = info.modulus;
   const uint32_t q = (value * static_cast<uint32_t>(info.barrett_mu)) >> 16;
   uint32_t r = value - q * modulus;
@@ -49,14 +48,12 @@ static inline uint32_t ReduceU16ModSmall(uint32_t value,
   return r;
 }
 
-uint32_t ReconstructRnsValue(const uint8_t* residues,
-                             uint32_t stride,
-                             const RnsBasis& basis,
-                             uint32_t modulus) {
+uint32_t ReconstructRnsValue(const uint8_t *residues, uint32_t stride,
+                             const RnsBasis &basis, uint32_t modulus) {
   const size_t nr_moduli = basis.metadata.size();
   uint32_t coeff_local[16];
   std::vector<uint32_t> coeff_dynamic;
-  uint32_t* coeff = coeff_local;
+  uint32_t *coeff = coeff_local;
   if (nr_moduli > 16u) {
     coeff_dynamic.resize(nr_moduli, 0u);
     coeff = coeff_dynamic.data();
@@ -65,7 +62,7 @@ uint32_t ReconstructRnsValue(const uint8_t* residues,
   coeff[0] = residues[0];
   uint64_t result = coeff[0] % modulus;
   for (size_t i = 1; i < nr_moduli; ++i) {
-    const RnsModulusInfo& info = basis.metadata[i];
+    const RnsModulusInfo &info = basis.metadata[i];
     const uint32_t mi = info.modulus;
     uint32_t t = residues[i * stride];
     for (size_t j = 0; j < i; ++j) {
@@ -74,8 +71,8 @@ uint32_t ReconstructRnsValue(const uint8_t* residues,
       if (t >= mi) {
         t -= mi;
       }
-      t = ReduceU16ModSmall(
-          t * basis.garner_pair_inverses[i * nr_moduli + j], info);
+      t = ReduceU16ModSmall(t * basis.garner_pair_inverses[i * nr_moduli + j],
+                            info);
     }
     coeff[i] = t;
     result += static_cast<uint64_t>(t) * basis.prefix_mod_p[i];
@@ -85,19 +82,16 @@ uint32_t ReconstructRnsValue(const uint8_t* residues,
 }
 
 #if defined(__AVX2__)
-static inline __m256i Load8ResiduesAsU32(const uint8_t* ptr) {
-  const __m128i bytes = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(ptr));
+static inline __m256i Load8ResiduesAsU32(const uint8_t *ptr) {
+  const __m128i bytes = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(ptr));
   return _mm256_cvtepu8_epi32(bytes);
 }
 
-static inline __m256i ReduceSmallModAvx2(__m256i value,
-                                         __m256i mod_vec,
+static inline __m256i ReduceSmallModAvx2(__m256i value, __m256i mod_vec,
                                          __m256i mu_vec) {
-  const __m256i q =
-      _mm256_srli_epi32(_mm256_mullo_epi32(value, mu_vec), 16);
+  const __m256i q = _mm256_srli_epi32(_mm256_mullo_epi32(value, mu_vec), 16);
   __m256i r = _mm256_sub_epi32(value, _mm256_mullo_epi32(q, mod_vec));
-  const __m256i mod_minus_1 =
-      _mm256_sub_epi32(mod_vec, _mm256_set1_epi32(1));
+  const __m256i mod_minus_1 = _mm256_sub_epi32(mod_vec, _mm256_set1_epi32(1));
   const __m256i ge_mask = _mm256_cmpgt_epi32(r, mod_minus_1);
   r = _mm256_sub_epi32(r, _mm256_and_si256(ge_mask, mod_vec));
   const __m256i ge_mask2 = _mm256_cmpgt_epi32(r, mod_minus_1);
@@ -115,12 +109,9 @@ static inline __m256i ReduceModFermatAvx2(__m256i value) {
   return _mm256_add_epi32(reduced, _mm256_and_si256(neg_mask, mod_vec));
 }
 
-void ReconstructRnsBlockAvx2(uint32_t* dst_blk,
-                             const uint8_t* src_blk,
-                             uint32_t local_rows,
-                             uint32_t stride,
-                             const RnsBasis& basis,
-                             uint32_t modulus) {
+void ReconstructRnsBlockAvx2(uint32_t *dst_blk, const uint8_t *src_blk,
+                             uint32_t local_rows, uint32_t stride,
+                             const RnsBasis &basis, uint32_t modulus) {
   constexpr size_t kMaxAvxResidues = 16u;
   const size_t nr_moduli = basis.metadata.size();
   if (nr_moduli == 0u || nr_moduli > kMaxAvxResidues) {
@@ -130,7 +121,7 @@ void ReconstructRnsBlockAvx2(uint32_t* dst_blk,
     return;
   }
 
-  const uint8_t* plane_bases[kMaxAvxResidues];
+  const uint8_t *plane_bases[kMaxAvxResidues];
   for (size_t i = 0; i < nr_moduli; ++i) {
     plane_bases[i] = src_blk + i * static_cast<size_t>(stride);
   }
@@ -142,7 +133,7 @@ void ReconstructRnsBlockAvx2(uint32_t* dst_blk,
 
     coeff[0] = Load8ResiduesAsU32(plane_bases[0] + row);
     for (size_t i = 1; i < nr_moduli; ++i) {
-      const RnsModulusInfo& info = basis.metadata[i];
+      const RnsModulusInfo &info = basis.metadata[i];
       const uint32_t mi = info.modulus;
       const __m256i mi_vec = _mm256_set1_epi32(static_cast<int>(mi));
       const __m256i mu_vec =
@@ -156,8 +147,7 @@ void ReconstructRnsBlockAvx2(uint32_t* dst_blk,
         const __m256i diff =
             _mm256_add_epi32(t, _mm256_sub_epi32(mi_vec, coeff_mod));
         const __m256i diff_sub = _mm256_sub_epi32(diff, mi_vec);
-        const __m256i ge_mask =
-            _mm256_cmpgt_epi32(diff, mi_minus_1_vec);
+        const __m256i ge_mask = _mm256_cmpgt_epi32(diff, mi_minus_1_vec);
         t = _mm256_blendv_epi8(diff, diff_sub, ge_mask);
 
         const __m256i inv_vec = _mm256_set1_epi32(
@@ -174,15 +164,15 @@ void ReconstructRnsBlockAvx2(uint32_t* dst_blk,
       for (size_t i = 1; i < nr_moduli; ++i) {
         const __m256i prefix_vec =
             _mm256_set1_epi32(static_cast<int>(basis.prefix_mod_p[i]));
-        result = _mm256_add_epi32(
-            result, _mm256_mullo_epi32(coeff[i], prefix_vec));
+        result =
+            _mm256_add_epi32(result, _mm256_mullo_epi32(coeff[i], prefix_vec));
       }
       result = ReduceModFermatAvx2(result);
-      _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst_blk + row), result);
+      _mm256_storeu_si256(reinterpret_cast<__m256i *>(dst_blk + row), result);
     } else {
       alignas(32) uint32_t coeff_lanes[kMaxAvxResidues][8];
       for (size_t i = 0; i < nr_moduli; ++i) {
-        _mm256_store_si256(reinterpret_cast<__m256i*>(coeff_lanes[i]),
+        _mm256_store_si256(reinterpret_cast<__m256i *>(coeff_lanes[i]),
                            coeff[i]);
       }
 
@@ -204,22 +194,18 @@ void ReconstructRnsBlockAvx2(uint32_t* dst_blk,
 }
 #endif
 
-
 RnsBasisBuilder::RnsBasisBuilder(RnsModuliMode mode) : mode_(mode) {}
 
 std::vector<uint8_t> RnsBasisBuilder::GetCandidates() const {
   if (mode_ == RnsModuliMode::kPrime) {
-    // Hardcoded list of prime candidates in descending order
     static const std::vector<uint8_t> kRnsPrimeCandidates = {
         251, 241, 239, 233, 229, 227, 223, 211, 199, 197, 193, 191, 181, 179,
         173, 167, 163, 157, 151, 149, 139, 137, 131, 127, 113, 109, 107, 103,
-        101,  97,  89,  83,  79,  73,  71,  67,  61,  59,  53,  47,  43,  41,
-         37,  31,  29,  23,  19,  17,  13,  11,   7,   5,   3,   2,
+        101, 97,  89,  83,  79,  73,  71,  67,  61,  59,  53,  47,  43,  41,
+        37,  31,  29,  23,  19,  17,  13,  11,  7,   5,   3,   2,
     };
     return kRnsPrimeCandidates;
   } else {
-    // Pairwise coprime: greedily select from 255 down to 2
-    // Each number must have gcd=1 with all previously selected
     std::vector<uint8_t> candidates;
     candidates.reserve(64);
     for (int candidate = 255; candidate >= 2; --candidate) {
@@ -239,7 +225,6 @@ std::vector<uint8_t> RnsBasisBuilder::GetCandidates() const {
 }
 
 uint32_t RnsBasisBuilder::ModInverse(uint32_t a, uint32_t mod) const {
-  // Extended Euclidean algorithm to compute modular inverse
   int32_t t = 0;
   int32_t new_t = 1;
   int32_t r = static_cast<int32_t>(mod);
@@ -258,7 +243,8 @@ uint32_t RnsBasisBuilder::ModInverse(uint32_t a, uint32_t mod) const {
   }
 
   if (r != 1) {
-    throw std::runtime_error("RnsBasisBuilder: modular inverse does not exist.");
+    throw std::runtime_error(
+        "RnsBasisBuilder: modular inverse does not exist.");
   }
   if (t < 0) {
     t += static_cast<int32_t>(mod);
@@ -276,18 +262,16 @@ RnsBasis RnsBasisBuilder::Build(uint32_t field_modulus, uint32_t dot_length,
   basis.dynamic_range = 1u;
   uint32_t prefix_mod_p = 1u % field_modulus;
 
-  // Compute dynamic range target
   const unsigned __int128 max_term =
       static_cast<unsigned __int128>(field_modulus - 1u) *
       static_cast<unsigned __int128>(field_modulus - 1u);
   const unsigned __int128 half = (field_modulus - 1u) / 2u;
   const unsigned __int128 centered_bound =
-      static_cast<unsigned __int128>(dot_length) * half * half;  // B
+      static_cast<unsigned __int128>(dot_length) * half * half;
   const unsigned __int128 target =
       centered ? 2u * centered_bound + 1u
                : static_cast<unsigned __int128>(dot_length) * max_term + 1u;
 
-  // Greedily add moduli until dynamic range exceeds target
   const auto add_candidate = [&](uint8_t candidate) {
     RnsModulusInfo info{};
     info.modulus = candidate;
@@ -310,13 +294,13 @@ RnsBasis RnsBasisBuilder::Build(uint32_t field_modulus, uint32_t dot_length,
   }
 
   if (basis.dynamic_range <= target) {
-    throw std::runtime_error(
-        "RnsBasisBuilder: unable to build RNS basis with sufficient dynamic range.");
+    throw std::runtime_error("RnsBasisBuilder: unable to build RNS basis with "
+                             "sufficient dynamic range.");
   }
 
   if (centered) {
     basis.centered = true;
-    for (const auto& info : basis.metadata) {
+    for (const auto &info : basis.metadata) {
       basis.centered_offsets.push_back(
           static_cast<uint8_t>(centered_bound % info.modulus));
     }
@@ -324,38 +308,33 @@ RnsBasis RnsBasisBuilder::Build(uint32_t field_modulus, uint32_t dot_length,
         static_cast<uint32_t>(centered_bound % field_modulus);
   }
 
-  // Build Garner pair inverses: inv[i][j] = inv of m[j] mod m[i]
   const size_t nr_moduli = basis.metadata.size();
   basis.garner_pair_inverses.assign(nr_moduli * nr_moduli, 0u);
   for (size_t i = 1; i < nr_moduli; ++i) {
     const uint32_t mi = basis.metadata[i].modulus;
     for (size_t j = 0; j < i; ++j) {
       const uint32_t mj = basis.metadata[j].modulus;
-      basis.garner_pair_inverses[i * nr_moduli + j] =
-          ModInverse(mj % mi, mi);
+      basis.garner_pair_inverses[i * nr_moduli + j] = ModInverse(mj % mi, mi);
     }
   }
 
   return basis;
 }
 
-// RnsBasis factory methods
-
 RnsBasis RnsBasis::CreateDefault(uint32_t field_modulus, uint32_t dot_length) {
   const RnsModuliMode mode = GetRnsModuliMode();
   return CreateWithMode(field_modulus, dot_length, mode);
 }
 
-RnsBasis RnsBasis::CreateCentered(uint32_t field_modulus,
-                                  uint32_t dot_length) {
+RnsBasis RnsBasis::CreateCentered(uint32_t field_modulus, uint32_t dot_length) {
   RnsBasisBuilder builder(GetRnsModuliMode());
-  return builder.Build(field_modulus, dot_length, /*centered=*/true);
+  return builder.Build(field_modulus, dot_length, true);
 }
 
 RnsBasis RnsBasis::CreateWithMode(uint32_t field_modulus, uint32_t dot_length,
-                                   RnsModuliMode mode) {
+                                  RnsModuliMode mode) {
   RnsBasisBuilder builder(mode);
   return builder.Build(field_modulus, dot_length);
 }
 
-}  // namespace emvp
+}

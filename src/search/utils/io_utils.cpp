@@ -13,7 +13,7 @@ bool HasSuffix(const std::string &value, const std::string &suffix) {
          value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-}  // namespace
+}
 
 std::vector<float> LoadF32Matrix(const std::string &path, int *out_rows, int *out_dim,
                                  int max_rows) {
@@ -46,7 +46,6 @@ std::vector<float> LoadF32Matrix(const std::string &path, int *out_rows, int *ou
   }
   return data;
 }
-
 
 std::vector<std::vector<int>> LoadQrelsInt(const std::string &path, int n_queries) {
   if (HasSuffix(path, ".ibin")) {

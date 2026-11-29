@@ -152,11 +152,6 @@ std::vector<int> TopKIdsByScore(const std::vector<IdT>& ids,
   return top_ids;
 }
 
-// Top-k distinct ids, each id ranked by its best score; equal scores rank the
-// smaller id first, so the result does not depend on the candidate order.
-// Large inputs are scanned in parallel blocks and the block results merged:
-// exact, since an id in the overall top-k is in the top-k of the block holding
-// its best score.
 template <typename IdT, typename ScoreT>
 std::vector<int> TopKUniqueIdsByScore(const std::vector<IdT>& ids,
                                       const std::vector<ScoreT>& scores,
@@ -181,7 +176,7 @@ std::vector<int> TopKUniqueIdsByScore(const std::vector<IdT>& ids,
   };
 
   std::vector<Item> top;
-  if (k_use > 256) {  // large k: deduplicate by sorting, then select
+  if (k_use > 256) {
     std::vector<Item> items(n);
     for (size_t i = 0; i < n; ++i) {
       items[i] = Item(scores[i], static_cast<int>(ids[i]));
@@ -197,7 +192,6 @@ std::vector<int> TopKUniqueIdsByScore(const std::vector<IdT>& ids,
     items.resize(keep);
     top = std::move(items);
   } else {
-    // `list` stays sorted best first, with distinct ids and at most k_use items.
     auto offer = [&](std::vector<Item>& list, const Item& item) {
       if (static_cast<int>(list.size()) == k_use && !better(item, list.back())) {
         return;

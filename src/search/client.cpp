@@ -30,13 +30,11 @@
 #include <stdexcept>
 #include <string>
 #include <filesystem>
-#include <thread>
 #include <utility>
 #include <vector>
 
 namespace {
 
-// Router dot products, accumulated in double (SIMD via OpenMP).
 inline double DotF(const float* a, const float* b, uint32_t n) {
   double acc = 0.0;
 #pragma omp simd reduction(+ : acc)
@@ -66,14 +64,12 @@ using IMPRESS::ClusterStats;
 using IMPRESS::ComputeClusterStats;
 using IMPRESS::MatrixPathForState;
 using IMPRESS::LoadBuildState;
-using IMPRESS::LoadMatrixPayload;
 using IMPRESS::PercentileMs;
 using IMPRESS::PrintSizeExpansion;
 using IMPRESS::RecvResult;
 using IMPRESS::SaveBuildState;
 using IMPRESS::SaveMatrixPayload;
 using IMPRESS::SendSearch;
-using IMPRESS::SendUpload;
 using IMPRESS::StageTotals;
 
 double QueryPrepMs(const StageTotals& totals) {
@@ -90,59 +86,43 @@ void PrintClientStageTotals(const char* label, const StageTotals& totals) {
             << " ranking=" << totals.rank_ms << "\n";
 }
 
-}  // namespace
-
-// ---- Main ------------------------------------------------------------------
+}
 
 int main(int argc, char** argv) {
   std::string mode;
-  std::string host = "127.0.0.1";
+  const std::string host = "127.0.0.1";
   int port = 9091;
 
   std::string corpus_path;
   std::string queries_path;
   std::string qrels_path;
   std::string state_path = "impress_state.bin";
-  std::string payload_path;
   std::string ivf_index_dir;
 
   int k = 10;
   int max_queries = -1;
-  int concurrency = 0;        // --concurrency N: throughput run (search mode)
-  double duration_s = 60.0;  // --duration: measured window of a throughput run
-  double warmup_s = 5.0;     // --warmup-s: unmeasured start of a throughput run
-  int max_corpus = -1;
   uint32_t prime = 65537;
   int threads = 0;
   bool measure_recall = false;
-  bool upload_after_build = true;
   std::string metrics_json_path;
-  std::string results_out_path;  // ranked top-k ids per query (int32 bin)
+  std::string results_out_path;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
     if      (arg == "--mode" && i + 1 < argc)             mode = argv[++i];
-    else if (arg == "--host" && i + 1 < argc)             host = argv[++i];
     else if (arg == "--port" && i + 1 < argc)             port = std::stoi(argv[++i]);
     else if (arg == "--corpus" && i + 1 < argc)           corpus_path = argv[++i];
     else if (arg == "--queries" && i + 1 < argc)          queries_path = argv[++i];
     else if (arg == "--qrels" && i + 1 < argc)            qrels_path = argv[++i];
     else if (arg == "--state" && i + 1 < argc)            state_path = argv[++i];
-    else if ((arg == "--payload" || arg == "--payload-path") && i + 1 < argc)
-                                                          payload_path = argv[++i];
     else if (arg == "--ivf-index" && i + 1 < argc)        ivf_index_dir = argv[++i];
     else if (arg == "--k" && i + 1 < argc)                k = std::stoi(argv[++i]);
     else if (arg == "--max-queries" && i + 1 < argc)      max_queries = std::stoi(argv[++i]);
-    else if (arg == "--concurrency" && i + 1 < argc)      concurrency = std::stoi(argv[++i]);
-    else if (arg == "--duration" && i + 1 < argc)         duration_s = std::stod(argv[++i]);
-    else if (arg == "--warmup-s" && i + 1 < argc)         warmup_s = std::stod(argv[++i]);
-    else if (arg == "--max-corpus" && i + 1 < argc)       max_corpus = std::stoi(argv[++i]);
     else if (arg == "--prime" && i + 1 < argc)            prime = static_cast<uint32_t>(std::stoul(argv[++i]));
     else if (arg == "--threads" && i + 1 < argc)          threads = std::stoi(argv[++i]);
     else if (arg == "--measure-recall")                    measure_recall = true;
     else if (arg == "--metrics-json" && i + 1 < argc)     metrics_json_path = argv[++i];
     else if (arg == "--results-out" && i + 1 < argc)      results_out_path = argv[++i];
-    else if (arg == "--no-upload" || arg == "--build-only") upload_after_build = false;
   }
 
   try {
@@ -155,20 +135,12 @@ int main(int argc, char** argv) {
       if (corpus_path.empty() || ivf_index_dir.empty())
         throw std::runtime_error("--mode build requires --corpus and --ivf-index");
 
-      // The partition comes from an IVF index (`impress.py prepare ivf`:
-      // clusters, centroids, chunk placement and router precomputed).
       auto ivf = std::make_unique<IMPRESS::IvfIndex>(IMPRESS::LoadIvfIndex(ivf_index_dir));
       const int effective_max_corpus = static_cast<int>(ivf->points);
       std::cout << "Loaded IVF index: " << ivf_index_dir << " K=" << ivf->K
                 << " rows=" << ivf->M << " chunks=" << ivf->chunks
                 << " B=" << ivf->chunk_B << " N=" << ivf->points << "\n";
-      if (max_corpus > 0 && max_corpus != effective_max_corpus) {
-        throw std::runtime_error(
-            "--max-corpus does not match the index; build a matching index "
-            "for that corpus size");
-      }
 
-      // 1. Load corpus
       int n_samples = 0, dim = 0;
       auto corpus = LoadF32Matrix(corpus_path, &n_samples, &dim,
                                   effective_max_corpus);
@@ -241,7 +213,7 @@ int main(int argc, char** argv) {
         std::vector<int32_t> id_map_flat = matrix.id_map_flat;
 
         timer.Reset();
-        const emvp::Key128 key = emvp::RandomKey128();   // fresh per build
+        const emvp::Key128 key = emvp::RandomKey128();
         emvp::SecretKey sk = cmvp.KeyGen(key);
         cmvp.Encode(std::move(matrix), sk);
         std::cout << "Chunked EMVP payload generation: "
@@ -255,7 +227,7 @@ int main(int argc, char** argv) {
         bs.p = qp.p;
         bs.m = payload.rows;
         bs.n = payload.cols;
-        bs.l = payload.cols;      // Server Answer only needs m/n/s/b/p.
+        bs.l = payload.cols;
         bs.k_crypto = 0;
         bs.s = chunk_params.s * cmvp.NumChunks();
         bs.b = chunk_params.b;
@@ -290,30 +262,16 @@ int main(int argc, char** argv) {
         SaveMatrixPayload(payload_path, payload);
         std::cout << "Saved payload matrix to " << payload_path << "\n";
 
-        if (!upload_after_build) {
-          std::cout << "Build complete; upload skipped by --no-upload.\n";
-          return 0;
-        }
-
-        timer.Reset();
-        int fd = IMPRESS::ConnectTcp(host, port);
-        if (fd < 0) throw std::runtime_error("Failed to connect to server");
-
-        IMPRESS::Meta meta = BuildMetaFromState(bs);
-        SendUpload(fd, meta, std::move(payload));
-        close(fd);
-        std::cout << "Upload to server: " << timer.ElapsedMs() << " ms\n";
         std::cout << "Build complete.\n";
       }
 
     } else if (mode == "load") {
-      // Server on this machine: it reads the payload file itself.
       if (state_path.empty())
         throw std::runtime_error("--mode load requires --state for metadata");
 
       auto bs = LoadBuildState(state_path);
-      const std::string file = std::filesystem::absolute(
-          payload_path.empty() ? MatrixPathForState(state_path) : payload_path).string();
+      const std::string file =
+          std::filesystem::absolute(MatrixPathForState(state_path)).string();
 
       Timer timer;
       int fd = IMPRESS::ConnectTcp(host, port);
@@ -323,35 +281,12 @@ int main(int argc, char** argv) {
       std::cout << "Server load of " << file << ": " << timer.ElapsedMs() << " ms\n";
       std::cout << "Load complete.\n";
 
-    } else if (mode == "upload") {
-      if (state_path.empty())
-        throw std::runtime_error("--mode upload requires --state for metadata");
-
-      auto bs = LoadBuildState(state_path);
-      const std::string upload_payload_path =
-          payload_path.empty() ? MatrixPathForState(state_path) : payload_path;
-      auto payload = LoadMatrixPayload(upload_payload_path, bs.m, bs.n);
-      std::cout << "Loaded upload artifact: state=" << state_path
-                << " payload=" << upload_payload_path
-                << " matrix=" << payload.rows << " x " << payload.cols << "\n";
-
-      Timer timer;
-      int fd = IMPRESS::ConnectTcp(host, port);
-      if (fd < 0) throw std::runtime_error("Failed to connect to server");
-
-      const auto meta = BuildMetaFromState(bs);
-      SendUpload(fd, meta, std::move(payload));
-      close(fd);
-      std::cout << "Upload to server: " << timer.ElapsedMs() << " ms\n";
-      std::cout << "Upload complete.\n";
-
     } else if (mode == "search") {
       if (state_path.empty())
         throw std::runtime_error("--mode search requires --state");
       if (queries_path.empty())
         throw std::runtime_error("--mode search requires --queries");
 
-      // 1. Load build state
       auto bs = LoadBuildState(state_path);
       if (bs.protocol != BuildState::Protocol::kChunkedIvf) {
         throw std::runtime_error(
@@ -361,14 +296,12 @@ int main(int argc, char** argv) {
       if (bs.chunk_B == 0) {
         throw std::runtime_error("IVF state is missing chunk_B");
       }
-      // One query fetches the routed cluster of every chunk.
       const int n_probe = static_cast<int>(bs.K / bs.chunk_B);
       std::cout << "Loaded state: K=" << bs.K << " D=" << bs.D
                 << " M_max=" << bs.M_max << " l=" << bs.l
                 << " n=" << bs.n << " s=" << bs.s
                 << " n_probe=" << n_probe << " protocol=ivf\n";
 
-      // 2. Reconstruct the client-side cryptographic helper + SecretKey.
       std::unique_ptr<IMPRESS::ChunkedRingMVP> cmvp;
       emvp::SecretKey sk;
       {
@@ -394,7 +327,6 @@ int main(int argc, char** argv) {
       IMPRESS::QuantParams qp{
           bs.p, IMPRESS::ComputeQueryScale(bs.p, static_cast<int>(bs.D))};
 
-      // 3. Load queries
       int n_queries_total = 0, q_dim = 0;
       auto queries = LoadF32Matrix(queries_path, &n_queries_total, &q_dim);
       if (static_cast<uint32_t>(q_dim) != bs.D)
@@ -402,10 +334,6 @@ int main(int argc, char** argv) {
       if (max_queries > 0 && max_queries < n_queries_total)
         n_queries_total = max_queries;
 
-      // 4. Setup the router: the stored centroids, or the IVF sub-centroid router (BuildState::router_R > 0) on the int8 codes
-      // (4x less memory traffic than floats), accumulated in double so the
-      // plaintext simulation (ivf_index.Router) picks the same clusters. For
-      // L2, the squared norms of the sub-centroids and centroids.
       const bool l2 = bs.metric == BuildState::Metric::kL2;
       std::vector<double> rep_norms, centroid_norms;
       if (bs.router_R > 0) {
@@ -426,7 +354,6 @@ int main(int argc, char** argv) {
         std::cout << "IVF router: " << bs.router_R << " sub-centroids per cluster, "
                   << "shrink " << bs.router_shrink << "\n";
       }
-      // Sub-centroid router score of cluster k (higher is better).
       auto router_score = [&](const float* q, uint32_t k) {
         double sim_c = DotF(q, bs.centroids.data() + static_cast<size_t>(k) * bs.D, bs.D);
         if (l2) sim_c = 2.0 * sim_c - centroid_norms[k];
@@ -440,14 +367,13 @@ int main(int argc, char** argv) {
         }
         return (1.0 - bs.router_shrink) * best_rep + bs.router_shrink * sim_c;
       };
-      // IVF: best cluster of every chunk; returns the local slot per chunk.
       auto route_ivf = [&](const std::vector<float>& q) {
         const uint32_t B = bs.chunk_B;
-        std::vector<int> slots((bs.K + B - 1) / B, -1);  // last chunk may be short
+        std::vector<int> slots((bs.K + B - 1) / B, -1);
         if (bs.router_R > 0) {
           const int n_chunks = static_cast<int>(slots.size());
 #pragma omp parallel for schedule(static)
-          for (int c = 0; c < n_chunks; ++c) {  // chunks are independent
+          for (int c = 0; c < n_chunks; ++c) {
             double best = -std::numeric_limits<double>::infinity();
             for (uint32_t s = 0; s < std::min(B, bs.K - c * B); ++s) {
               const double score = router_score(q.data(), c * B + s);
@@ -464,7 +390,7 @@ int main(int argc, char** argv) {
           for (uint32_t s = 0; s < std::min(B, bs.K - c * B); ++s) {
             const float* cen =
                 bs.centroids.data() + static_cast<size_t>(c * B + s) * bs.D;
-            float score = 0.0f;  // lower is nearer
+            float score = 0.0f;
             if (bs.metric == BuildState::Metric::kL2) {
               for (uint32_t j = 0; j < bs.D; ++j) {
                 const float d = q[j] - cen[j];
@@ -481,7 +407,6 @@ int main(int argc, char** argv) {
         }
         return slots;
       };
-      // 5. Optional: load truth for recall measurement
       std::vector<std::vector<int>> qrels;
       const bool use_qrels = measure_recall;
       if (measure_recall && qrels_path.empty()) {
@@ -493,171 +418,6 @@ int main(int argc, char** argv) {
         qrels = LoadQrelsInt(qrels_path, n_queries_total);
       }
 
-      if (concurrency > 0) {
-        // Throughput run (closed loop): the --max-queries queries are built and
-        // encrypted first, so client work does not compete with the server on
-        // a shared machine. A reference pass sends each once on one connection
-        // (decoded: recall, and a checksum of its response). Then `concurrency`
-        // connections each send them round-robin, the next as soon as the
-        // previous response arrives, for warmup_s + duration_s; completions in
-        // the last duration_s count. Each connection checks its first response
-        // to every query against that query's reference checksum (same encrypted
-        // query => same answer); checking every 21 MB response would leave the
-        // server idle between queries at N = 1.
-        struct Built {
-          std::vector<emvp::SlsnQuery> queries;
-          std::vector<emvp::SlsnAux> aux;
-          std::vector<int> probes;
-        };
-        std::vector<Built> built(n_queries_total);
-        for (int qi = 0; qi < n_queries_total; ++qi) {
-          std::vector<float> q(queries.begin() + static_cast<size_t>(qi) * q_dim,
-                               queries.begin() + static_cast<size_t>(qi + 1) * q_dim);
-          const std::vector<int> slots = route_ivf(q);
-          for (uint32_t c = 0; c < slots.size(); ++c)
-            built[qi].probes.push_back(static_cast<int>(c * bs.chunk_B) + slots[c]);
-          auto q_fp = IMPRESS::QuantizeVec(q.data(), q_dim, qp);
-          auto [query, aux] = cmvp->CombinedQueryPerChunk(q_fp, slots, q_dim, sk);
-          built[qi].queries.push_back(std::move(query));
-          built[qi].aux = std::move(aux);
-        }
-        const uint32_t resp_size = static_cast<uint32_t>(bs.s) * bs.m;
-        auto checksum = [](const std::vector<uint32_t>& v) {
-          uint64_t a = 0, b = 0;   // sum and position-weighted sum
-          for (size_t i = 0; i < v.size(); ++i) {
-            a += v[i];
-            b += static_cast<uint64_t>(v[i]) * (i + 1);
-          }
-          return a * 0x9E3779B97F4A7C15ull ^ b;
-        };
-
-        // Reference pass.
-        std::vector<uint64_t> reference(n_queries_total);
-        double recall_sum = 0.0, mrr_sum = 0.0;
-        int recall_count = 0;
-        {
-          int fd = IMPRESS::ConnectTcp(host, port);
-          if (fd < 0) throw std::runtime_error("Failed to connect to server");
-          IMPRESS::SearchResponse result;
-          for (int qi = 0; qi < n_queries_total; ++qi) {
-            const Built& b = built[qi];
-            SendSearch(fd, 1, b.queries, bs.p);
-            RecvResult(fd, resp_size, bs.p, &result);
-            reference[qi] = checksum(result.responses);
-            std::vector<int32_t> ids, scores;
-            for (size_t pi = 0; pi < b.probes.size(); ++pi) {
-              const int c = b.probes[pi];
-              const std::vector<uint32_t> decoded = cmvp->DecodeChunk(
-                  result.responses, static_cast<uint32_t>(pi), b.aux[pi], sk);
-              const int32_t* map = bs.id_map_flat.data() + static_cast<size_t>(c) * bs.M_max;
-              for (uint32_t row = 0; row < bs.cluster_sizes[c]; ++row) {
-                ids.push_back(map[row]);
-                scores.push_back(IMPRESS::FpToSignedScore(decoded[row], bs.p));
-              }
-            }
-            const auto ranked = TopKUniqueIdsByScore(ids, scores, k, ScoreOrder::HigherIsBetter);
-            if (use_qrels && static_cast<size_t>(qi) < qrels.size() && !qrels[qi].empty()) {
-              recall_sum += RecallAtK(ranked, qrels[qi], k);
-              mrr_sum += MRRAtK(ranked, qrels[qi], k);
-              recall_count++;
-            }
-          }
-          close(fd);
-        }
-
-        // Load phase.
-        using Clock = std::chrono::steady_clock;
-        const auto start = Clock::now();
-        const auto measure_from = start + std::chrono::duration_cast<Clock::duration>(
-                                              std::chrono::duration<double>(warmup_s));
-        const auto stop = measure_from + std::chrono::duration_cast<Clock::duration>(
-                                             std::chrono::duration<double>(duration_s));
-        std::vector<std::vector<double>> latencies(concurrency);
-        std::vector<long> mismatches(concurrency, 0), done_total(concurrency, 0);
-        std::vector<std::string> errors(concurrency);
-        std::vector<std::thread> threads;
-        for (int t = 0; t < concurrency; ++t) {
-          threads.emplace_back([&, t] {
-            try {
-              int fd = IMPRESS::ConnectTcp(host, port);
-              if (fd < 0) throw std::runtime_error("Failed to connect to server");
-              IMPRESS::SearchResponse result;
-              std::vector<char> checked(n_queries_total, 0);
-              for (long i = t; Clock::now() < stop; i += concurrency) {
-                const int qi = static_cast<int>(i % n_queries_total);
-                const auto t0 = Clock::now();
-                SendSearch(fd, 1, built[qi].queries, bs.p);
-                RecvResult(fd, resp_size, bs.p, &result);
-                const auto t1 = Clock::now();
-                if (!checked[qi]) {
-                  checked[qi] = 1;
-                  if (checksum(result.responses) != reference[qi]) mismatches[t]++;
-                  done_total[t]++;   // responses checked
-                }
-                if (t1 >= measure_from && t1 < stop) {
-                  latencies[t].push_back(
-                      std::chrono::duration<double, std::milli>(t1 - t0).count());
-                }
-              }
-              close(fd);
-            } catch (const std::exception& ex) {
-              errors[t] = ex.what();
-            }
-          });
-        }
-        for (auto& th : threads) th.join();
-        for (const auto& e : errors)
-          if (!e.empty()) throw std::runtime_error("throughput connection failed: " + e);
-
-        std::vector<double> all;
-        long total_mismatches = 0;
-        for (int t = 0; t < concurrency; ++t) {
-          all.insert(all.end(), latencies[t].begin(), latencies[t].end());
-          total_mismatches += mismatches[t];
-        }
-        std::sort(all.begin(), all.end());
-        auto pct = [&](double q) {
-          return all.empty() ? 0.0 : all[std::min(all.size() - 1,
-                                                  static_cast<size_t>(q * all.size()))];
-        };
-        double mean = 0.0;
-        for (double x : all) mean += x;
-        mean = all.empty() ? 0.0 : mean / all.size();
-        const double qps = all.size() / duration_s;
-        const double recall = recall_count ? recall_sum / recall_count : 0.0;
-        const double mrr = recall_count ? mrr_sum / recall_count : 0.0;
-        std::cout << "Throughput: concurrency=" << concurrency << " qps=" << qps
-                  << " completed=" << all.size() << " latency_mean=" << mean
-                  << " ms p50=" << pct(0.50) << " ms p95=" << pct(0.95)
-                  << " ms p99=" << pct(0.99) << " ms mismatches=" << total_mismatches
-                  << " reference_recall=" << recall << "\n";
-        if (!metrics_json_path.empty()) {
-          std::ofstream out(metrics_json_path);
-          out << std::setprecision(10) << "{\n"
-              << "  \"mode\": \"throughput\",\n"
-              << "  \"concurrency\": " << concurrency << ",\n"
-              << "  \"duration_s\": " << duration_s << ",\n"
-              << "  \"warmup_s\": " << warmup_s << ",\n"
-              << "  \"distinct_queries\": " << n_queries_total << ",\n"
-              << "  \"completed\": " << all.size() << ",\n"
-              << "  \"qps\": " << qps << ",\n"
-              << "  \"latency_mean_ms\": " << mean << ",\n"
-              << "  \"latency_p50_ms\": " << pct(0.50) << ",\n"
-              << "  \"latency_p95_ms\": " << pct(0.95) << ",\n"
-              << "  \"latency_p99_ms\": " << pct(0.99) << ",\n"
-              << "  \"latency_max_ms\": " << (all.empty() ? 0.0 : all.back()) << ",\n"
-              << "  \"responses_checked\": " << [&] { long n = 0; for (long d : done_total) n += d; return n; }() << ",\n"
-              << "  \"mismatches\": " << total_mismatches << ",\n"
-              << "  \"reference_recall\": " << recall << ",\n"
-              << "  \"reference_mrr\": " << mrr << ",\n"
-              << "  \"k\": " << k << "\n}\n";
-        }
-        if (total_mismatches > 0)
-          throw std::runtime_error("responses differ from the reference pass");
-        return 0;
-      }
-
-      // 6. Connect to server
       int fd = IMPRESS::ConnectTcp(host, port);
       if (fd < 0) throw std::runtime_error("Failed to connect to server");
 
@@ -675,25 +435,21 @@ int main(int argc, char** argv) {
       double avg_decode_ms = 0.0;
       double avg_rank_ms = 0.0;
       double avg_total_ms = 0.0;
-      // Wire bytes per query (query upload, response download), for modelled
-      // network time; computed outside the timed stages.
       double sum_upload_bytes = 0.0;
       double sum_download_bytes = 0.0;
       std::vector<StageTotals> query_stage_totals;
       query_stage_totals.reserve(n_queries_total);
-      std::vector<int32_t> result_ids;  // n_queries x k, for --results-out
-      IMPRESS::SearchResponse result;   // reused: its buffer persists across queries
+      std::vector<int32_t> result_ids;
+      IMPRESS::SearchResponse result;
 
       for (int qi = 0; qi < n_queries_total; ++qi) {
         Timer query_timer;
         Timer stage_timer;
 
-        // (a) Copy the pre-normalized query
         std::vector<float> q(queries.begin() + static_cast<size_t>(qi) * q_dim,
                              queries.begin() + static_cast<size_t>(qi + 1) * q_dim);
         const double copy_ms = stage_timer.ElapsedMs();
 
-        // (b) Find probe clusters (one per chunk, in chunk order)
         stage_timer.Reset();
         std::vector<int> probe_clusters;
         const std::vector<int> ivf_slots = route_ivf(q);
@@ -703,15 +459,13 @@ int main(int argc, char** argv) {
         int actual_probes = static_cast<int>(probe_clusters.size());
         const double coarse_ms = stage_timer.ElapsedMs();
 
-        // (c) Quantize query
         stage_timer.Reset();
         auto q_fp = IMPRESS::QuantizeVec(q.data(), q_dim, qp);
         const double quantize_ms = stage_timer.ElapsedMs();
 
-        // (d) Build the one query that covers the probed cluster of every chunk
         std::vector<emvp::SlsnQuery> search_queries;
         std::vector<emvp::SlsnAux>   aux_list;
-        const double extend_ms = 0.0;  // no query extend on the chunked path
+        const double extend_ms = 0.0;
 
         stage_timer.Reset();
         {
@@ -723,12 +477,10 @@ int main(int argc, char** argv) {
         const double query_build_ms = stage_timer.ElapsedMs();
         const int sent = static_cast<int>(search_queries.size());
 
-        // (e) Send queries
         stage_timer.Reset();
         SendSearch(fd, sent, search_queries, bs.p);
         const double send_ms = stage_timer.ElapsedMs();
 
-        // (f) Receive responses
         stage_timer.Reset();
         RecvResult(fd, resp_size, bs.p, &result);
         const double recv_ms = stage_timer.ElapsedMs();
@@ -737,8 +489,6 @@ int main(int argc, char** argv) {
               "Server returned a different number of probe responses");
         }
 
-        // (g) Decode and extract scores: probes in parallel, each into its
-        // own slice of the candidate arrays (the order of a serial loop).
         stage_timer.Reset();
         std::vector<size_t> cand_offset(static_cast<size_t>(actual_probes) + 1, 0);
         for (int pi = 0; pi < actual_probes; ++pi) {
@@ -753,7 +503,6 @@ int main(int argc, char** argv) {
         for (int pi = 0; pi < actual_probes; ++pi) {
           try {
             const int c = probe_clusters[pi];
-            // One shared response, decoded per chunk in place.
             const std::vector<uint32_t> decoded = cmvp->DecodeChunk(
                 result.responses, static_cast<uint32_t>(pi), aux_list[pi], sk);
             const uint32_t sz = bs.cluster_sizes[c];
@@ -773,7 +522,6 @@ int main(int argc, char** argv) {
         if (decode_error) std::rethrow_exception(decode_error);
         const double decode_ms = stage_timer.ElapsedMs();
 
-        // (h) Top-k ranking
         stage_timer.Reset();
         auto ranked = TopKUniqueIdsByScore(candidate_ids, candidate_scores, k,
                                            ScoreOrder::HigherIsBetter);
@@ -822,7 +570,6 @@ int main(int argc, char** argv) {
                     << " ms ranking=" << rank_ms << " ms\n";
         }
 
-        // (i) Recall measurement
         if (use_qrels && static_cast<size_t>(qi) < qrels.size()) {
           const auto& truth = qrels[qi];
           if (!truth.empty()) {
@@ -867,7 +614,6 @@ int main(int argc, char** argv) {
         std::cout << "P95 Latency(ms): p95=" << p95_ms
                   << " samples=" << all_total_ms.size() << "\n";
 
-        // bge.py divides by total queries (len(gt)), not just queries with truth.
         const double recall = recall_sum / denom;
         const double mrr = mrr_sum / denom;
         std::cout << "Recall@" << k << " = " << recall
@@ -909,7 +655,7 @@ int main(int argc, char** argv) {
       std::cout << "Search complete.\n";
 
     } else {
-      throw std::runtime_error("Use --mode build, --mode load, --mode upload, or --mode search");
+      throw std::runtime_error("Use --mode build, --mode load, or --mode search");
     }
   } catch (const std::exception& ex) {
     std::cerr << "Error: " << ex.what() << "\n";

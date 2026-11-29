@@ -13,9 +13,9 @@ namespace IMPRESS {
 namespace {
 
 constexpr uint32_t kEscape = 0xFFFFu;
-constexpr size_t kParallelMin = size_t{1} << 16;  // below this, stay serial
+constexpr size_t kParallelMin = size_t{1} << 16;
 
-}  // namespace
+}
 
 bool PackedWire(uint32_t p) { return p > 1u && p <= 65537u; }
 bool Packed24Wire(uint32_t p) { return p > 65537u && p <= (1u << 24); }
@@ -23,8 +23,6 @@ bool Packed24Wire(uint32_t p) { return p > 65537u && p <= (1u << 24); }
 void EncodeBlock(const uint32_t* in, size_t n, uint16_t* out,
                  std::vector<uint32_t>* escapes) {
   escapes->clear();
-  // One pass: narrow to uint16 and collect escapes (rare, ~2 in 65537 for
-  // uniform values) per thread, then concatenate in index order.
   auto encode_range = [&](size_t begin, size_t end, std::vector<uint32_t>* esc) {
     for (size_t i = begin; i < end; ++i) {
       const uint32_t v = in[i];
@@ -169,4 +167,4 @@ bool RecvFieldBuffer(int fd, uint32_t* data, size_t n, uint32_t p) {
   return true;
 }
 
-}  // namespace IMPRESS
+}

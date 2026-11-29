@@ -32,4 +32,4 @@ void FieldMulVectors(
 }
 #endif
 
-#endif /* _FIELDS_H */
+#endif

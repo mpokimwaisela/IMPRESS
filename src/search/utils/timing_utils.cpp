@@ -35,4 +35,4 @@ double PercentileMs(std::vector<double> values, double percentile) {
   return values[lower] + (values[upper] - values[lower]) * weight;
 }
 
-}  // namespace IMPRESS
+}

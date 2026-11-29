@@ -1,9 +1,3 @@
-// Round-trip test for the field-element wire format (wire_codec.h): in-memory
-// block codec with forced escapes, the 24-bit codec with edge values, and
-// socket transfers spanning several blocks for p = 65537 (uint16 + escapes),
-// p = 7340033 (3 bytes) and a larger prime (raw uint32).
-// Also prints encode/decode throughput for a response-sized buffer.
-
 #include "wire_codec.h"
 
 #include <sys/socket.h>
@@ -28,7 +22,6 @@ std::vector<uint32_t> RandomField(size_t n, uint32_t p, uint64_t seed) {
 
 bool BlockRoundTrip() {
   auto values = RandomField(100000, 65537u, 1);
-  // Force escapes at the edges and in the middle, including a non-field value.
   values[0] = 65536u;
   values[1] = 65535u;
   values[50000] = 65536u;
@@ -51,8 +44,8 @@ bool BlockRoundTrip() {
 bool Block24RoundTrip() {
   auto values = RandomField(100000, 7340033u, 3);
   values[0] = 0u;
-  values[1] = 7340032u;          // p - 1
-  values[2] = (1u << 24) - 1u;   // largest 24-bit value
+  values[1] = 7340032u;
+  values[2] = (1u << 24) - 1u;
   values[99999] = 0x00ABCDEFu;
   std::vector<uint8_t> packed(3 * values.size());
   std::vector<uint32_t> decoded(values.size());
@@ -114,16 +107,16 @@ void Throughput(size_t n) {
             << " ms, decode " << ms(t1, t2) << " ms\n";
 }
 
-}  // namespace
+}
 
 int main() {
-  const size_t multi_block = IMPRESS::kWireBlock * 5 / 2;  // 2.5 blocks
+  const size_t multi_block = IMPRESS::kWireBlock * 5 / 2;
   if (!BlockRoundTrip() || !Block24RoundTrip() || !SocketRoundTrip(65537u, multi_block) ||
       !SocketRoundTrip(65537u, 12345) || !SocketRoundTrip(7340033u, multi_block) ||
       !SocketRoundTrip(7340033u, 12345) || !SocketRoundTrip(998244353u, 300000)) {
     return 1;
   }
-  Throughput(21616400);  // MS MARCO response size (80 chunks x 80 x 3378)
+  Throughput(21616400);
   std::cout << "All wire codec checks passed.\n";
   return 0;
 }

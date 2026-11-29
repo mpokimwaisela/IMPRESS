@@ -84,7 +84,6 @@ std::vector<uint32_t> SampleReverseFilledPoly(uint32_t block_size,
     return poly;
   }
 
-  // Match Go's USE_FAST_CODE path: generate linearly, then swap to reverse
   randomize_vector_with_modulus_and_key(poly.data(), block_size, q, key,
                                         static_cast<uint64_t>(seed));
   for (uint32_t t = 1; t < block_size / 2; ++t) {
@@ -105,7 +104,6 @@ std::vector<std::vector<uint32_t>> CirculantMatrixMul(
   std::vector<std::vector<uint32_t>> result(block_size,
                                             std::vector<uint32_t>(cols, 0));
 
-  // Precompute NTT of the polynomial once
   std::vector<uint32_t> poly_qc = SampleReverseFilledPoly(block_size, q, key, seed);
   ntt(poly_qc.data(), block_size, root, q);
 
@@ -228,7 +226,7 @@ std::vector<std::vector<uint32_t>> GetQuasiCyclicMatrix(uint32_t block_size,
   return qmat;
 }
 
-}  // namespace
+}
 
 TDM::TDM(uint32_t m, uint32_t n, uint32_t q, const Key128& key)
     : M(m),
@@ -370,7 +368,6 @@ std::vector<uint32_t> TDM::EvaluationCircuitPerSlice(const std::vector<uint32_t>
     return masks;
   }
 
-  // Each col_block accumulates into masks, so use per-col private buffers
   std::vector<std::vector<uint32_t>> col_masks(col_blocks, std::vector<uint32_t>(m_, 0));
 
 #if defined(_OPENMP)
@@ -390,7 +387,6 @@ std::vector<uint32_t> TDM::EvaluationCircuitPerSlice(const std::vector<uint32_t>
     }
   }
 
-  // Reduce per-col buffers into masks
   for (uint32_t j = 0; j < col_blocks; ++j) {
     FieldAddVectors(masks.data(), 0, masks.data(), 0, col_masks[j].data(), 0, m_, Q);
   }
@@ -407,8 +403,6 @@ void TDM::PrepareMaskTasks() {
 
 void TDM::EvaluateMaskTask(const uint32_t* padded, int64_t slice_num,
                            uint32_t i, uint32_t j, uint32_t* out) const {
-  // Same stream and input block as EvaluationCircuitPerSlice and the encoded
-  // mask: block (i, j) of slice `slice_num` is index i * col_blocks + j.
   const uint32_t col_blocks = n_ / block_;
   const int64_t add_on_seed =
       static_cast<int64_t>(i) * col_blocks + j + slice_num * kSliceSeedShift;
@@ -427,7 +421,6 @@ void TDM::UpdateInternalUseParams() {
   block_ = DetermineBlockSize(M, N);
   m_ = RoundUp(M, block_);
   n_ = RoundUp(N, block_);
-  // Block indices live in the low 24 bits of the stream tweak.
   if (static_cast<int64_t>(m_ / block_) * (n_ / block_) >= kSliceSeedShift) {
     throw std::invalid_argument("TDM: too many mask blocks for the stream tweak");
   }
@@ -451,4 +444,4 @@ uint32_t TDM::DetermineBlockSize(uint32_t m, uint32_t n) const {
   return block;
 }
 
-}  // namespace emvp
+}

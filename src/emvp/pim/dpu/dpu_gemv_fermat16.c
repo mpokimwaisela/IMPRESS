@@ -1,21 +1,3 @@
-/*
- * Fermat GEMV (p = 65537) with the matrix stored as uint16 in MRAM.
- *
- * Same computation and output as dpu_gemv_fermat.c, but every matrix value is
- * stored in 16 bits. The host stores the rare value 65536 (~1 in 65537) as 0
- * and corrects those entries after the kernel (65536 = -1 mod p, so the
- * missing contribution is -q[col]; see pim_accelerator.cpp). Hence:
- *   - half the MRAM footprint and half the MRAM->WRAM bytes for the matrix;
- *   - 64-bit loads bring 4 matrix values; the byte-select multiplies only
- *     read bits 0..15, so the upper value of each 32-bit half needs one shift;
- *   - no per-row high-bit prescan of the matrix (it cannot hold 65536).
- * The query (B) and results (C) stay uint32: B may contain 65536.
- *
- * MRAM layout:
- *   A: [nr_blocks][max_rows][n_size_pad] uint16   (n_size_pad % 4 == 0)
- *   B: [nr_blocks][n_size_pad]           uint32
- *   C: [nr_blocks][max_rows]             uint32
- */
 #include <stdint.h>
 
 #include <alloc.h>
@@ -34,7 +16,6 @@ BARRIER_INIT(global_barrier, NR_TASKLETS);
 #endif
 
 #define FERMAT_P 65537u
-
 
 static inline uint32_t div_ceil_u32(uint32_t num, uint32_t den)
 {
@@ -70,7 +51,6 @@ static inline uint32_t fermat_add(uint32_t a, uint32_t b)
     return r;
 }
 
-/* a < 65536 always; b may be 65536 (= -1 mod p), then a*b = -a. */
 #define ACCUM_GUARDED(sum_lo, sum_mid, sum_hi, aval, bval)            \
     do                                                                \
     {                                                                 \
@@ -93,8 +73,6 @@ static inline uint32_t fermat_add(uint32_t a, uint32_t b)
         }                                                             \
     } while (0)
 
-/* Byte-select multiplies read only bits 0..15 of `aval`, so a register that
- * holds two packed uint16 values can be passed as is for the low one. */
 #define ACCUM_FAST(sum_lo, sum_mid, sum_hi, aval, bval)               \
     do                                                                \
     {                                                                 \
@@ -148,12 +126,10 @@ int main(void)
         return 0;
     }
 
-    /* Same column chunk as the uint32 kernel (BLOCK_SIZE bytes of B), so the
-     * comparison isolates the storage width. */
     const uint32_t elems_per_cache = BLOCK_SIZE >> 2;
-    const uint32_t out_elems_per_write = 2u;            /* 8-byte C packets */
+    const uint32_t out_elems_per_write = 2u;
     const uint32_t rows_per_tile_max = PACKETS_PER_TILE * out_elems_per_write;
-    const uint32_t row_stride_A = n_size_pad << 1;      /* bytes */
+    const uint32_t row_stride_A = n_size_pad << 1;
 
     const uint32_t matrix_block_bytes = max_rows * row_stride_A;
     const uint32_t matrix_bytes = nr_blocks * matrix_block_bytes;
@@ -165,7 +141,6 @@ int main(void)
     const uint32_t mram_base_addr_B = mram_base_addr_A + matrix_bytes;
     const uint32_t mram_base_addr_C = mram_base_addr_B + vector_bytes;
 
-    /* Room for two row chunks: rows are processed in pairs (see below). */
     uint16_t *cache_A = (uint16_t *)mem_alloc(BLOCK_SIZE);
     uint32_t *cache_B = (uint32_t *)mem_alloc(BLOCK_SIZE);
     uint32_t *acc32 = (uint32_t *)mem_alloc(rows_per_tile_max * sizeof(uint32_t));
@@ -230,16 +205,12 @@ int main(void)
             {
                 const uint32_t remain = n_size - col;
                 const uint32_t chunk_elems = (remain > elems_per_cache) ? elems_per_cache : remain;
-                /* Multiple of 4 values: 8-byte aligned reads for A and B. The
-                 * padded columns exist because n_size_pad % 4 == 0. */
                 const uint32_t read_elems = (chunk_elems + 3u) & ~3u;
                 const uint32_t read_bytes_A = read_elems << 1;
                 const uint32_t read_bytes_B = read_elems << 2;
 
                 mram_read((__mram_ptr void const *)(block_B_base + (col << 2)), cache_B, read_bytes_B);
 
-                /* B may contain 65536: one prescan per chunk picks the guarded
-                 * path only when needed (rare). */
                 uint32_t b_acc_lo = 0u, b_acc_hi = 0u;
                 {
                     const uint32_t scan_groups = chunk_elems >> 3;
@@ -259,9 +230,6 @@ int main(void)
                 uint32_t cur_row_addr = base_row_addr + (col << 1);
                 uint32_t r = 0;
 
-                /* Two rows at a time: each query value is loaded once and used
-                 * for both rows (6 accumulators). When the chunk covers whole
-                 * rows, the two rows are adjacent in MRAM: one DMA. */
                 if (__builtin_expect(b_has_high == 0u, 1))
                 {
                     uint16_t *cache_A1 = cache_A + read_elems;
@@ -321,8 +289,6 @@ int main(void)
                     }
                 }
 
-                /* Remaining rows one at a time (odd count, or a query chunk
-                 * containing 65536, which needs the guarded multiply). */
                 for (; r < valid_tile_rows; r++)
                 {
                     mram_read((__mram_ptr void const *)cur_row_addr, cache_A, read_bytes_A);
@@ -354,7 +320,6 @@ int main(void)
                     }
                     else
                     {
-                        /* Two 64-bit loads = 8 values per iteration. */
                         uint32_t groups8 = groups4 >> 1;
                         while (groups8 != 0u)
                         {

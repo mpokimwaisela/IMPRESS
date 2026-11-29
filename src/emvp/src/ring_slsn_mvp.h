@@ -16,12 +16,8 @@ class RingSlsnMVP {
  public:
   explicit RingSlsnMVP(SlsnParams params);
 
-  // The TDM (secret masks) of a 128-bit key; see RandomKey128().
   SecretKey KeyGen(const Key128& key) const;
 
-  // Encodes `input` (m x l) into `block_row_major_out` (s blocks of m x b)
-  // and adds the TDM mask for `slice_num`. Use the same slice number when
-  // building queries against this payload.
   void EncodeWithTdmSliceInto(SecretKey& sk, const Matrix& input,
                               int64_t slice_num,
                               uint32_t* block_row_major_out) const;
@@ -37,9 +33,6 @@ class RingSlsnMVP {
       const std::vector<uint32_t>& coeff,
       int64_t slice_num = 0) const;
 
-  // QueryWithRandomness in steps, so a caller can batch the TDM mask tasks of
-  // many slices: the unscaled query vector (n entries; its masks come from
-  // sk.tdm), then the per-block secret scaling, applied after the masks.
   std::vector<uint32_t> BuildQueryVector(
       const std::vector<uint32_t>& vec,
       const std::vector<uint32_t>& nullspace_coeff) const;
@@ -58,6 +51,6 @@ class RingSlsnMVP {
   linear_code::EvaluationCode encoder_;
 };
 
-}  // namespace emvp
+}
 
-#endif  // EMVP_RING_SLSN_MVP_H_
+#endif

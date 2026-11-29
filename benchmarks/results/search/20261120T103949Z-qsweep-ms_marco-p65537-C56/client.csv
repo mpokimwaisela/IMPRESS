@@ -1,3 +1,0 @@
-backend,build,kernel,dataset,n_docs,dim,clusters,n_probe,repeat,num_queries,total_avg_ms,total_p95_ms,query_prep_avg_ms,send_avg_ms,recv_avg_ms,decode_avg_ms,ranking_avg_ms,mrr_at10,recall_at10,recall_exact,upload_bytes_avg,download_bytes_avg,prime,network
-pim,default,dpu_gemv_fermat16,ms_marco,8841823,384,2880,56,1,50,419.4382,431.841,39.74883,4.920771,368.1146,6.211556,0.4409214,0.2977143,0.58,0.928,2797546,2.837871e+07,65537,fast
-pim,default,dpu_gemv_fermat16,ms_marco,8841823,384,2880,56,1,50,1538.985,1542.296,39.20187,6.036124,1486.171,6.949769,0.6240716,0.2977143,0.58,0.928,2797543,2.837866e+07,65537,slow

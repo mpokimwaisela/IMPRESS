@@ -51,23 +51,6 @@ inline bool _nosimd_mod_op(uint32_t* in, uint32_t* out, uint32_t modulus, size_t
     return true;
 }
 
-// works for a fermat prime modulus of the form 2^k+1
-//
-// For modulus m of k+1 bits, number n of 2k+2 bits with T as high k+1 bits and U as low k+1 bits:
-// m = 2^k + 1
-// n = 2^(k+1) * T + U
-// n = (2^k + 1 + 2^k + 1) * T - 2 * T + U
-// n = U - 2 * T (mod m)
-
-// For a Fermat modulus 2^k + 1, the maximum value 2^k leads to a maximum multiplication 2^(2k)
-// which has only 2k+1 bits, not 2k+2. We could take the lower k bits for U and the higher k+1 bits
-// for T. Then, it would be enough to subtract once and check r<0 once but no need to check r>=m
-// since U<m:
-//
-// m = 2^k + 1
-// n = 2^k * T + U
-// n = (2^k + 1) * T - T + U
-// n = U - T (mod m)
 #define _MOD_SIMD_FASTER
 
 #ifdef __SSE2__
@@ -116,21 +99,18 @@ public:
     inline __m128i compute(__m128i T, __m128i U) const {
         __m128i r = U;
 
-        // Step 1: r -= T
         r = _mm_sub_epi32(r, T);
         __m128i is_neg1 = _mm_cmplt_epi32(r, zero);
         __m128i corr1 = _mm_and_si128(is_neg1, mod);
         r = _mm_add_epi32(r, corr1);
 
 #ifndef _MOD_SIMD_FASTER
-        // Step 2: r -= T again
         r = _mm_sub_epi32(r, T);
         __m128i is_neg2 = _mm_cmplt_epi32(r, zero);
         __m128i corr2 = _mm_and_si128(is_neg2, mod);
         r = _mm_add_epi32(r, corr2);
 
-        // Step 3: if r >= m, subtract m
-        __m128i is_over = _mm_cmpgt_epi32(r, mod_minus_1); // r >= m
+        __m128i is_over = _mm_cmpgt_epi32(r, mod_minus_1);
         __m128i corr3 = _mm_and_si128(is_over, mod);
         r = _mm_sub_epi32(r, corr3);
 #endif
@@ -231,21 +211,18 @@ public:
     inline __m256i compute(__m256i T, __m256i U) const {
         __m256i r = U;
 
-        // r -= T
         r = _mm256_sub_epi32(r, T);
         __m256i is_neg1 = _mm256_cmpgt_epi32(zero, r);
         __m256i corr1 = _mm256_and_si256(is_neg1, mod);
         r = _mm256_add_epi32(r, corr1);
 
 #ifndef _MOD_SIMD_FASTER
-        // r -= T again
         r = _mm256_sub_epi32(r, T);
         __m256i is_neg2 = _mm256_cmpgt_epi32(zero, r);
         __m256i corr2 = _mm256_and_si256(is_neg2, mod);
         r = _mm256_add_epi32(r, corr2);
 
-        // if r >= m, subtract m
-        __m256i is_over = _mm256_cmpgt_epi32(r, mod_minus_1); // r >= m
+        __m256i is_over = _mm256_cmpgt_epi32(r, mod_minus_1);
         __m256i corr3 = _mm256_and_si256(is_over, mod);
         r = _mm256_sub_epi32(r, corr3);
 #endif
@@ -313,4 +290,4 @@ inline bool vector_mod_op(uint32_t* in, uint32_t* out, uint32_t modulus, size_t 
     return _nosimd_mod_op(in, out, modulus, length);
 }
 
-#endif /* _MOD_SIMD_H */
+#endif

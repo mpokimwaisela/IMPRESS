@@ -31,4 +31,4 @@ struct StageTotals {
 
 double PercentileMs(std::vector<double> values, double percentile);
 
-}  // namespace IMPRESS
+}

@@ -17,7 +17,7 @@ std::unordered_set<int> BuildTruthSet(const std::vector<int>& truth) {
   return relevant;
 }
 
-}  // namespace
+}
 
 double RecallAtK(const std::vector<int>& approx,
                  const std::vector<int>& truth,

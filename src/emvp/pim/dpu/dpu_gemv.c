@@ -41,10 +41,6 @@ int main(void) {
     const uint32_t out_elems_per_write = 8u / sizeof(T);
     const uint32_t rows_per_tile_max = PACKETS_PER_TILE * out_elems_per_write;
 
-    // MRAM layout:
-    // A: [nr_blocks][max_rows][n_size_pad]
-    // B: [nr_blocks][n_size_pad]
-    // C: [nr_blocks][max_rows]
     const uint32_t matrix_block_bytes = max_rows * n_size_pad * sizeof(T);
     const uint32_t matrix_bytes = nr_blocks * matrix_block_bytes;
     const uint32_t vector_block_bytes = n_size_pad * sizeof(T);
@@ -63,12 +59,6 @@ int main(void) {
         return 0;
     }
 
-    // For general-field p the per-muladd product is up to (p-1)^2, which for
-    // p ~ 2^30 already takes ~60 bits. So a u64 accumulator overflows after
-    // ~16 products. Compute how many products we can safely accumulate before
-    // reducing. For modulus==0 (no modulus) we never reduce.
-    // For modulus==1 reduce_every would be UINT32_MAX; inputs must already be
-    // zero, so correctness is trivial.
     uint32_t reduce_every = 0xFFFFFFFFu;
     if (modulus > 1u) {
         const uint64_t max_prod =
@@ -157,8 +147,6 @@ int main(void) {
                             run = 0u;
                         }
                     }
-                    // Ensure acc stays small enough to admit the next chunk's
-                    // reduce_every products without overflow.
                     if (modulus != 0u) {
                         acc = acc % modulus;
                     }

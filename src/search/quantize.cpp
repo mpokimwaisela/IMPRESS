@@ -6,9 +6,6 @@
 namespace IMPRESS {
 
 int32_t ComputeSafeScale(uint32_t p, int dim) {
-  // We need: S^2 + S*sqrt(D) + D/4 < p/2
-  // Solve quadratic: S^2 + sqrt(D)*S + (D/4 - p/2) < 0
-  // S < (-sqrt(D) + sqrt(D + 4*(p/2 - D/4))) / 2
   double half_p = static_cast<double>(p) / 2.0;
   double sqrt_d = std::sqrt(static_cast<double>(dim));
   double discriminant = sqrt_d * sqrt_d + 4.0 * (half_p - static_cast<double>(dim) / 4.0);
@@ -22,8 +19,6 @@ int32_t ComputeSafeScale(uint32_t p, int dim) {
 }
 
 int32_t ComputeQueryScale(uint32_t p, int dim) {
-  // Largest S with (S + sqrt(D)/2) * (S + sqrt(D)) <= (p-1)/2: the database
-  // scale at radius 1, so both sides get the same precision.
   const double half_p = static_cast<double>((p - 1) / 2);
   const double rq = std::sqrt(static_cast<double>(dim)) / 2.0;
   const double rx = 2.0 * rq;
@@ -60,7 +55,7 @@ void QuantizeDatabaseVec(const float* vec, int dim, const DatabaseQuant& dq,
   for (int i = 0; i < dim; ++i) {
     const double c = dq.center ? static_cast<double>(dq.center[i]) : 0.0;
     const double y = (static_cast<double>(vec[i]) - c) * dq.scale;
-    q[i] = std::nearbyint(y);  // round half to even, as numpy
+    q[i] = std::nearbyint(y);
     e[i] = q[i] - y;
     u[i] = static_cast<double>(vec[i]) * inv;
     par += e[i] * u[i];
@@ -72,7 +67,7 @@ void QuantizeDatabaseVec(const float* vec, int dim, const DatabaseQuant& dq,
       const double de = e[i] >= 0.0 ? -1.0 : 1.0;
       const double np = par + de * u[i];
       const double cost = eta * (np * np - par * par) + ((e[i] + de) * (e[i] + de) - e[i] * e[i]);
-      if (cost < best) {  // strict: first index wins ties
+      if (cost < best) {
         best = cost;
         best_i = i;
       }
@@ -112,4 +107,4 @@ int32_t FpToSignedScore(uint32_t fp_val, uint32_t p) {
   return static_cast<int32_t>(fp_val) - static_cast<int32_t>(p);
 }
 
-}  // namespace IMPRESS
+}

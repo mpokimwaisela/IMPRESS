@@ -1,5 +1,0 @@
-dataset,prime,chunks,chunks_fixed,clusters,query_recall,query_recall_float,qrels_mrr,points
-deep1b-10M,65537,32,False,3072,0.9139,0.949,0.9992,10000000
-ms_marco,65537,37,True,2880,0.8796,0.9007,0.313,8841823
-ms_marco,65537,74,False,2880,0.9127,0.9366,0.3218,8841823
-tripclick,65537,30,False,1152,0.908,0.949,0.3083,1523878

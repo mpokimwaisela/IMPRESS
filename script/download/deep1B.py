@@ -1,25 +1,4 @@
 #!/usr/bin/env python3
-"""
-Build and evaluate DEEP1B-50M in the same simple binary layout used by the MS MARCO script.
-
-Outputs under OUT_DIR:
-  corpus.fbin   uint32[N], uint32[D], then N*D float32 vectors
-  queries.fbin  uint32[Q], uint32[D], then Q*D float32 vectors
-  qrels.ibin    uint32[Q], uint32[K], then Q*K int32 corpus indices
-  ivf_index.faiss
-
-For DEEP1B-50M:
-  N = 50,000,000
-  D = 96
-  Q = 10,000
-  K = 100 by default
-
-The script downloads only the first 50M database vectors from base.1B.fbin using
-HTTP Range requests when supported by the server. It does not download the full 1B file.
-
-qrels.ibin stores exact top-k nearest neighbors over the first 50M vectors using L2 distance.
-Do not filter the official 1B ground truth for a 50M subset; that is not exact.
-"""
 
 from __future__ import annotations
 
@@ -35,10 +14,6 @@ import faiss
 import numpy as np
 from tqdm.auto import tqdm
 
-
-# -----------------------------
-# Configuration
-# -----------------------------
 
 DATA_ROOT = Path("datasets")
 DEFAULT_SUBSETS = "1M,5M,10M,20M,50M"
@@ -85,14 +60,9 @@ DOWNLOAD_CHUNK_BYTES = 256 * 1024 * 1024
 INDEX_BATCH_SIZE = 50_000
 TRAINING_MULTIPLIER = 256
 
-# Exact qrels computation. Tune these for your machine.
 BASE_BLOCK = 1_000_000
 QUERY_BLOCK = 256
 
-
-# -----------------------------
-# GPU detection
-# -----------------------------
 
 def _detect_gpu() -> bool:
     try:
@@ -113,10 +83,6 @@ def gpu_res() -> Optional["faiss.StandardGpuResources"]:
         _GPU_RES = faiss.StandardGpuResources()
     return _GPU_RES
 
-
-# -----------------------------
-# Binary I/O
-# -----------------------------
 
 def read_fbin(path: Path) -> tuple[np.memmap, int, int]:
     with path.open("rb") as f:
@@ -190,12 +156,7 @@ def ibin_ready(path: Path, expected_n: int, expected_k: int) -> bool:
         return False
 
 
-# -----------------------------
-# HTTP helpers
-# -----------------------------
-
 def http_get_range(url: str, start: int, end_inclusive: int) -> bytes:
-    """Fetch byte range [start, end_inclusive]. Requires server Range support."""
     req = Request(url, headers={"Range": f"bytes={start}-{end_inclusive}"})
     with urlopen(req) as resp:
         status = getattr(resp, "status", None)
@@ -215,7 +176,6 @@ def get_remote_header(url: str) -> tuple[int, int]:
 
 
 def download_file(url: str, out_path: Path, force: bool = False) -> None:
-    """Download a full small file, used for queries.fbin."""
     if out_path.exists() and not force:
         print(f"Cached: {out_path}")
         return
@@ -239,7 +199,6 @@ def download_file(url: str, out_path: Path, force: bool = False) -> None:
 
 
 def download_first_n_from_fbin(url: str, out_path: Path, n: int, d: int, force: bool = False) -> None:
-    """Create an fbin containing the first n vectors from a remote fbin."""
     if fbin_ready(out_path, expected_n=n, expected_d=d) and not force:
         print(f"Cached: {out_path}")
         return
@@ -281,10 +240,6 @@ def download_first_n_from_fbin(url: str, out_path: Path, n: int, d: int, force: 
     tmp_path.replace(out_path)
     print(f"Wrote {out_path}")
 
-
-# -----------------------------
-# Ground truth / qrels
-# -----------------------------
 
 def exact_qrels_l2(
     corpus_fbin: Path,
@@ -369,12 +324,7 @@ def exact_qrels_l2(
     print(f"Wrote {out_ibin}")
 
 
-# -----------------------------
-# Metrics
-# -----------------------------
-
 def calc_gt_recall_at_k(results: np.ndarray, gt: np.ndarray, k: int) -> float:
-    """Recall@k against exact top-k ground truth, using the first k qrel entries."""
     total = 0.0
     for i in range(results.shape[0]):
         truth = set(map(int, gt[i, :k]))
@@ -384,7 +334,6 @@ def calc_gt_recall_at_k(results: np.ndarray, gt: np.ndarray, k: int) -> float:
 
 
 def calc_mrr_at_k(results: np.ndarray, gt: np.ndarray, k: int) -> float:
-    """MRR@k where any of the exact top-k qrels counts as relevant."""
     total = 0.0
     for i in range(results.shape[0]):
         truth = set(map(int, gt[i, :k]))
@@ -394,10 +343,6 @@ def calc_mrr_at_k(results: np.ndarray, gt: np.ndarray, k: int) -> float:
                 break
     return total / results.shape[0] if results.shape[0] else 0.0
 
-
-# -----------------------------
-# IVF evaluation
-# -----------------------------
 
 def build_or_load_ivf(
     corpus_fbin: Path,
@@ -482,7 +427,6 @@ def eval_ivf(
     )
     print("-" * 86)
 
-    # The exact row uses qrels as the exact result set.
     print(
         f"{'exact':>8} {'-':>8} "
         f"{1.0:>10.4f} {1.0:>13.4f} "
@@ -524,7 +468,6 @@ def eval_ivf_ip(
     nprobe_values: list[int],
     force_index: bool = False,
 ) -> None:
-    """Evaluate IP-based index against L2 ground truth qrels."""
     index_path = out_dir / "ivf_index_ip.faiss"
     print("\n" + "=" * 86)
     print("Evaluating with INNER PRODUCT metric (against L2 ground truth qrels)")
@@ -540,10 +483,6 @@ def eval_ivf_ip(
         metric="IP",
     )
 
-
-# -----------------------------
-# Info & Analysis
-# -----------------------------
 
 def print_info(out_dir: Path) -> None:
     for name in ["corpus.fbin", "queries.fbin"]:
@@ -573,29 +512,26 @@ def print_info(out_dir: Path) -> None:
 
 
 def analyze_vectors(out_dir: Path, sample_size: int = 100_000) -> None:
-    """Analyze and print statistics about vector ranges."""
     corpus_fbin = out_dir / "corpus.fbin"
     queries_fbin = out_dir / "queries.fbin"
-    
+
     print("\n" + "=" * 86)
     print("Vector Range Analysis")
     print("=" * 86)
-    
-    # Analyze corpus
+
     if corpus_fbin.exists():
         base, nb, d = read_fbin(corpus_fbin)
         print(f"\nCorpus vectors ({nb:,} vectors, dim={d}):")
-        
-        # Sample vectors to avoid loading all into memory
+
         n_samples = min(sample_size, nb)
         sample_indices = np.linspace(0, nb - 1, n_samples, dtype=int)
         sample = np.asarray(base[sample_indices], dtype=np.float32)
-        
+
         corpus_min = sample.min()
         corpus_max = sample.max()
         corpus_mean = sample.mean()
         corpus_std = sample.std()
-        
+
         print(f"  Min value:  {corpus_min:.6f}")
         print(f"  Max value:  {corpus_max:.6f}")
         print(f"  Mean value: {corpus_mean:.6f}")
@@ -604,22 +540,20 @@ def analyze_vectors(out_dir: Path, sample_size: int = 100_000) -> None:
         print(f"  (sampled from {n_samples:,} vectors)")
     else:
         print(f"\nCorpus vectors: missing")
-    
-    # Analyze queries
+
     if queries_fbin.exists():
         queries, nq, qd = read_fbin(queries_fbin)
         print(f"\nQuery vectors ({nq:,} vectors, dim={qd}):")
-        
-        # Sample queries
+
         n_samples = min(sample_size, nq)
         sample_indices = np.linspace(0, nq - 1, n_samples, dtype=int)
         sample = np.asarray(queries[sample_indices], dtype=np.float32)
-        
+
         query_min = sample.min()
         query_max = sample.max()
         query_mean = sample.mean()
         query_std = sample.std()
-        
+
         print(f"  Min value:  {query_min:.6f}")
         print(f"  Max value:  {query_max:.6f}")
         print(f"  Mean value: {query_mean:.6f}")
@@ -628,13 +562,9 @@ def analyze_vectors(out_dir: Path, sample_size: int = 100_000) -> None:
         print(f"  (sampled from {n_samples:,} vectors)")
     else:
         print(f"\nQuery vectors: missing")
-    
+
     print("=" * 86)
 
-
-# -----------------------------
-# CLI
-# -----------------------------
 
 def run_subset(n_subset: int, args: argparse.Namespace) -> None:
     out_dir = subset_dir(n_subset)

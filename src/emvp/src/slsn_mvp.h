@@ -39,9 +39,6 @@ struct SecretKey {
   TDM tdm;
 };
 
-// Server-side half of the SLSN MVP protocol: the blocked mat-vec Answer and
-// the client-side Decode that only needs the per-block coefficients and TDM
-// masks. Key generation, encoding and query construction live in RingSlsnMVP.
 class SlsnMVP {
  public:
   explicit SlsnMVP(SlsnParams params);
@@ -59,6 +56,6 @@ class SlsnMVP {
   SlsnParams params_;
 };
 
-}  // namespace emvp
+}
 
-#endif  // EMVP_SLSN_MVP_H_
+#endif

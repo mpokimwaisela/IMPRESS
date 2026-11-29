@@ -1,4 +1,3 @@
-"""Subprocess helpers: echo the command, tee output to a log, fail loudly."""
 import os
 import shlex
 import subprocess
@@ -11,18 +10,19 @@ class CommandError(RuntimeError):
 
 
 def run(cmd, *, log=None, env=None, quiet=False, check=True, timeout=None):
-    """Run `cmd`, streaming output to the terminal and (optionally) `log`.
-
-    Returns the CompletedProcess-like returncode. Raises CommandError on a
-    non-zero exit when `check` is set, showing the log tail.
-    """
     cmd = [str(c) for c in cmd]
     full_env = dict(os.environ, **(env or {}))
     print("$ " + " ".join(shlex.quote(c) for c in cmd), file=sys.stderr, flush=True)
     log_file = open(log, "w") if log else None
     try:
-        proc = subprocess.Popen(cmd, env=full_env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, bufsize=1)
+        proc = subprocess.Popen(
+            cmd,
+            env=full_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
         tail = []
         for line in proc.stdout:
             if log_file:
@@ -38,13 +38,16 @@ def run(cmd, *, log=None, env=None, quiet=False, check=True, timeout=None):
             log_file.close()
     if check and proc.returncode != 0:
         where = f" (log: {log})" if log else ""
-        raise CommandError(f"command failed with exit code {proc.returncode}{where}:\n"
-                           + " ".join(cmd) + "\n" + "".join(tail))
+        raise CommandError(
+            f"command failed with exit code {proc.returncode}{where}:\n"
+            + " ".join(cmd)
+            + "\n"
+            + "".join(tail)
+        )
     return proc.returncode
 
 
 def parse_kv_line(line):
-    """Parse `label: a=1 b=2.5 ms c=x` into {'a': 1.0, 'b': 2.5, 'c': 'x'}."""
     out = {}
     for token in line.replace(",", " ").split():
         if "=" not in token:
@@ -58,5 +61,4 @@ def parse_kv_line(line):
 
 
 def int_list(text):
-    """'1,2,4' or '1 2 4' -> [1, 2, 4]."""
     return [int(v) for v in str(text).replace(",", " ").split()]

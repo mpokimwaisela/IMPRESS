@@ -1,7 +1,7 @@
 #include "NTT.h"
 #include <atomic>
 #include <cstdint>
-#include <cstdlib>  // for rand()
+#include <cstdlib>
 #include <cassert>
 #include <string.h>
 #include <map>
@@ -11,8 +11,6 @@
 #include <vector>
 
 #include "fields.h"
-
-// BIT REVERSAL PERMUTATION
 
 static void _faster_bit_reversal_permutation(u32* perm, size_t n) {
     perm[0] = 0;
@@ -81,10 +79,9 @@ inline u32 mod_pow(u32 base, u32 exp, u32 mod) {
 }
 
 inline u32 mod_inv(u32 a, u32 mod) {
-    return mod_pow(a, mod - 2, mod); // Fermat's little theorem, assuming mod is prime
+    return mod_pow(a, mod - 2, mod);
 }
 
-// Modular exponentiation: (base^exp) % mod
 inline uint32_t modExponent(uint32_t base, uint32_t exp, uint32_t mod) {
     uint64_t result = 1;
     uint64_t b = _mod_op(base, mod);
@@ -97,25 +94,23 @@ inline uint32_t modExponent(uint32_t base, uint32_t exp, uint32_t mod) {
     return (uint32_t)result;
 }
 
-// Check if beta^k == 1 mod M for some 2 ≤ k < N
 inline bool existSmallN(uint32_t beta, uint32_t M, uint32_t N) {
     uint64_t b = beta;
     for (uint32_t k = 2; k < N; ++k) {
-        b = _mod_op(b * beta, M);  // b is now beta^k
+        b = _mod_op(b * beta, M);
         if (b == 1)
             return true;
     }
     return false;
 }
 
-// Return a primitive N-th root of unity modulo M
 uint32_t NthRootOfUnity(uint32_t M, uint32_t N) {
     assert(M > 1);
-    assert(_mod_op(M - 1, N) == 0);  // Ensure N divides M-1
+    assert(_mod_op(M - 1, N) == 0);
     uint32_t phi = M - 1;
 
     while (true) {
-        uint32_t alpha = 1 + _mod_op((u32)rand(), M - 1); // pick alpha ∈ [1, M-1]
+        uint32_t alpha = 1 + _mod_op((u32)rand(), M - 1);
         uint32_t beta = modExponent(alpha, phi / N, M);
         if (!existSmallN(beta, M, N)) {
             return beta;
@@ -125,10 +120,6 @@ uint32_t NthRootOfUnity(uint32_t M, uint32_t N) {
 
 namespace {
 
-// Twiddle factors of one (n, root, mod): the stage of half length h keeps
-// w^0 .. w^(h-1) of its root at [h-1, 2h-1), with Shoup's quotients
-// floor(w * 2^32 / mod), so x * w mod p needs two multiplications and no
-// division. Same values (and NTT outputs) as the reference loop below.
 struct TwiddleTable {
     std::vector<u32> w, wq;
 };
@@ -140,7 +131,7 @@ std::shared_ptr<const TwiddleTable> BuildTwiddles(size_t n, u32 root, u32 mod) {
     size_t stages = 0;
     for (size_t len = 2; len <= n; len <<= 1) ++stages;
     std::vector<u32> wlens(stages);
-    if (stages) {   // the stage of length len uses root^(n / len)
+    if (stages) {
         wlens[stages - 1] = root;
         for (size_t k = stages - 1; k-- > 0;) {
             wlens[k] = _mod_op((u64)wlens[k + 1] * (u64)wlens[k + 1], mod);
@@ -158,8 +149,6 @@ std::shared_ptr<const TwiddleTable> BuildTwiddles(size_t n, u32 root, u32 mod) {
     return t;
 }
 
-// Tables live for the process; each thread keeps its own lookup so hits take
-// no lock (an NTT runs thousands of times per query from many threads).
 const TwiddleTable* GetTwiddles(size_t n, u32 root, u32 mod) {
     using Key = std::tuple<size_t, u32, u32>;
     thread_local std::map<Key, const TwiddleTable*> local;
@@ -175,15 +164,13 @@ const TwiddleTable* GetTwiddles(size_t n, u32 root, u32 mod) {
     return slot.get();
 }
 
-// x * w mod p for x < 2^32, w < p < 2^31: the Shoup estimate is off by at most
-// one p, so one conditional subtraction gives the exact residue.
 inline u32 MulShoup(u32 x, u32 w, u32 wq, u32 mod) {
     const u32 q = (u32)(((u64)x * wq) >> 32);
     const u32 r = x * w - q * mod;
     return r >= mod ? r - mod : r;
 }
 
-}  // namespace
+}
 
 void faster_ntt(u32* a, size_t n, u32 root, u32 mod) {
     if (mod < (1u << 31)) {
@@ -207,7 +194,6 @@ void faster_ntt(u32* a, size_t n, u32 root, u32 mod) {
         }
         return;
     }
-    // Reference loop (p >= 2^31): 64-bit remainders, twiddles per call.
     apply_bit_reversal_permutation(a, n);
 
     size_t k = 0;
@@ -261,7 +247,6 @@ void intt(u32* a, size_t n, u32 root, u32 mod) {
     faster_intt(a, n, root, mod);
 }
 
-// Convolution using NTT
 void ntt_convolution(const u32* a, const u32* b, u32* result, size_t n, u32 root, u32 mod) {
     u32 fa[n];
     u32 fb[n];

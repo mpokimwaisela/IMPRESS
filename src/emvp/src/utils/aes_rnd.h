@@ -1,6 +1,3 @@
-// Based on code by Angshuman Karmakar
-// https://github.com/Angshumank/const_gauss_split
-
 #ifndef _UTIL_AES_RND_H_
 #define _UTIL_AES_RND_H_
 
@@ -9,18 +6,12 @@
 #include <stdlib.h>
 
 #ifndef _WIN32
-#include <unistd.h>   // for read, close
-#include <fcntl.h>    // for O_RDONLY
+#include <unistd.h>
+#include <fcntl.h>
 #endif
 
-// =====================================================
-// Detect architecture
-// =====================================================
 #if defined(__x86_64__) || defined(_M_X64)
 
-// ============================
-// Intel / x86-64 implementation
-// ============================
 #include <wmmintrin.h>
 using aes_block = __m128i;
 
@@ -51,13 +42,9 @@ inline void load_key_enc_only(const uint8_t *enc_key, aes_block* key_schedule) {
 
 #elif defined(__aarch64__)
 
-// ============================
-// ARM / Apple Silicon NEON implementation
-// ============================
 #include <arm_neon.h>
 using aes_block = uint8x16_t;
 
-// AES S-box (must be fully defined elsewhere!)
 extern const uint8_t sbox[256] = {
     0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
     0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
@@ -121,12 +108,12 @@ inline aes_block enc(const uint8_t *plainText, aes_block* roundKeys) {
     m = veorq_u8(m, roundKeys[0]);
 
     for (int i = 1; i < 10; i++) {
-        m = vaeseq_u8(m, roundKeys[i]);  // AES SubBytes + ShiftRows + AddRoundKey
-        m = vaesmcq_u8(m);               // AES MixColumns
+        m = vaeseq_u8(m, roundKeys[i]);
+        m = vaesmcq_u8(m);
     }
 
     m = vaeseq_u8(m, roundKeys[10]);
-    m = veorq_u8(m, roundKeys[10]);      // Final AddRoundKey
+    m = veorq_u8(m, roundKeys[10]);
 
     return m;
 }
@@ -135,10 +122,6 @@ inline aes_block enc(const uint8_t *plainText, aes_block* roundKeys) {
 #error "Unsupported architecture: only x86-64 and aarch64 are implemented"
 #endif
 
-
-// =====================================================
-// AES_Random class
-// =====================================================
 class AES_Random {
 private:
     static constexpr int aes_buf_size = 512;
@@ -156,7 +139,6 @@ private:
 public:
     AES_Random() : aes_buf_pointer(aes_buf_size) {}
 
-    // out = AES_k(in) under the current key schedule (no counter change).
     inline void encrypt_block(const uint8_t in[16], uint8_t out[16]) {
 #if defined(__x86_64__) || defined(_M_X64)
         _mm_storeu_si128((__m128i*)out, enc(in));
@@ -212,7 +194,6 @@ public:
         return reseed(seed);
     }
 
-    // ✅ random_bytes now uses enc(), no aes_encrypt_block
     inline void random_bytes(uint8_t *data) {
 #ifdef _WIN32
         ++ctr[0];
@@ -230,7 +211,6 @@ public:
 #endif
     }
 
-    // Intel enc()
 #if defined(__x86_64__) || defined(_M_X64)
     inline aes_block enc(const uint8_t *plainText, aes_block* ks = nullptr) {
         aes_block* sched = ks ? ks : key_schedule;
@@ -251,4 +231,4 @@ public:
 #endif
 };
 
-#endif // _UTIL_AES_RND_H_
+#endif

@@ -93,4 +93,4 @@ std::vector<uint32_t> BuildExtendedQuery(
   return extended;
 }
 
-}  // namespace IMPRESS
+}

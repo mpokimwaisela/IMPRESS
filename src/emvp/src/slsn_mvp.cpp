@@ -31,7 +31,7 @@ std::vector<uint32_t> SlsnMVP::Answer(const Matrix& encoded_matrix,
   return result;
 }
 
-std::vector<uint32_t> SlsnMVP::Decode(const SecretKey& /*sk*/,
+std::vector<uint32_t> SlsnMVP::Decode(const SecretKey& ,
                                       const std::vector<uint32_t>& response,
                                       const SlsnAux& aux) const {
   if (response.size() < static_cast<size_t>(params_.s) * params_.m) {
@@ -58,4 +58,4 @@ const SlsnParams& SlsnMVP::Params() const {
   return params_;
 }
 
-}  // namespace emvp
+}

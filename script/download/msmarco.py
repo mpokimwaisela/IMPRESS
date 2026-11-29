@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""
-Build and evaluate a dense BEIR/MS MARCO passage-ranking workload using BGE embeddings.
-
-Outputs under OUT_DIR:
-  corpus.fbin          uint32[N], uint32[D], then N*D float32 vectors
-  queries.fbin         uint32[Q], uint32[D], then Q*D float32 vectors
-  qrels.ibin           uint32[Q], uint32[K], then Q*K int32 corpus indices; -1 = missing
-  ivf_index.faiss      FAISS IVF,Flat index using inner product
-
-The .fbin/.ibin layout:
-  .fbin: [N, D] uint32 header, followed by row-major float32 vectors
-  .ibin: [N, K] uint32 header, followed by row-major int32 values
-"""
 
 from __future__ import annotations
 
@@ -28,10 +15,6 @@ import torch
 from FlagEmbedding import FlagModel
 from tqdm.auto import tqdm
 
-
-# -----------------------------
-# Configuration
-# -----------------------------
 
 MODEL = "BAAI/bge-small-en-v1.5"
 QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages:"
@@ -60,10 +43,6 @@ NORMALIZE_EMBEDDINGS = True
 MAX_POSITIVES_PER_QUERY = 1
 
 
-# -----------------------------
-# GPU detection
-# -----------------------------
-
 def _detect_gpu() -> bool:
     try:
         return faiss.get_num_gpus() > 0 and hasattr(faiss, "StandardGpuResources")
@@ -83,10 +62,6 @@ def gpu_res() -> Optional["faiss.StandardGpuResources"]:
         _GPU_RES = faiss.StandardGpuResources()
     return _GPU_RES
 
-
-# -----------------------------
-# Binary I/O
-# -----------------------------
 
 def read_fbin(path: Path) -> tuple[np.memmap, int, int]:
     with path.open("rb") as f:
@@ -155,12 +130,7 @@ def read_ibin(path: Path) -> np.ndarray:
     return data.reshape(n, k)
 
 
-# -----------------------------
-# BEIR loading and qrels
-# -----------------------------
-
 def ensure_beir_dataset() -> Path:
-    """Download and unpack BEIR/MS MARCO if needed."""
     from beir import util
 
     if BEIR_DATA_DIR.exists():
@@ -173,12 +143,6 @@ def ensure_beir_dataset() -> Path:
 
 
 def load_beir_msmarco():
-    """
-    BEIR GenericDataLoader returns:
-      corpus:  dict[corpus_id] -> {"title": str, "text": str}
-      queries: dict[query_id] -> query text
-      qrels:   dict[query_id] -> dict[corpus_id] -> relevance score
-    """
     from beir.datasets.data_loader import GenericDataLoader
 
     data_path = ensure_beir_dataset()
@@ -201,7 +165,6 @@ def load_beir_msmarco():
 
 
 def make_passage_text(doc: dict) -> str:
-    """For MS MARCO passage ranking, encode passage text only."""
     return str(doc.get("text", "")).strip()
 
 
@@ -210,11 +173,6 @@ def build_beir_arrays(
     queries: dict,
     qrels: dict,
 ) -> tuple[list[str], list[str], np.ndarray]:
-    """
-    Convert BEIR dictionaries to ordered arrays.
-
-    qrels.ibin stores corpus row indices, not external BEIR document IDs.
-    """
     corpus_ids = list(corpus.keys())
     query_ids = list(queries.keys())
 
@@ -262,10 +220,6 @@ def build_beir_arrays(
 
     return corpus_texts, query_texts, gt
 
-
-# -----------------------------
-# Encoding
-# -----------------------------
 
 def load_flag_model(device: str) -> FlagModel:
     return FlagModel(
@@ -427,16 +381,10 @@ def embed(force: bool = False) -> None:
             raise ValueError(f"Corpus/query dim mismatch: {dim} vs {qdim}")
 
 
-# -----------------------------
-# Tuning queries (MS MARCO train, disjoint from dev)
-# -----------------------------
-
 TUNE_QUERIES = 5000
 
 
 def msmarco_v21_queries(split: str) -> tuple[list[str], list[str]]:
-    """(query_ids, texts) of an MS MARCO v2.1 split from the Hugging Face hub
-    (cached locally after the first download)."""
     import pyarrow.parquet as pq
     from huggingface_hub import snapshot_download
 
@@ -449,18 +397,10 @@ def msmarco_v21_queries(split: str) -> tuple[list[str], list[str]]:
 
 
 def embed_tune_queries(out_dir: Path, n: int = TUNE_QUERIES) -> None:
-    """Embed n random training queries exactly like the evaluation queries
-    (same model, instruction and normalization). IMPRESS chooses its chunk
-    count on them, so the dev queries are used for reporting only.
-
-    Writes out_dir/tune_queries.fbin and out_dir/tune_query_ids.txt."""
     device = "cuda" if torch.cuda.is_available() else "cpu"
     batch_size = 512 if device == "cuda" else 64
     model = load_flag_model(device)
 
-    # Encoder check: dev-small queries are a subset of the v2.1 validation
-    # split, so re-encoding validation queries must reproduce some vectors of
-    # queries.fbin almost exactly (cosine ~1).
     eval_q, _, _ = read_fbin(out_dir / "queries.fbin")
     val_ids, val_texts = msmarco_v21_queries("validation")
     pick = np.random.default_rng(SEED).choice(len(val_texts), 2000, replace=False)
@@ -480,10 +420,6 @@ def embed_tune_queries(out_dir: Path, n: int = TUNE_QUERIES) -> None:
                    batch_size, "tune queries", is_query=True)
     (out_dir / "tune_query_ids.txt").write_text("".join(f"{ids[i]}\n" for i in pick))
 
-
-# -----------------------------
-# Metrics
-# -----------------------------
 
 def valid_truth(row: np.ndarray) -> set[int]:
     return set(int(x) for x in row if x >= 0)
@@ -521,10 +457,6 @@ def calc_mrr_at_k(results: np.ndarray, gt: np.ndarray, k: int) -> float:
 
     return total / denom if denom else 0.0
 
-
-# -----------------------------
-# Search
-# -----------------------------
 
 def choose_eval_indices(
     qrels: np.ndarray,
@@ -693,10 +625,6 @@ def search(
 
     print("=" * 52)
 
-
-# -----------------------------
-# CLI
-# -----------------------------
 
 def data_ready() -> bool:
     return (

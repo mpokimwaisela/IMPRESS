@@ -1,9 +1,3 @@
-// Chunked round-trip correctness test for ChunkedRingMVP.
-//
-// Builds small synthetic MatrixData with various chunking configurations
-// under p = 65537, runs Encode/Query/Answer/Decode through the wrapper, and
-// compares the decoded scores against a direct cleartext mat-vec.
-
 #include "emvp_adapter.h"
 #include "matrix_builder.h"
 
@@ -17,13 +11,13 @@
 
 namespace {
 
-constexpr uint32_t kP = 65537u;          // Fermat prime
+constexpr uint32_t kP = 65537u;
 
 struct Shape {
   uint32_t M_max;
   uint32_t K;
   uint32_t D;
-  uint32_t B;       // clusters per chunk
+  uint32_t B;
   uint64_t seed;
 };
 
@@ -72,7 +66,7 @@ std::vector<uint32_t> CleartextMatVec(const IMPRESS::MatrixData& m,
 
 bool RunCase(const Shape& sh, const std::string& label) {
   IMPRESS::MatrixData matrix = MakeRandomMatrix(sh);
-  IMPRESS::MatrixData ref = matrix;  // for cleartext comparison
+  IMPRESS::MatrixData ref = matrix;
 
   IMPRESS::ChunkedRingConfig cfg;
   cfg.p = kP;
@@ -105,9 +99,6 @@ bool RunCase(const Shape& sh, const std::string& label) {
       }
     }
   }
-  // One query selecting a cluster in every chunk (IVF placement), with some
-  // chunks left as zero segments: each chunk's slice must decode to its own
-  // cluster's scores.
   std::mt19937_64 rng(sh.seed ^ 0x5EED);
   for (int round = 0; round < 4; ++round) {
     std::vector<int> slots(cmvp.NumChunks(), -1);
@@ -139,15 +130,15 @@ bool RunCase(const Shape& sh, const std::string& label) {
   return true;
 }
 
-}  // namespace
+}
 
 int main() {
   const std::vector<std::pair<Shape, std::string>> cases = {
-      {{32, 16,  8, 16, 0xC0FFEE},   "single-chunk"},          // num_chunks=1
-      {{32, 16,  8,  8, 0xBEEF01},   "two-chunks-aligned"},    // num_chunks=2
-      {{32, 17,  8,  8, 0xBEEF02},   "two-chunks-tail"},       // 17/8 → 3, last chunk has 1 cluster
-      {{32, 12,  8,  4, 0xBEEF03},   "three-chunks-aligned"},  // num_chunks=3
-      {{64,  8, 16,  4, 0xBEEF04},   "two-chunks-bigger-D"},   // num_chunks=2, D=16
+      {{32, 16,  8, 16, 0xC0FFEE},   "single-chunk"},
+      {{32, 16,  8,  8, 0xBEEF01},   "two-chunks-aligned"},
+      {{32, 17,  8,  8, 0xBEEF02},   "two-chunks-tail"},
+      {{32, 12,  8,  4, 0xBEEF03},   "three-chunks-aligned"},
+      {{64,  8, 16,  4, 0xBEEF04},   "two-chunks-bigger-D"},
   };
   for (const auto& [sh, label] : cases) {
     if (!RunCase(sh, label)) return 1;

@@ -11,12 +11,10 @@ extern "C" {
 typedef uint32_t u32;
 typedef uint64_t u64;
 
-// Performs in-place NTT on the array `a` of length `n` with root of unity `root` modulo `mod`
 void ntt(u32* a, size_t n, u32 root, u32 mod);
 
 void ntt_convolution(const u32* a, const u32* b, u32* result, size_t n, u32 root, u32 mod);
 
-// Like ntt_convolution but ntt_a is already in NTT domain (skip forward NTT of first operand)
 void ntt_convolution_precomputed(const u32* ntt_a, const u32* b, u32* result, size_t n, u32 root, u32 mod);
 
 uint32_t NthRootOfUnity(u32 M, u32 N);

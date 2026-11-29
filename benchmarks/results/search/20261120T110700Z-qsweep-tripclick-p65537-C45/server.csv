@@ -1,3 +1,0 @@
-backend,build,kernel,dataset,n_probe,repeat,samples,avg_recv_ms,avg_answer_ms,med_answer_ms,avg_send_ms,avg_total_ms,prime,network
-pim,default,dpu_gemv_fermat16,tripclick,1,1,50,9.353481,102.0522,101.333,26.80162,138.6276,65537,fast
-pim,default,dpu_gemv_fermat16,tripclick,1,1,50,100.5181,104.6239,103.6155,256.8405,462.1238,65537,slow

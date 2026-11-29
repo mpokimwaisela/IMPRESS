@@ -1,25 +1,4 @@
 #!/usr/bin/env python3
-"""
-Build and evaluate TripClick using normalized MedCPT embeddings.
-
-Models (asymmetric):
-  ncbi/MedCPT-Article-Encoder  -> documents
-  ncbi/MedCPT-Query-Encoder    -> queries
-
-Expected input (--tsv-root, default <out-dir>/benchmark_tsv):
-  documents/docs.tsv
-  topics/topics.head.test.tsv, qrels/qrels.dctr.head.test.tsv   (evaluation)
-  topics/topics.head.val.tsv                                     (tuning)
-
-Outputs (--out-dir, default datasets/tripclick):
-  corpus.fbin, corpus_ids.txt              documents (MedCPT article encoder)
-  queries.fbin, query_ids.txt, qrels.ibin  head.test queries and DCTR qrels
-  tune_queries.fbin, tune_query_ids.txt    head.val queries (`tune` mode), which
-                                           choose the IVF chunk count in
-                                           `impress.py prepare ivf`
-  ivf_index.faiss                          (`search` mode only)
-Embeds on the GPU when there is one, else on the CPU (fine for queries).
-"""
 
 from __future__ import annotations
 
@@ -36,9 +15,6 @@ import torch
 from tqdm.auto import tqdm
 from transformers import AutoModel, AutoTokenizer
 
-# -----------------------------
-# Configuration
-# -----------------------------
 
 DOC_MODEL = "ncbi/MedCPT-Article-Encoder"
 QUERY_MODEL = "ncbi/MedCPT-Query-Encoder"
@@ -47,14 +23,12 @@ OUT_DIR = Path("datasets/tripclick")
 
 TRIPCLICK_ROOT = OUT_DIR / "benchmark_tsv"
 DOCS_TSV = TRIPCLICK_ROOT / "documents" / "docs.tsv"
-# Evaluation split (head test, DCTR qrels) and tuning split (head val).
 TOPICS_TSV = TRIPCLICK_ROOT / "topics" / "topics.head.test.tsv"
 QRELS_TSV = TRIPCLICK_ROOT / "qrels" / "qrels.dctr.head.test.tsv"
 TUNE_TOPICS_TSV = TRIPCLICK_ROOT / "topics" / "topics.head.val.tsv"
 
 
 def configure(out_dir: Path, tsv_root: Optional[Path]) -> None:
-    """Point the module paths at --out-dir / --tsv-root."""
     global OUT_DIR, TRIPCLICK_ROOT, DOCS_TSV, TOPICS_TSV, QRELS_TSV, TUNE_TOPICS_TSV
     OUT_DIR = out_dir
     TRIPCLICK_ROOT = tsv_root or out_dir / "benchmark_tsv"
@@ -81,22 +55,11 @@ NPROBE_VALUES = [1, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096]
 SEARCH_QUERY_BATCH = 512
 
 
-# -----------------------------
-# Torch device (for embedding only; FAISS runs on CPU)
-# -----------------------------
-
-
 def require_torch_gpu() -> str:
-    """CUDA when available; the CPU is fine for queries (the corpus is slow)."""
     if not torch.cuda.is_available():
         print("CUDA not available: embedding on the CPU")
         return "cpu"
     return "cuda"
-
-
-# -----------------------------
-# Binary I/O
-# -----------------------------
 
 
 def read_fbin(path: Path) -> tuple[np.memmap, int, int]:
@@ -193,11 +156,6 @@ class StreamingFbinWriter:
         return self.count, self.dim
 
 
-# -----------------------------
-# TripClick TSV loading
-# -----------------------------
-
-
 def count_lines(path: Path) -> int:
     n = 0
     with path.open("rb") as f:
@@ -218,7 +176,6 @@ def parse_id_text_line(line: str) -> tuple[str, str]:
 
 
 def parse_doc_text(text: str) -> tuple[str, str]:
-    """Split a TripClick doc line into (title, abstract) using the <eot> marker."""
     if "<eot>" in text:
         title, abstract = text.split("<eot>", 1)
         return title.strip(), abstract.strip()
@@ -231,11 +188,6 @@ def iter_id_text_batches(
     *,
     is_doc: bool,
 ) -> Iterator[tuple[list[str], list]]:
-    """Yield (ids, items) batches.
-
-    For docs (is_doc=True), each item is a [title, abstract] list (BERT pair input).
-    For queries, each item is a single query string.
-    """
     ids: list[str] = []
     items: list = []
 
@@ -337,7 +289,6 @@ def build_tripclick_qrels(
     corpus_id_to_idx = {doc_id: i for i, doc_id in enumerate(corpus_ids)}
     query_id_to_idx = {qid: i for i, qid in enumerate(query_ids)}
 
-    # Keep every relevant doc per query (no cap); dedup via per-query sets.
     positives: list[set[int]] = [set() for _ in range(len(query_ids))]
 
     matched_pairs = 0
@@ -372,7 +323,6 @@ def build_tripclick_qrels(
                 positives[qi].add(di)
                 matched_pairs += 1
 
-    # Row width = the most positives any single query has, so nothing is dropped.
     max_positives = max((len(docs) for docs in positives), default=0)
     width = max(max_positives, 1)
 
@@ -397,11 +347,6 @@ def build_tripclick_qrels(
     )
 
 
-# -----------------------------
-# Encoding
-# -----------------------------
-
-
 def load_encoder(model_name: str, device: str) -> tuple[AutoTokenizer, AutoModel]:
     print(f"Loading encoder: {model_name}")
     print(f"Embedding device: {device}")
@@ -422,11 +367,6 @@ def encode_batch_cls(
     device: str,
     normalize: bool,
 ) -> np.ndarray:
-    """Encode a single batch with CLS pooling.
-
-    `items` is either a list of strings (queries) or a list of [title, abstract] lists
-    (articles) — the BERT tokenizer handles both via its pair-input mode.
-    """
     enc = tokenizer(
         items,
         truncation=True,
@@ -488,7 +428,6 @@ def encode_tsv_to_fbin(
 
                 vecs = np.ascontiguousarray(vecs, dtype=np.float32)
 
-                # Extra safety: ensure unit-length vectors.
                 if NORMALIZE_EMBEDDINGS:
                     faiss.normalize_L2(vecs)
 
@@ -602,14 +541,7 @@ def embed(force: bool = False) -> None:
     print_info()
 
 
-# -----------------------------
-# Metrics
-# -----------------------------
-
-
 def embed_tune_queries(force: bool = False) -> None:
-    """Embed the head.val topics (tuning queries; no qrels needed: `prepare ivf`
-    scores them against the exhaustive top-10)."""
     device = require_torch_gpu()
     if not TUNE_TOPICS_TSV.exists():
         raise FileNotFoundError(f"Missing required file: {TUNE_TOPICS_TSV}")
@@ -661,11 +593,6 @@ def calc_mrr_at_k(results: np.ndarray, gt: np.ndarray, k: int) -> float:
                 break
 
     return total / denom if denom else 0.0
-
-
-# -----------------------------
-# Search
-# -----------------------------
 
 
 def choose_eval_indices(
@@ -826,11 +753,6 @@ def search(force_rebuild_index: bool = False) -> None:
         )
 
     print("=" * 63)
-
-
-# -----------------------------
-# Info and CLI
-# -----------------------------
 
 
 def print_info() -> None:

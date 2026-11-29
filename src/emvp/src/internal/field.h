@@ -33,6 +33,6 @@ class PrimeField {
   uint32_t p_;
 };
 
-}  // namespace emvp
+}
 
-#endif  // EMVP_FIELD_H_
+#endif

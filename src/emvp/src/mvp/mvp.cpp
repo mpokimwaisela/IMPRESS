@@ -58,23 +58,17 @@ void MaterializeBlockRowMajorNoMask(const uint32_t* input,
 }
 
 #ifdef HAVE_FFLAS
-// mvp_fflas.cpp
 bool FflasSupportsPrime(uint32_t p);
 void FflasSingleThreadedBlas();
 void MatVecFFlasF64(const double* mat, const uint32_t* vec, uint32_t* result,
                     uint32_t rows, uint32_t cols, uint32_t p);
 bool FflasSupportsPrimeI64(uint32_t p);
-void MatMatFFlasF64(const double* mat, const double* x, uint32_t* result,
-                    uint32_t rows, uint32_t cols, uint32_t nrhs, uint32_t p);
-bool FflasSupportsPrimeBalanced(uint32_t p);
 void MatVecFFlasI64(const int64_t* mat, const uint32_t* vec, uint32_t* result,
                     uint32_t rows, uint32_t cols, uint32_t p);
 #endif
 
 namespace {
 
-// Decode-side transpose product: result[blk][col] = sum_i mat[blk*b+i][col] *
-// vec[blk*b+i] (mod p). Acc must hold b * (p-1)^2 without overflow.
 template <typename Acc>
 void BlockVecMatProductAcc(const uint32_t* mat, const uint32_t* vec,
                            uint32_t* result, uint32_t b, uint32_t m,
@@ -97,14 +91,14 @@ void BlockVecMatProductAcc(const uint32_t* mat, const uint32_t* vec,
     }
 }
 
-}  // namespace
+}
 
 extern "C" {
 
 void BlockMatVecProduct(
-    const uint32_t* __restrict__ mat,    // block-row-major: s blocks, each n × b
-    const uint32_t* __restrict__ vec,    // length m  (m = s * b)
-    uint32_t*       __restrict__ result, // output: s × n, row-major blocks
+    const uint32_t* __restrict__ mat,
+    const uint32_t* __restrict__ vec,
+    uint32_t*       __restrict__ result,
     uint32_t n, uint32_t m,
     uint32_t s, uint32_t p
 ) {
@@ -141,8 +135,6 @@ void ConvertBlockMatrixToF64(const uint32_t* __restrict__ mat,
                              uint32_t n, uint32_t m, uint32_t s) {
     const uint32_t b = m / s;
     const size_t blk_elems = size_t(n) * b;
-    // Same static schedule as BlockMatVecProductF64: each block's pages are
-    // first touched by the thread (and NUMA node) that later reads them.
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
 #endif
@@ -178,62 +170,6 @@ void BlockMatVecProductF64(const double* __restrict__ mat,
 #endif
 }
 
-void ConvertBlockMatrixToF64Balanced(const uint32_t* __restrict__ mat,
-                                     double* __restrict__ out,
-                                     uint32_t n, uint32_t m, uint32_t s, uint32_t p) {
-    const uint32_t b = m / s;
-    const size_t blk_elems = size_t(n) * b;
-    const uint32_t half = p / 2;
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-    for (uint32_t blk = 0; blk < s; ++blk) {
-        const uint32_t* src = mat + size_t(blk) * blk_elems;
-        double* dst = out + size_t(blk) * blk_elems;
-        for (size_t i = 0; i < blk_elems; ++i)
-            dst[i] = src[i] > half ? double(src[i]) - double(p) : double(src[i]);
-    }
-}
-
-void BlockMatMatProductF64(const double* __restrict__ mat,
-                           const uint32_t* __restrict__ vecs,
-                           uint32_t* __restrict__ results,
-                           uint32_t n, uint32_t m, uint32_t s, uint32_t p,
-                           uint32_t nrhs) {
-#ifdef HAVE_FFLAS
-    if (!FflasSupportsPrimeBalanced(p)) {
-        std::fprintf(stderr, "BlockMatMatProductF64: p = %u unsupported\n", p);
-        std::abort();
-    }
-    FflasSingleThreadedBlas();
-    const uint32_t b = m / s;
-    const size_t resp = size_t(s) * n;
-#if defined(_OPENMP)
-#pragma omp parallel for schedule(static)
-#endif
-    for (uint32_t blk = 0; blk < s; ++blk) {
-        thread_local std::vector<double> x;
-        thread_local std::vector<uint32_t> r;
-        x.resize(size_t(b) * nrhs);
-        r.resize(size_t(n) * nrhs);
-        const uint32_t half = p / 2;   // balanced, like the matrix
-        for (uint32_t j = 0; j < b; ++j)
-            for (uint32_t q = 0; q < nrhs; ++q) {
-                const uint32_t v = vecs[size_t(q) * m + size_t(blk) * b + j] % p;
-                x[size_t(j) * nrhs + q] = v > half ? double(v) - double(p) : double(v);
-            }
-        MatMatFFlasF64(mat + size_t(blk) * n * b, x.data(), r.data(), n, b, nrhs, p);
-        for (uint32_t row = 0; row < n; ++row)
-            for (uint32_t q = 0; q < nrhs; ++q)
-                results[size_t(q) * resp + size_t(blk) * n + row] = r[size_t(row) * nrhs + q];
-    }
-#else
-    (void)mat; (void)vecs; (void)results; (void)n; (void)m; (void)s; (void)p; (void)nrhs;
-    std::fprintf(stderr, "BlockMatMatProductF64: built without fflas-ffpack\n");
-    std::abort();
-#endif
-}
-
 int FflasMatVecAvailableI64(uint32_t p) {
 #ifdef HAVE_FFLAS
     return FflasSupportsPrimeI64(p) ? 1 : 0;
@@ -248,7 +184,6 @@ void ConvertBlockMatrixToI64(const uint32_t* __restrict__ mat,
                              uint32_t n, uint32_t m, uint32_t s) {
     const uint32_t b = m / s;
     const size_t blk_elems = size_t(n) * b;
-    // Same static schedule as BlockMatVecProductI64 (first touch).
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(static)
 #endif
@@ -298,8 +233,6 @@ static inline uint64_t safe_block_terms(uint32_t p)
 
     if (safe == 0) return 1;
 
-    // Conservative cap for a general baseline.
-    // 4096 keeps p=65537 reasonably fast, but avoids a special full-row path.
     if (safe > 4096) return 4096;
 
     return static_cast<uint64_t>(safe);
@@ -323,10 +256,8 @@ static inline uint64_t avx2_block_sum_u64(
         const __m256i xv =
             _mm256_loadu_si256(reinterpret_cast<const __m256i*>(x + j));
 
-        // Multiplies uint32 lanes 0,2,4,6 into uint64 results.
         acc_even = _mm256_add_epi64(acc_even, _mm256_mul_epu32(av, xv));
 
-        // Move uint32 lanes 1,3,5,7 into even positions, then multiply.
         const __m256i av_odd = _mm256_srli_epi64(av, 32);
         const __m256i xv_odd = _mm256_srli_epi64(xv, 32);
 
@@ -436,4 +367,4 @@ void BlockVecMatProduct(const uint32_t* mat, const uint32_t* vec, uint32_t* resu
     }
 }
 
-}  // extern "C"
+}

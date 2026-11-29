@@ -1,7 +1,0 @@
-system,dataset,network,queries,recall_exact,mrr_at10,latency_ms,full_latency_ms,bytes,rounds,estimated,clusters
-compass,deep1b-10M,fast,20,0.5995,,40.6327,103.879,1.28356e+07,8.025,0,
-compass,deep1b-10M,slow,20,0.5995,,664.715,1160.11,1.28356e+07,8.025,0,
-he-cluster,deep1b-10M,fast,20,0.4344,,690390,,2.40123e+09,1,1,4497
-he-cluster,deep1b-10M,slow,20,0.4344,,656803,,2.40123e+09,1,1,4497
-compass,ms_marco,fast,20,0.968352,0.328052,577.072,1250.13,1.45926e+08,9.075,0,
-compass,ms_marco,slow,20,0.968352,0.328052,960.556,5799.53,1.45926e+08,9.075,0,

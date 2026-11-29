@@ -1,21 +1,4 @@
 #!/bin/bash
-# Rerun every IMPRESS experiment behind the paper figures and the summary table:
-# PIM kernel micro-benchmarks and all IMPRESS searches (PIM and CPU_FFLAS).
-# Not rerun: Compass, HE-cluster, roofline. The plaintext quality curves
-# (`run quality --label paper`, ~7 h, unaffected by search changes) run only
-# with WITH_QUALITY=1.
-#
-# Settings (the `run search` defaults since 2026-11-20):
-#   - networks fast,slow under tc netem; Answer-only runs on fast alone
-#   - the server reads the payload file itself (no upload over the socket)
-#   - CPU: CPU_FFLAS, 32 threads, numactl --interleave=all, page cache dropped
-#     before each load; 20 queries, no warm-up
-#   - PIM: 10 queries (quality-latency sweep: 50)
-# Needs passwordless sudo (tc netem, drop_caches). Run nothing else meanwhile:
-# netem on loopback and the DPUs are shared.
-#
-# Usage:  setsid -f nohup script/paper/impress.sh > benchmarks/results/impress.log 2>&1 < /dev/null
-# Then:   script/impress.py plot all, and commit the new CSVs
 cd /home/ubuntu/mpoki/IMPRESS || exit 1
 P=/home/ubuntu/mpoki/.venv/bin/python
 I="stdbuf -oL $P script/impress.py"
@@ -40,26 +23,28 @@ if [ "${WITH_QUALITY:-0}" = 1 ]; then
   try $I run quality --datasets deep1b-10M,ms_marco,tripclick --label paper
 fi
 
-step "F2 prime trade-off and F5 DPU/tasklet scaling (pim-kernels, DEEP1B-10M shape)"
+step "Figure 9b prime trade-off and Figure 10 DPU/tasklet scaling (pim-kernels, DEEP1B-10M shape)"
 try $I run pim-kernels --queries 10 --label primes --cpu
 try $I run pim-kernels --queries 10 --label dpus --primes 65537 --dpus 128,192,256,384,0
+try $I run pim-kernels --queries 10 --label dpus-rows --primes 65537 --dpus 128,192,256,384,0 \
+    --kernels dpu_gemv_fermat16 --pim-split rows
 K=""
 for t in 1 2 4 8 12; do K="$K,dpu_gemv_t$t,dpu_gemv_rns_t$t,dpu_gemv_fermat16_t$t,dpu_gemv_p24_t$t"; done
 try $I run pim-kernels --queries 10 --label tasklets --primes 65537 --kernels "dpu_gemv,dpu_gemv_rns$K"
 
-step "F1 kernel speedup: PIM Generic / Fermat / Limb (1M-50M) and RNS (1M-20M), server Answer"
+step "Figure 9 kernel speedup: PIM Generic / Fermat / Limb (1M-50M) and RNS (1M-20M), server Answer"
 try $I run search --backend pim --datasets $DEEP --queries 10 \
     --pim-kernel dpu_gemv,dpu_gemv_fermat16,dpu_gemv_p24 --network fast --label emvp-comp-q10
 try $I run search --backend pim --datasets deep1b-1M,deep1b-10M,deep1b-20M --queries 10 \
     --pim-kernel dpu_gemv_rns --network fast --label emvp-comp-q10-rns
 
-step "F3/F1 end-to-end, p = 65537: PIM Fermat and CPU_FFLAS, 1M-100M"
+step "Figures 7 and 9 end-to-end, p = 65537: PIM Fermat and CPU_FFLAS, 1M-100M"
 try $I run search --backend pim --prime 65537 --pim-kernel dpu_gemv_fermat16 \
     --datasets $DEEP,deep1b-100M --queries 10 --network $NETS --label e2e-p65537-pim
 try $I run search $CPU --prime 65537 --datasets $DEEP,deep1b-100M \
     --network $NETS --label e2e-p65537-cpu
 
-step "F6 CPU thread scaling (CPU_FFLAS Answer at 10M and 50M; figure draws 1, 4, 16, 64)"
+step "Figure 8 CPU thread scaling (CPU_FFLAS Answer at 10M and 50M; figure draws 1, 4, 16, 64)"
 for t in 1 4 16 64; do
   try $I run search $CPU --server-threads $t --datasets deep1b-10M,deep1b-50M \
       --network fast --label cputhreads-t$t
@@ -72,7 +57,7 @@ for dc in deep1b-10M:32 ms_marco:74 tripclick:30; do
       --network $NETS --label cpu-$ds-p65537-C$C
 done
 
-step "Q1 quality-latency sweep and summary table (PIM, 50 queries per point)"
+step "Figure 12 quality-latency sweep and summary table (PIM, 50 queries per point)"
 for ds in deep1b-10M ms_marco tripclick; do
   for pk in 65537:dpu_gemv_fermat16 7340033:dpu_gemv_p24; do
     prime=${pk%%:*} kernel=${pk#*:}
