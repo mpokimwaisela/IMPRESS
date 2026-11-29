@@ -1,6 +1,6 @@
 # IMPreSS: In-Memory Private Nearest Neighbor Search
 
-IMPreSS performs approximate nearest-neighbor (ANN) search with an encrypted
+IMPreSS is system that performs approximate nearest-neighbor (ANN) search with an encrypted
 matrix-vector product (EMVP) and runs it on UPMEM processing-in-memory (PIM).
 
 ## Layout
@@ -25,19 +25,78 @@ go to [Running the Experiments](#running-the-experiments).
 Requirements: Ubuntu 22.04 (GCC 11.4, CMake 3.22), UPMEM DPU SDK 2025.1.0, and
 passwordless `sudo` (for `tc netem` and dropping the page cache).
 
-```sh
-sudo apt install build-essential cmake git python3 python3-venv numactl \
-     libopenblas-dev fflas-ffpack libgivaro-dev
-python3 -m venv .venv && . .venv/bin/activate
-pip install numpy scipy pandas matplotlib faiss-cpu scikit-learn tqdm requests \
-            torch sentence-transformers transformers datasets ir_datasets
+### 1. Install prerequisites
 
-git clone --recursive https://github.com/mpokimwaisela/IMPRESS.git && cd IMPRESS
-make && make fflas && make bench && make compass
+Install the system compilers and libraries, including FFLAS-FFPACK and its
+Givaro dependency:
+
+```sh
+sudo apt update
+sudo apt install build-essential cmake git python3 python3-pip python3-venv \
+     numactl rsync patch libopenblas-dev libblas-dev liblapack-dev libssl-dev \
+     fflas-ffpack libgivaro-dev
 ```
 
-Datasets (written to `datasets/`; TripClick needs its benchmark TSV files from
-the TripClick authors in `datasets/tripclick/benchmark_tsv/`):
+For PIM builds, install the UPMEM DPU SDK 2025.1.0 and ensure that
+`pkg-config dpu` and `dpu-upmem-dpurte-clang` are available on `PATH`:
+
+```sh
+pkg-config --modversion dpu
+dpu-upmem-dpurte-clang --version
+```
+
+Both checks must succeed before configuring the PIM build. Without the SDK,
+CMake builds the CPU and host code but disables PIM.
+
+### 2. Create the Python environment and install tools
+
+Clone the repository, create a virtual environment, and install the Python
+packages used for datasets, preparation, plotting, and baselines:
+
+```sh
+git clone https://github.com/mpokimwaisela/IMPRESS.git
+cd IMPRESS
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install numpy scipy pandas matplotlib faiss-cpu scikit-learn \
+                     tqdm requests torch sentence-transformers transformers \
+                     datasets ir_datasets
+```
+
+Keep this environment activated for the remaining setup commands.
+
+### 3. Fetch the submodules
+
+IMPRESS uses Compass as a submodule; the recursive update also fetches Compass
+dependencies including SEAL and FAISS:
+
+```sh
+make submodules
+git submodule status
+```
+
+### 4. Compile IMPRESS
+
+Choose the build variant required for the intended execution mode:
+
+```sh
+make           # IMPRESS client, server, tests, and PIM DPU kernels
+make fflas     # Adds the FFLAS-FFPACK CPU matrix-vector baseline
+make bench     # Builds the DPU tasklet-sweep benchmark kernels
+make compass   # Builds Compass and HE-cluster baseline executables
+```
+
+The default build is written to `build/`, the FFLAS build to `build/fflas/`,
+benchmark variants to `build/bench/`, and Compass to `build/compass/`. CMake
+detects the UPMEM SDK automatically; use `make` normally when the SDK check in
+step 1 succeeds.
+
+### 5. Prepare datasets
+
+Datasets are written to `datasets/`. TripClick also requires the benchmark TSV
+files supplied by the TripClick authors in
+`datasets/tripclick/benchmark_tsv/`.
 
 ```sh
 python script/download/deep1B.py all --subsets 1M,10M,20M,50M,100M
@@ -62,9 +121,6 @@ The scripts assume the repository at `/home/ubuntu/mpoki/IMPRESS` and Python at
 `/home/ubuntu/mpoki/.venv`; edit the paths at the top of each script otherwise.
 
 ## Output
-
-`results/plots/` holds `figure2.pdf`, `figure7.pdf` – `figure12.pdf`,
-`summary_table.csv` and `setup_table.csv`:
 
 | Output | Content |
 |---|---|
