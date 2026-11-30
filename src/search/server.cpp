@@ -1,15 +1,15 @@
 #include "protocol.h"
 
+#include "mvp/matrix.h"
+#include "mvp/mvp.h"
 #include "pim_host.h"
 #include "slsn_mvp.h"
 #include "utils.h"
-#include "mvp/matrix.h"
-#include "mvp/mvp.h"
 
-#include "net_utils.h"
-#include "wire_codec.h"
 #include "cli_utils.h"
+#include "net_utils.h"
 #include "timing_utils.h"
+#include "wire_codec.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -44,17 +44,17 @@ struct ServerOptions {
   std::string pim_skip_dpus;
 };
 
-const char* AnswerBackendName(AnswerBackend backend) {
+const char *AnswerBackendName(AnswerBackend backend) {
   switch (backend) {
-    case AnswerBackend::kCpu:
-      return "cpu";
-    case AnswerBackend::kPim:
-      return "pim";
+  case AnswerBackend::kCpu:
+    return "cpu";
+  case AnswerBackend::kPim:
+    return "pim";
   }
   return "unknown";
 }
 
-AnswerBackend ParseAnswerBackend(const std::string& value) {
+AnswerBackend ParseAnswerBackend(const std::string &value) {
   if (value == "cpu") {
     return AnswerBackend::kCpu;
   }
@@ -64,7 +64,7 @@ AnswerBackend ParseAnswerBackend(const std::string& value) {
   throw std::invalid_argument("Unknown answer backend: " + value);
 }
 
-std::string ResolveDefaultPimBinary(const std::string& argv0) {
+std::string ResolveDefaultPimBinary(const std::string &argv0) {
   const auto exe_path = std::filesystem::absolute(argv0);
   const auto build_dir = exe_path.parent_path().parent_path();
   return (build_dir / "dpu_gemv_fermat16.bin").string();
@@ -83,15 +83,14 @@ struct ServerState {
   bool initialized = false;
 };
 
-bool ValidateMeta(const IMPRESS::Meta& meta) {
-  return meta.m > 0 && meta.n > 0 && meta.s > 0 && meta.b > 0 &&
-         meta.p > 1 && meta.K > 0 && meta.D > 0 && meta.l > 0 &&
+bool ValidateMeta(const IMPRESS::Meta &meta) {
+  return meta.m > 0 && meta.n > 0 && meta.s > 0 && meta.b > 0 && meta.p > 1 &&
+         meta.K > 0 && meta.D > 0 && meta.l > 0 &&
          meta.n == meta.l + meta.k_crypto && meta.n == meta.s * meta.b;
 }
 
-bool InitStateFromMeta(const IMPRESS::Meta& meta,
-                       AnswerBackend backend,
-                       ServerState* state) {
+bool InitStateFromMeta(const IMPRESS::Meta &meta, AnswerBackend backend,
+                       ServerState *state) {
   if (!ValidateMeta(meta)) {
     std::cerr << "Invalid Meta payload\n";
     return false;
@@ -116,25 +115,27 @@ bool InitStateFromMeta(const IMPRESS::Meta& meta,
   return true;
 }
 
-bool ReadPayloadFile(const std::string& path, uint32_t rows, uint32_t cols,
-                     uint32_t* out) {
+bool ReadPayloadFile(const std::string &path, uint32_t rows, uint32_t cols,
+                     uint32_t *out) {
   const int fd = open(path.c_str(), O_RDONLY);
   if (fd < 0) {
     std::cerr << "Cannot open payload file " << path << "\n";
     return false;
   }
   uint32_t header[2] = {0, 0};
-  if (pread(fd, header, sizeof(header), 0) != static_cast<ssize_t>(sizeof(header)) ||
+  if (pread(fd, header, sizeof(header), 0) !=
+          static_cast<ssize_t>(sizeof(header)) ||
       header[0] != rows || header[1] != cols) {
-    std::cerr << "Payload file " << path << " is " << header[0] << " x " << header[1]
-              << ", metadata says " << rows << " x " << cols << "\n";
+    std::cerr << "Payload file " << path << " is " << header[0] << " x "
+              << header[1] << ", metadata says " << rows << " x " << cols
+              << "\n";
     close(fd);
     return false;
   }
   const size_t bytes = static_cast<size_t>(rows) * cols * sizeof(uint32_t);
   constexpr size_t kChunk = size_t{64} << 20;
   const long n_chunks = static_cast<long>((bytes + kChunk - 1) / kChunk);
-  char* dst = reinterpret_cast<char*>(out);
+  char *dst = reinterpret_cast<char *>(out);
   bool ok = true;
 #pragma omp parallel for schedule(dynamic, 1) reduction(&& : ok)
   for (long c = 0; c < n_chunks; ++c) {
@@ -152,36 +153,43 @@ bool ReadPayloadFile(const std::string& path, uint32_t rows, uint32_t cols,
   }
   posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
   close(fd);
-  if (!ok) std::cerr << "Short read of payload file " << path << "\n";
+  if (!ok)
+    std::cerr << "Short read of payload file " << path << "\n";
   return ok;
 }
 
-bool HandleLoad(int fd, const ServerOptions& options, ServerState* state) {
+bool HandleLoad(int fd, const ServerOptions &options, ServerState *state) {
   IMPRESS::Meta meta;
-  if (!IMPRESS::RecvU32Struct(fd, &meta)) return false;
+  if (!IMPRESS::RecvU32Struct(fd, &meta))
+    return false;
   std::string payload_path;
   uint32_t len = 0;
-  if (!IMPRESS::RecvU32(fd, &len) || len == 0 || len > 4096) return false;
+  if (!IMPRESS::RecvU32(fd, &len) || len == 0 || len > 4096)
+    return false;
   payload_path.resize(len);
-  if (!IMPRESS::RecvAll(fd, payload_path.data(), len)) return false;
+  if (!IMPRESS::RecvAll(fd, payload_path.data(), len))
+    return false;
 
   state->matrix_f64.reset();
   state->matrix_payload = emvp::Matrix{};
   state->initialized = false;
 
   ServerState next_state;
-  if (!InitStateFromMeta(meta, options.backend, &next_state)) return false;
+  if (!InitStateFromMeta(meta, options.backend, &next_state))
+    return false;
 
-  const size_t total = static_cast<size_t>(next_state.meta.m) * next_state.meta.n;
+  const size_t total =
+      static_cast<size_t>(next_state.meta.m) * next_state.meta.n;
   const bool raw = options.backend == AnswerBackend::kPim ||
                    FflasMatVecAvailable(next_state.meta.p);
   std::unique_ptr<uint32_t[]> raw_payload;
-  uint32_t* payload = nullptr;
+  uint32_t *payload = nullptr;
   if (raw) {
     raw_payload.reset(new uint32_t[total]);
     payload = raw_payload.get();
   } else {
-    next_state.matrix_payload = emvp::Matrix(next_state.meta.m, next_state.meta.n);
+    next_state.matrix_payload =
+        emvp::Matrix(next_state.meta.m, next_state.meta.n);
     payload = next_state.matrix_payload.data.data();
   }
 
@@ -190,7 +198,8 @@ bool HandleLoad(int fd, const ServerOptions& options, ServerState* state) {
             << " MiB) from " << payload_path << "...\n";
   {
     Timer read_timer;
-    if (!ReadPayloadFile(payload_path, next_state.meta.m, next_state.meta.n, payload)) {
+    if (!ReadPayloadFile(payload_path, next_state.meta.m, next_state.meta.n,
+                         payload)) {
       return false;
     }
     std::cout << "payload file read (" << read_timer.ElapsedMs() << " ms)\n";
@@ -203,7 +212,7 @@ bool HandleLoad(int fd, const ServerOptions& options, ServerState* state) {
       if (state->pim) {
         next_state.pim = std::move(state->pim);
       } else {
-        const char* binary_path =
+        const char *binary_path =
             options.pim_binary.empty() ? nullptr : options.pim_binary.c_str();
         next_state.pim =
             std::make_unique<emvp::PimContext>(options.pim_dpus, binary_path);
@@ -213,15 +222,16 @@ bool HandleLoad(int fd, const ServerOptions& options, ServerState* state) {
       preload_ms = preload_timer.ElapsedMs();
       raw_payload.reset();
       next_state.matrix_payload = emvp::Matrix{};
-    } catch (const std::exception& ex) {
+    } catch (const std::exception &ex) {
       std::cerr << "PIM preload failed: " << ex.what() << "\n";
       return false;
     }
   } else if (FflasMatVecAvailable(next_state.meta.p)) {
     Timer convert_timer;
     next_state.matrix_f64.reset(new double[total]);
-    ConvertBlockMatrixToF64(payload, next_state.matrix_f64.get(), next_state.meta.m,
-                            next_state.meta.n, next_state.meta.s);
+    ConvertBlockMatrixToF64(payload, next_state.matrix_f64.get(),
+                            next_state.meta.m, next_state.meta.n,
+                            next_state.meta.s);
     raw_payload.reset();
     next_state.matrix_payload = emvp::Matrix{};
     preload_ms = convert_timer.ElapsedMs();
@@ -245,7 +255,7 @@ bool HandleLoad(int fd, const ServerOptions& options, ServerState* state) {
   return true;
 }
 
-bool HandleSearch(int fd, ServerState* state) {
+bool HandleSearch(int fd, ServerState *state) {
   if (!state->initialized) {
     std::cerr << "Search before matrix load\n";
     return false;
@@ -254,7 +264,8 @@ bool HandleSearch(int fd, ServerState* state) {
   Timer total_timer;
 
   int32_t n_probe = 0;
-  if (!IMPRESS::RecvI32(fd, &n_probe)) return false;
+  if (!IMPRESS::RecvI32(fd, &n_probe))
+    return false;
   if (n_probe < 0) {
     std::cerr << "Invalid Search probe count: " << n_probe << "\n";
     return false;
@@ -262,17 +273,15 @@ bool HandleSearch(int fd, ServerState* state) {
 
   size_t query_len = state->meta.n;
   size_t resp_len = static_cast<size_t>(state->meta.s) * state->meta.m;
-  const size_t total_query_len =
-      static_cast<size_t>(n_probe) * query_len;
-  const size_t total_resp_len =
-      static_cast<size_t>(n_probe) * resp_len;
+  const size_t total_query_len = static_cast<size_t>(n_probe) * query_len;
+  const size_t total_resp_len = static_cast<size_t>(n_probe) * resp_len;
   double recv_ms = 0.0;
   double answer_ms = 0.0;
   double send_ms = 0.0;
 
   state->query_buffer.resize(total_query_len);
   state->response_buffer.resize(total_resp_len);
-  const uint32_t* send_data = state->response_buffer.data();
+  const uint32_t *send_data = state->response_buffer.data();
 
   Timer phase_timer;
   if (total_query_len > 0 &&
@@ -291,9 +300,9 @@ bool HandleSearch(int fd, ServerState* state) {
     phase_timer.Reset();
     try {
       for (int p = 0; p < n_probe; ++p) {
-        const uint32_t* qp_data =
+        const uint32_t *qp_data =
             state->query_buffer.data() + static_cast<size_t>(p) * query_len;
-        const auto& response = state->pim->AnswerView(qp_data);
+        const auto &response = state->pim->AnswerView(qp_data);
         if (n_probe == 1) {
           send_data = response.data();
           break;
@@ -302,7 +311,7 @@ bool HandleSearch(int fd, ServerState* state) {
                   state->response_buffer.begin() +
                       static_cast<size_t>(p) * resp_len);
       }
-    } catch (const std::exception& ex) {
+    } catch (const std::exception &ex) {
       std::cerr << "PIM Answer failed: " << ex.what() << "\n";
       return false;
     }
@@ -322,14 +331,13 @@ bool HandleSearch(int fd, ServerState* state) {
     phase_timer.Reset();
     try {
       for (int p = 0; p < n_probe; ++p) {
-        const uint32_t* qp_data =
+        const uint32_t *qp_data =
             state->query_buffer.data() + static_cast<size_t>(p) * query_len;
         if (state->matrix_f64) {
-          BlockMatVecProductF64(state->matrix_f64.get(), qp_data,
-                                state->response_buffer.data() +
-                                    static_cast<size_t>(p) * resp_len,
-                                state->meta.m, state->meta.n, state->meta.s,
-                                state->meta.p);
+          BlockMatVecProductF64(
+              state->matrix_f64.get(), qp_data,
+              state->response_buffer.data() + static_cast<size_t>(p) * resp_len,
+              state->meta.m, state->meta.n, state->meta.s, state->meta.p);
           continue;
         }
         emvp::SlsnQuery query;
@@ -340,7 +348,7 @@ bool HandleSearch(int fd, ServerState* state) {
                   state->response_buffer.begin() +
                       static_cast<size_t>(p) * resp_len);
       }
-    } catch (const std::exception& ex) {
+    } catch (const std::exception &ex) {
       std::cerr << "CPU Answer failed: " << ex.what() << "\n";
       return false;
     }
@@ -360,8 +368,7 @@ bool HandleSearch(int fd, ServerState* state) {
 
   std::cout << "Search timing:"
             << " backend=" << AnswerBackendName(state->backend)
-            << " n_probe=" << n_probe
-            << " recv=" << recv_ms << " ms"
+            << " n_probe=" << n_probe << " recv=" << recv_ms << " ms"
             << " answer=" << answer_ms << " ms"
             << " send=" << send_ms << " ms"
             << " total=" << total_timer.ElapsedMs() << " ms\n";
@@ -369,9 +376,9 @@ bool HandleSearch(int fd, ServerState* state) {
   return true;
 }
 
-}
+} // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   ServerOptions options;
   try {
     for (int i = 1; i < argc; ++i) {
@@ -383,7 +390,8 @@ int main(int argc, char** argv) {
       } else if (arg == "--threads" && i + 1 < argc) {
         options.threads = std::stoi(argv[++i]);
       } else if (arg.rfind("--threads=", 0) == 0) {
-        options.threads = std::stoi(arg.substr(std::string("--threads=").size()));
+        options.threads =
+            std::stoi(arg.substr(std::string("--threads=").size()));
       } else if (arg == "--answer-backend" && i + 1 < argc) {
         options.backend = ParseAnswerBackend(argv[++i]);
       } else if (arg.rfind("--answer-backend=", 0) == 0) {
@@ -392,8 +400,8 @@ int main(int argc, char** argv) {
       } else if (arg == "--pim-dpus" && i + 1 < argc) {
         options.pim_dpus = static_cast<uint32_t>(std::stoul(argv[++i]));
       } else if (arg.rfind("--pim-dpus=", 0) == 0) {
-        options.pim_dpus =
-            static_cast<uint32_t>(std::stoul(arg.substr(std::string("--pim-dpus=").size())));
+        options.pim_dpus = static_cast<uint32_t>(
+            std::stoul(arg.substr(std::string("--pim-dpus=").size())));
       } else if (arg == "--pim-skip-dpus" && i + 1 < argc) {
         options.pim_skip_dpus = argv[++i];
       } else if (arg == "--pim-binary" && i + 1 < argc) {
@@ -402,7 +410,7 @@ int main(int argc, char** argv) {
         options.pim_binary = arg.substr(std::string("--pim-binary=").size());
       }
     }
-  } catch (const std::exception& ex) {
+  } catch (const std::exception &ex) {
     std::cerr << "Invalid arguments: " << ex.what() << "\n";
     return 1;
   }
@@ -419,12 +427,12 @@ int main(int argc, char** argv) {
 
   int listen_fd = IMPRESS::CreateListenSocket(options.ip, options.port);
   if (listen_fd < 0) {
-    std::cerr << "Failed to create listen socket on " << options.ip
-              << ":" << options.port << "\n";
+    std::cerr << "Failed to create listen socket on " << options.ip << ":"
+              << options.port << "\n";
     return 1;
   }
-  std::cout << "IMPRESS server listening on " << options.ip
-            << ":" << options.port
+  std::cout << "IMPRESS server listening on " << options.ip << ":"
+            << options.port
             << " backend=" << AnswerBackendName(options.backend);
   if (options.threads > 0) {
     std::cout << " threads=" << options.threads;
@@ -440,11 +448,11 @@ int main(int argc, char** argv) {
   ServerState state;
 
   while (true) {
-    struct sockaddr_in client_addr{};
+    struct sockaddr_in client_addr {};
     socklen_t addr_len = sizeof(client_addr);
-    int client_fd = accept(listen_fd,
-                           reinterpret_cast<struct sockaddr*>(&client_addr),
-                           &addr_len);
+    int client_fd =
+        accept(listen_fd, reinterpret_cast<struct sockaddr *>(&client_addr),
+               &addr_len);
     if (client_fd < 0) {
       std::cerr << "accept() failed\n";
       continue;
@@ -456,20 +464,21 @@ int main(int argc, char** argv) {
 
     while (ok) {
       uint32_t raw_type = 0;
-      if (!IMPRESS::RecvU32(client_fd, &raw_type)) break;
+      if (!IMPRESS::RecvU32(client_fd, &raw_type))
+        break;
 
       auto msg_type = static_cast<IMPRESS::MsgType>(raw_type);
       switch (msg_type) {
-        case IMPRESS::MsgType::Load:
-          ok = HandleLoad(client_fd, options, &state);
-          break;
-        case IMPRESS::MsgType::Search:
-          ok = HandleSearch(client_fd, &state);
-          break;
-        default:
-          std::cerr << "Unknown message type: " << raw_type << "\n";
-          ok = false;
-          break;
+      case IMPRESS::MsgType::Load:
+        ok = HandleLoad(client_fd, options, &state);
+        break;
+      case IMPRESS::MsgType::Search:
+        ok = HandleSearch(client_fd, &state);
+        break;
+      default:
+        std::cerr << "Unknown message type: " << raw_type << "\n";
+        ok = false;
+        break;
       }
     }
 

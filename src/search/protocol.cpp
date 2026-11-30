@@ -9,7 +9,7 @@
 
 namespace IMPRESS {
 
-void SendLoad(int fd, const Meta& meta, const std::string& payload_path) {
+void SendLoad(int fd, const Meta &meta, const std::string &payload_path) {
   const uint32_t type = static_cast<uint32_t>(MsgType::Load);
   const uint32_t len = static_cast<uint32_t>(payload_path.size());
   if (!SendU32(fd, type) || !SendU32Struct(fd, meta) || !SendU32(fd, len) ||
@@ -26,7 +26,7 @@ void SendLoad(int fd, const Meta& meta, const std::string& payload_path) {
 }
 
 void SendSearch(int fd, int n_probe,
-                const std::vector<emvp::SlsnQuery>& queries, uint32_t p) {
+                const std::vector<emvp::SlsnQuery> &queries, uint32_t p) {
   const uint32_t type = static_cast<uint32_t>(MsgType::Search);
   if (!SendU32(fd, type)) {
     throw std::runtime_error("Failed to send Search type");
@@ -43,14 +43,13 @@ void SendSearch(int fd, int n_probe,
   }
 
   const size_t query_len = queries.front().vec.size();
-  for (const auto& query : queries) {
+  for (const auto &query : queries) {
     if (query.vec.size() != query_len) {
       throw std::runtime_error("Search queries must have identical lengths");
     }
   }
 
-  std::vector<uint32_t> flat_queries(static_cast<size_t>(n_probe) *
-                                     query_len);
+  std::vector<uint32_t> flat_queries(static_cast<size_t>(n_probe) * query_len);
   for (int i = 0; i < n_probe; ++i) {
     std::memcpy(flat_queries.data() + static_cast<size_t>(i) * query_len,
                 queries[static_cast<size_t>(i)].vec.data(),
@@ -61,7 +60,8 @@ void SendSearch(int fd, int n_probe,
   }
 }
 
-void RecvResult(int fd, uint32_t resp_size, uint32_t p, SearchResponse *result) {
+void RecvResult(int fd, uint32_t resp_size, uint32_t p,
+                SearchResponse *result) {
   uint32_t raw_type = 0;
   if (!RecvU32(fd, &raw_type)) {
     throw std::runtime_error("Failed reading Result type");
@@ -82,10 +82,9 @@ void RecvResult(int fd, uint32_t resp_size, uint32_t p, SearchResponse *result) 
   if (result->responses.size() != total) {
     result->responses.resize(total);
   }
-  if (total > 0 &&
-      !RecvFieldBuffer(fd, result->responses.data(), total, p)) {
+  if (total > 0 && !RecvFieldBuffer(fd, result->responses.data(), total, p)) {
     throw std::runtime_error("Failed reading responses");
   }
 }
 
-}
+} // namespace IMPRESS

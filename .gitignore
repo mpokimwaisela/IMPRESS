@@ -1,7 +1,7 @@
 **/data/
-**/datasets/
+/datasets/
 **/build/
 results/*
-!results/plots/
+!results/figures/
 
 __pycache__/

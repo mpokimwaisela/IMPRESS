@@ -1,23 +1,22 @@
 # IMPreSS: In-Memory Private Nearest Neighbor Search
 
-IMPreSS is system that performs approximate nearest-neighbor (ANN) search with an encrypted
+IMPreSS is a system that performs approximate nearest-neighbor (ANN) search with an encrypted
 matrix-vector product (EMVP) and runs it on UPMEM processing-in-memory (PIM).
 
 ## Layout
 
-- `src/emvp/`: EMVP core and CPU baseline (FFLAS); `src/emvp/pim/`: PIM host code and DPU kernels.
+- `src/emvp/`: EMVP core and CPU baseline; `src/emvp/pim/`: PIM host code and DPU kernels.
 - `src/search/`: search client and server.
-- `script/impress.py`: build, prepare datasets, run experiments, plot, test ([script/README.md](script/README.md)).
-- `script/paper/`: scripts that run the paper's experiments.
-- `script/plots/`: figure and table scripts; `script/download/`: dataset scripts.
-- `results/data/`: experiment runs (not in git); `results/plots/`: figures and tables.
+- `scripts/driver.py`: builds, prepares datasets, runs the experiments and draws the figures.
+- `scripts/figures/`: figure and table scripts; `scripts/datasets/`: dataset scripts.
+- `results/data/`: experiment runs (not in git); `results/figures/`: figures and tables.
 - `third_party/compass/`: Compass and HE-cluster baselines (submodule + patches).
 
 ## For Artifact Reviewers
 
 We provide a server with UPMEM PIM, with everything built and the datasets
 prepared. Email your SSH public key to **mpoki.mwaisela@unine.ch** with the
-subject **"IMPRESS Artifact Evaluation - SSH Key"**. We advise the reviewer to coordinate the tme for a shared machine between themselves. Once logged in,
+subject **"IMPRESS Artifact Evaluation - SSH Key"**. The machine is shared, so please coordinate time slots among reviewers. Once logged in,
 go to [Running the Experiments](#running-the-experiments).
 
 ## Setup
@@ -78,19 +77,13 @@ git submodule status
 
 ### 4. Compile IMPRESS
 
-Choose the build variant required for the intended execution mode:
-
 ```sh
-make           # IMPRESS client, server, tests, and PIM DPU kernels
-make fflas     # Adds the FFLAS-FFPACK CPU matrix-vector baseline
-make bench     # Builds the DPU tasklet-sweep benchmark kernels
-make compass   # Builds Compass and HE-cluster baseline executables
+make           # everything into build/: client, server, CPU baseline, tests,
+               # and the DPU kernels with their tasklet-sweep builds
+make compass   # Compass and HE-cluster baselines into build/compass/
 ```
 
-The default build is written to `build/`, the FFLAS build to `build/fflas/`,
-benchmark variants to `build/bench/`, and Compass to `build/compass/`. CMake
-detects the UPMEM SDK automatically; use `make` normally when the SDK check in
-step 1 succeeds.
+CMake detects the UPMEM SDK automatically; without it, PIM is disabled.
 
 ### 5. Prepare datasets
 
@@ -99,40 +92,61 @@ files supplied by the TripClick authors in
 `datasets/tripclick/benchmark_tsv/`.
 
 ```sh
-python script/download/deep1B.py all --subsets 1M,10M,20M,50M,100M
-python script/download/msmarco.py all && python script/download/msmarco.py tune --out-dir datasets/ms_marco
-python script/download/tripclick.py all && python script/download/tripclick.py tune
-script/impress.py prepare all      # IVF indexes, encrypted states, Compass indexes
-script/impress.py test             # correctness tests; each prints [pass]
+python scripts/datasets/deep1b.py all --subsets 1M,10M,20M,50M,100M
+python scripts/datasets/msmarco.py all && python scripts/datasets/msmarco.py tune --out-dir datasets/ms_marco
+python scripts/datasets/tripclick.py all && python scripts/datasets/tripclick.py tune
+scripts/driver.py paper indexes    # the paper's IVF indexes, encrypted states, Compass inputs
+scripts/driver.py test             # correctness tests; each prints [pass]
 ```
 
 ## Running the Experiments
 
-Run the scripts one at a time on an otherwise idle machine; each takes hours:
+All experiments run through `scripts/driver.py paper <group>`, which runs the
+paper's experiments in order with the paper's parameters. Each group takes
+hours and uses the DPUs and/or the network emulation on loopback, so run one
+group at a time on an otherwise idle machine.
+
+| Group | What it runs | Results used by |
+|---|---|---|
+| `indexes` | IVF indexes, encrypted states, Compass inputs (part of the setup above) | all runs below |
+| `impress` | CPU roofline, PIM kernel micro-benchmarks, every IMPreSS search on PIM and CPU | Figures 2, 7–10, 12, summary table |
+| `baselines` | Compass and HE-cluster | Figure 12, summary table |
+| `setup` | one-time setup cost per dataset (about 2 hours, mostly k-means at 100M) | setup table |
+| `all` | `impress`, `baselines`, then `setup` | |
+
+**1. Run** the groups one after another:
 
 ```sh
-setsid -f nohup script/paper/impress.sh   > results/data/impress.log   2>&1 < /dev/null  # IMPreSS on PIM and CPU
-setsid -f nohup script/paper/baselines.sh > results/data/baselines.log 2>&1 < /dev/null  # Compass, HE-cluster
-setsid -f nohup script/paper/extras.sh    > results/data/extras.log    2>&1 < /dev/null  # setup cost
-script/impress.py plot all
+scripts/driver.py paper impress
+scripts/driver.py paper baselines
+scripts/driver.py paper setup
 ```
 
-The scripts assume the repository at `/home/ubuntu/mpoki/IMPRESS` and Python at
-`/home/ubuntu/mpoki/.venv`; edit the paths at the top of each script otherwise.
+**2. Draw** the figures and tables into `results/figures/`:
+
+```sh
+scripts/driver.py plot all        # or one of: figure2, figure7 … figure12, tables
+```
+
+Each run is written to `results/data/<experiment>/<UTC time>-<label>/`, and
+the plots use the newest run of each label, so rerunning a single step (each
+group's commands are listed in `scripts/lib/paper.py`) replaces it in the figures.
 
 ## Output
 
-| Output | Content |
-|---|---|
-| Figure 2 | EMVP on the CPU: time breakdown and roofline |
-| Figure 7 | End-to-end latency, PIM vs CPU, DEEP1B 1M–100M |
-| Figure 8 | CPU server time vs threads |
-| Figure 9 | EMVP speedup of PIM over CPU, by database size and prime |
-| Figure 10 | Kernel time vs DPUs and tasklets |
-| Figure 11 | Recall loss from routing, placement and quantization |
-| Figure 12 | Recall vs latency, IMPreSS and Compass, fast and slow networks |
-| `summary_table.csv` | One operating point per system and dataset |
-| `setup_table.csv` | One-time setup cost per dataset |
+Written to `results/figures/` by `scripts/figures/fig<N>_<name>.py` and `tables.py`:
+
+| Output | Content | Runs |
+|---|---|---|
+| `figure2.pdf` | EMVP on the CPU: time breakdown and roofline | `run roofline` |
+| `figure7.pdf` | End-to-end latency, PIM vs CPU, DEEP1B 1M–100M | `run search` (e2e) |
+| `figure8.pdf` | CPU server time vs threads | `run search` (cputhreads) |
+| `figure9.pdf` | EMVP speedup of PIM over CPU, by database size and prime | `run search`, `run pim-kernels` (primes) |
+| `figure10.pdf` | Kernel time vs DPUs and tasklets | `run pim-kernels` (dpus, tasklets) |
+| `figure11.pdf` | Recall loss from routing, placement and quantization | `run quality` |
+| `figure12.pdf` | Recall vs latency, IMPreSS and Compass, fast and slow networks | `run quality`, `run search` (qsweep), `run baselines` |
+| `summary_table.csv` | One operating point per system and dataset | as figure 12, plus `run search` (cpu) |
+| `setup_table.csv` | One-time setup cost per dataset | `run setup` |
 
 ## Note
 

@@ -6,7 +6,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-option(BUILD_BENCHMARKS "Build the DPU tasklet-sweep kernels (impress.py run pim-kernels)" OFF)
 
 add_library(emvp_core STATIC
   src/internal/field.cpp
@@ -50,7 +49,7 @@ if (OpenMP_CXX_FOUND)
   target_link_libraries(emvp_core PUBLIC OpenMP::OpenMP_CXX)
 endif()
 
-option(ENABLE_FFLAS "fflas-ffpack CPU Answer baseline (BlockMatVecProductF64)" OFF)
+option(ENABLE_FFLAS "fflas-ffpack CPU Answer baseline (BlockMatVecProductF64)" ON)
 if (ENABLE_FFLAS)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(FFLAS REQUIRED fflas-ffpack)
@@ -106,14 +105,13 @@ if (DPU_FOUND)
   add_dpu_kernel(dpu_gemv_fermat16_batch dpu_gemv_fermat16_batch.c -DNR_TASKLETS=12 -DMAX_BATCH=8)
   add_dpu_kernel(dpu_gemv_p24            dpu_gemv_p24.c            -DNR_TASKLETS=12 -DBL=10)
 
-  if (BUILD_BENCHMARKS)
-    foreach(_nt 1 2 4 8 12)
-      add_dpu_kernel(dpu_gemv_t${_nt}          dpu_gemv.c          -DNR_TASKLETS=${_nt} -DBL=10)
-      add_dpu_kernel(dpu_gemv_rns_t${_nt}      dpu_gemv_rns.c      -DNR_TASKLETS=${_nt})
-      add_dpu_kernel(dpu_gemv_fermat16_t${_nt} dpu_gemv_fermat16.c -DNR_TASKLETS=${_nt} -DBL=10)
-      add_dpu_kernel(dpu_gemv_p24_t${_nt}      dpu_gemv_p24.c      -DNR_TASKLETS=${_nt} -DBL=10)
-    endforeach()
-  endif()
+  # Tasklet-sweep builds <kernel>_t<N> (Figure 10).
+  foreach(_nt 1 2 4 8 12)
+    add_dpu_kernel(dpu_gemv_t${_nt}          dpu_gemv.c          -DNR_TASKLETS=${_nt} -DBL=10)
+    add_dpu_kernel(dpu_gemv_rns_t${_nt}      dpu_gemv_rns.c      -DNR_TASKLETS=${_nt})
+    add_dpu_kernel(dpu_gemv_fermat16_t${_nt} dpu_gemv_fermat16.c -DNR_TASKLETS=${_nt} -DBL=10)
+    add_dpu_kernel(dpu_gemv_p24_t${_nt}      dpu_gemv_p24.c      -DNR_TASKLETS=${_nt} -DBL=10)
+  endforeach()
 
 else()
   message(STATUS "UPMEM DPU SDK not found — PIM acceleration disabled")

@@ -8,7 +8,8 @@ Timer::Timer() : start(Clock::now()) {}
 void Timer::Reset() { start = Clock::now(); }
 
 double Timer::ElapsedMs() const {
-  return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  return std::chrono::duration<double, std::milli>(Clock::now() - start)
+      .count();
 }
 
 namespace IMPRESS {
@@ -35,4 +36,4 @@ double PercentileMs(std::vector<double> values, double percentile) {
   return values[lower] + (values[upper] - values[lower]) * weight;
 }
 
-}
+} // namespace IMPRESS

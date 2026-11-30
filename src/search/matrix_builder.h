@@ -13,7 +13,7 @@ struct MatrixData {
   uint32_t D;
   std::vector<uint32_t> cluster_sizes;
   std::vector<uint32_t> effective_sizes;
-  std::vector<int32_t>  id_map_flat;
+  std::vector<int32_t> id_map_flat;
   std::vector<uint32_t> matrix_data;
 };
 
@@ -30,16 +30,16 @@ struct ClusterStats {
   double padding_overhead = 0.0;
 };
 
-ClusterStats ComputeClusterStats(const std::vector<uint32_t>& cluster_sizes,
+ClusterStats ComputeClusterStats(const std::vector<uint32_t> &cluster_sizes,
                                  uint32_t m_max);
 
-MatrixData BuildMatrixFromClusters(
-    const float* corpus, int n_vectors, int dim,
-    const std::vector<std::vector<int>>& clusters,
-    const DatabaseQuant& dq);
+MatrixData
+BuildMatrixFromClusters(const float *corpus, int n_vectors, int dim,
+                        const std::vector<std::vector<int>> &clusters,
+                        const DatabaseQuant &dq);
 
-std::vector<uint32_t> BuildExtendedQuery(
-    const std::vector<uint32_t>& quantized_query,
-    int cluster_id, int dim, uint32_t derived_l);
+std::vector<uint32_t>
+BuildExtendedQuery(const std::vector<uint32_t> &quantized_query, int cluster_id,
+                   int dim, uint32_t derived_l);
 
-}
+} // namespace IMPRESS

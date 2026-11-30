@@ -12,7 +12,7 @@
 #include <omp.h>
 #endif
 
-inline float ComputeL2Sqr(const float* a, const float* b, int d) {
+inline float ComputeL2Sqr(const float *a, const float *b, int d) {
 #if defined(__AVX__)
   __m256 acc = _mm256_setzero_ps();
   int i = 0;
@@ -48,7 +48,7 @@ inline float ComputeL2Sqr(const float* a, const float* b, int d) {
 #endif
 }
 
-inline float ComputeInnerProduct(const float* a, const float* b, int d) {
+inline float ComputeInnerProduct(const float *a, const float *b, int d) {
 #if defined(__AVX__)
   __m256 acc = _mm256_setzero_ps();
   int i = 0;
@@ -87,9 +87,8 @@ enum class ScoreOrder {
 };
 
 template <typename IdT, typename ScoreT>
-std::vector<int> TopKIdsByScore(const std::vector<IdT>& ids,
-                                const std::vector<ScoreT>& scores,
-                                int k,
+std::vector<int> TopKIdsByScore(const std::vector<IdT> &ids,
+                                const std::vector<ScoreT> &scores, int k,
                                 ScoreOrder order) {
   if (ids.size() != scores.size()) {
     throw std::invalid_argument("ids and scores sizes must match");
@@ -100,7 +99,7 @@ std::vector<int> TopKIdsByScore(const std::vector<IdT>& ids,
     return {};
   }
 
-  auto better = [order](const auto& lhs, const auto& rhs) {
+  auto better = [order](const auto &lhs, const auto &rhs) {
     if (order == ScoreOrder::HigherIsBetter) {
       return lhs.first > rhs.first;
     }
@@ -124,7 +123,7 @@ std::vector<int> TopKIdsByScore(const std::vector<IdT>& ids,
 
     std::vector<int> top_ids;
     top_ids.reserve(static_cast<size_t>(k_use));
-    for (const auto& item : top) {
+    for (const auto &item : top) {
       top_ids.push_back(item.second);
     }
     return top_ids;
@@ -153,9 +152,8 @@ std::vector<int> TopKIdsByScore(const std::vector<IdT>& ids,
 }
 
 template <typename IdT, typename ScoreT>
-std::vector<int> TopKUniqueIdsByScore(const std::vector<IdT>& ids,
-                                      const std::vector<ScoreT>& scores,
-                                      int k,
+std::vector<int> TopKUniqueIdsByScore(const std::vector<IdT> &ids,
+                                      const std::vector<ScoreT> &scores, int k,
                                       ScoreOrder order) {
   if (ids.size() != scores.size()) {
     throw std::invalid_argument("ids and scores sizes must match");
@@ -167,7 +165,7 @@ std::vector<int> TopKUniqueIdsByScore(const std::vector<IdT>& ids,
   }
 
   using Item = std::pair<ScoreT, int>;
-  auto better = [order](const Item& lhs, const Item& rhs) {
+  auto better = [order](const Item &lhs, const Item &rhs) {
     if (lhs.first != rhs.first) {
       return order == ScoreOrder::HigherIsBetter ? lhs.first > rhs.first
                                                  : lhs.first < rhs.first;
@@ -181,48 +179,57 @@ std::vector<int> TopKUniqueIdsByScore(const std::vector<IdT>& ids,
     for (size_t i = 0; i < n; ++i) {
       items[i] = Item(scores[i], static_cast<int>(ids[i]));
     }
-    std::sort(items.begin(), items.end(), [&](const Item& a, const Item& b) {
+    std::sort(items.begin(), items.end(), [&](const Item &a, const Item &b) {
       return a.second != b.second ? a.second < b.second : better(a, b);
     });
     items.erase(std::unique(items.begin(), items.end(),
-                            [](const Item& a, const Item& b) { return a.second == b.second; }),
+                            [](const Item &a, const Item &b) {
+                              return a.second == b.second;
+                            }),
                 items.end());
     const size_t keep = std::min<size_t>(k_use, items.size());
     std::partial_sort(items.begin(), items.begin() + keep, items.end(), better);
     items.resize(keep);
     top = std::move(items);
   } else {
-    auto offer = [&](std::vector<Item>& list, const Item& item) {
-      if (static_cast<int>(list.size()) == k_use && !better(item, list.back())) {
+    auto offer = [&](std::vector<Item> &list, const Item &item) {
+      if (static_cast<int>(list.size()) == k_use &&
+          !better(item, list.back())) {
         return;
       }
       for (auto it = list.begin(); it != list.end(); ++it) {
         if (it->second == item.second) {
-          if (!better(item, *it)) return;
+          if (!better(item, *it))
+            return;
           list.erase(it);
           break;
         }
       }
-      list.insert(std::lower_bound(list.begin(), list.end(), item, better), item);
-      if (static_cast<int>(list.size()) > k_use) list.pop_back();
+      list.insert(std::lower_bound(list.begin(), list.end(), item, better),
+                  item);
+      if (static_cast<int>(list.size()) > k_use)
+        list.pop_back();
     };
     top.reserve(static_cast<size_t>(k_use) + 1);
     bool done = false;
 #if defined(_OPENMP)
-    if (n >= (size_t{1} << 16) && omp_get_max_threads() > 1 && !omp_in_parallel()) {
-      std::vector<std::vector<Item>> part(static_cast<size_t>(omp_get_max_threads()));
+    if (n >= (size_t{1} << 16) && omp_get_max_threads() > 1 &&
+        !omp_in_parallel()) {
+      std::vector<std::vector<Item>> part(
+          static_cast<size_t>(omp_get_max_threads()));
 #pragma omp parallel
       {
         const size_t t = static_cast<size_t>(omp_get_thread_num());
         const size_t nt = static_cast<size_t>(omp_get_num_threads());
-        auto& mine = part[t];
+        auto &mine = part[t];
         mine.reserve(static_cast<size_t>(k_use) + 1);
         for (size_t i = n * t / nt; i < n * (t + 1) / nt; ++i) {
           offer(mine, Item(scores[i], static_cast<int>(ids[i])));
         }
       }
-      for (const auto& p : part) {
-        for (const auto& item : p) offer(top, item);
+      for (const auto &p : part) {
+        for (const auto &item : p)
+          offer(top, item);
       }
       done = true;
     }
@@ -236,13 +243,12 @@ std::vector<int> TopKUniqueIdsByScore(const std::vector<IdT>& ids,
 
   std::vector<int> top_ids;
   top_ids.reserve(top.size());
-  for (const auto& item : top) top_ids.push_back(item.second);
+  for (const auto &item : top)
+    top_ids.push_back(item.second);
   return top_ids;
 }
 
-double RecallAtK(const std::vector<int>& approx,
-                 const std::vector<int>& truth,
+double RecallAtK(const std::vector<int> &approx, const std::vector<int> &truth,
                  int k);
-double MRRAtK(const std::vector<int>& approx,
-              const std::vector<int>& truth,
+double MRRAtK(const std::vector<int> &approx, const std::vector<int> &truth,
               int k);

@@ -7,7 +7,7 @@
 
 namespace IMPRESS {
 
-ClusterStats ComputeClusterStats(const std::vector<uint32_t>& cluster_sizes,
+ClusterStats ComputeClusterStats(const std::vector<uint32_t> &cluster_sizes,
                                  uint32_t m_max) {
   ClusterStats stats;
   if (cluster_sizes.empty()) {
@@ -29,17 +29,16 @@ ClusterStats ComputeClusterStats(const std::vector<uint32_t>& cluster_sizes,
   stats.total_slots = static_cast<uint64_t>(cluster_sizes.size()) * m_max;
   stats.padded_slots = stats.total_slots - stats.total_vectors;
   if (stats.total_vectors != 0) {
-    stats.padding_overhead =
-        static_cast<double>(stats.total_slots) /
-        static_cast<double>(stats.total_vectors);
+    stats.padding_overhead = static_cast<double>(stats.total_slots) /
+                             static_cast<double>(stats.total_vectors);
   }
   return stats;
 }
 
-MatrixData BuildMatrixFromClusters(
-    const float* corpus, int n_vectors, int dim,
-    const std::vector<std::vector<int>>& clusters,
-    const DatabaseQuant& dq) {
+MatrixData
+BuildMatrixFromClusters(const float *corpus, int n_vectors, int dim,
+                        const std::vector<std::vector<int>> &clusters,
+                        const DatabaseQuant &dq) {
 
   MatrixData result;
   const int n_clusters = static_cast<int>(clusters.size());
@@ -51,7 +50,8 @@ MatrixData BuildMatrixFromClusters(
   for (int c = 0; c < n_clusters; ++c) {
     const uint32_t sz = static_cast<uint32_t>(clusters[c].size());
     result.cluster_sizes[c] = sz;
-    if (sz > M_max) M_max = sz;
+    if (sz > M_max)
+      M_max = sz;
   }
   result.M_max = M_max;
   result.effective_sizes = result.cluster_sizes;
@@ -64,14 +64,15 @@ MatrixData BuildMatrixFromClusters(
 #pragma omp parallel for schedule(static)
 #endif
   for (int c = 0; c < n_clusters; ++c) {
-    const auto& cl = clusters[c];
+    const auto &cl = clusters[c];
     for (size_t row = 0; row < cl.size(); ++row) {
       const int vec_id = cl[row];
-      if (vec_id < 0 || vec_id >= n_vectors) continue;
+      if (vec_id < 0 || vec_id >= n_vectors)
+        continue;
       result.id_map_flat[static_cast<size_t>(c) * M_max + row] = vec_id;
-      const float* v = corpus + static_cast<size_t>(vec_id) * dim;
-      uint32_t* dst = result.matrix_data.data() + row * KD +
-                      static_cast<size_t>(c) * dim;
+      const float *v = corpus + static_cast<size_t>(vec_id) * dim;
+      uint32_t *dst =
+          result.matrix_data.data() + row * KD + static_cast<size_t>(c) * dim;
       QuantizeDatabaseVec(v, dim, dq, dst);
     }
   }
@@ -79,18 +80,17 @@ MatrixData BuildMatrixFromClusters(
   return result;
 }
 
-std::vector<uint32_t> BuildExtendedQuery(
-    const std::vector<uint32_t>& quantized_query,
-    int cluster_id, int dim, uint32_t derived_l) {
+std::vector<uint32_t>
+BuildExtendedQuery(const std::vector<uint32_t> &quantized_query, int cluster_id,
+                   int dim, uint32_t derived_l) {
 
   std::vector<uint32_t> extended(derived_l, 0);
   size_t offset = static_cast<size_t>(cluster_id) * dim;
   if (offset + dim <= derived_l) {
-    std::copy(quantized_query.begin(),
-              quantized_query.begin() + dim,
+    std::copy(quantized_query.begin(), quantized_query.begin() + dim,
               extended.begin() + offset);
   }
   return extended;
 }
 
-}
+} // namespace IMPRESS

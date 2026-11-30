@@ -44,4 +44,4 @@ void SendSearch(int fd, int n_probe,
                 const std::vector<emvp::SlsnQuery> &queries, uint32_t p);
 void RecvResult(int fd, uint32_t resp_size, uint32_t p, SearchResponse *result);
 
-}
+} // namespace IMPRESS

@@ -66,15 +66,15 @@ struct IvfIndex {
   std::vector<std::vector<int>> ClusterLists() const;
 };
 
-IvfIndex LoadIvfIndex(const std::string& dir);
+IvfIndex LoadIvfIndex(const std::string &dir);
 
-std::string MatrixPathForState(const std::string& state_path);
+std::string MatrixPathForState(const std::string &state_path);
 
-void SaveBuildState(const std::string& path, const BuildState& state);
-BuildState LoadBuildState(const std::string& path);
+void SaveBuildState(const std::string &path, const BuildState &state);
+BuildState LoadBuildState(const std::string &path);
 
-void SaveMatrixPayload(const std::string& path, const emvp::Matrix& payload);
+void SaveMatrixPayload(const std::string &path, const emvp::Matrix &payload);
 
-Meta BuildMetaFromState(const BuildState& state);
+Meta BuildMetaFromState(const BuildState &state);
 
-}
+} // namespace IMPRESS

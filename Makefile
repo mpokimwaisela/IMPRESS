@@ -12,22 +12,11 @@ COMPASS_DIR := third_party/compass
 COMPASS_UPSTREAM := $(COMPASS_DIR)/upstream
 COMPASS_TARGETS := compass_init test_compass_ring test_compass_accuracy kmeans_cluster test_cluster_search
 
-.PHONY: all configure bench fflas compass submodules clean
+.PHONY: all compass submodules clean
 
-all: configure
+all:
+	$(CMAKE) -S $(SRC_DIR) -B $(BUILD_DIR) $(CMAKE_ARGS) -DCMAKE_BUILD_TYPE=Release
 	$(CMAKE) --build $(BUILD_DIR) -j $(JOBS)
-
-configure:
-	$(CMAKE) -S $(SRC_DIR) -B $(BUILD_DIR) $(CMAKE_ARGS)
-
-bench:
-	$(CMAKE) -S $(SRC_DIR) -B $(BUILD_DIR)/bench $(CMAKE_ARGS) -DCMAKE_BUILD_TYPE=Release \
-	  -DBUILD_BENCHMARKS=ON -DENABLE_FFLAS=ON
-	$(CMAKE) --build $(BUILD_DIR)/bench -j $(JOBS)
-
-fflas:
-	$(CMAKE) -S $(SRC_DIR) -B $(BUILD_DIR)/fflas $(CMAKE_ARGS) -DENABLE_FFLAS=ON
-	$(CMAKE) --build $(BUILD_DIR)/fflas -j $(JOBS)
 
 submodules:
 	git -c url."https://github.com/".insteadOf="git@github.com:" \

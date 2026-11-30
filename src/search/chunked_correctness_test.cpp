@@ -21,7 +21,7 @@ struct Shape {
   uint64_t seed;
 };
 
-IMPRESS::MatrixData MakeRandomMatrix(const Shape& sh) {
+IMPRESS::MatrixData MakeRandomMatrix(const Shape &sh) {
   std::mt19937_64 rng(sh.seed);
   std::uniform_int_distribution<uint32_t> dist(0u, kP - 1u);
 
@@ -32,9 +32,9 @@ IMPRESS::MatrixData MakeRandomMatrix(const Shape& sh) {
   m.cluster_sizes.assign(sh.K, sh.M_max);
   m.effective_sizes.assign(sh.K, sh.M_max);
   m.id_map_flat.assign(static_cast<size_t>(sh.K) * sh.M_max, -1);
-  m.matrix_data.assign(
-      static_cast<size_t>(sh.M_max) * sh.K * sh.D, 0u);
-  for (auto& v : m.matrix_data) v = dist(rng);
+  m.matrix_data.assign(static_cast<size_t>(sh.M_max) * sh.K * sh.D, 0u);
+  for (auto &v : m.matrix_data)
+    v = dist(rng);
   return m;
 }
 
@@ -42,12 +42,13 @@ std::vector<uint32_t> RandomQueryFp(uint32_t dim, uint64_t seed) {
   std::mt19937_64 rng(seed);
   std::uniform_int_distribution<uint32_t> dist(0u, kP - 1u);
   std::vector<uint32_t> q(dim);
-  for (auto& v : q) v = dist(rng);
+  for (auto &v : q)
+    v = dist(rng);
   return q;
 }
 
-std::vector<uint32_t> CleartextMatVec(const IMPRESS::MatrixData& m,
-                                      const std::vector<uint32_t>& q,
+std::vector<uint32_t> CleartextMatVec(const IMPRESS::MatrixData &m,
+                                      const std::vector<uint32_t> &q,
                                       uint32_t cluster_id) {
   const uint32_t kd = m.K * m.D;
   std::vector<uint32_t> out(m.M_max, 0u);
@@ -64,7 +65,7 @@ std::vector<uint32_t> CleartextMatVec(const IMPRESS::MatrixData& m,
   return out;
 }
 
-bool RunCase(const Shape& sh, const std::string& label) {
+bool RunCase(const Shape &sh, const std::string &label) {
   IMPRESS::MatrixData matrix = MakeRandomMatrix(sh);
   IMPRESS::MatrixData ref = matrix;
 
@@ -86,15 +87,14 @@ bool RunCase(const Shape& sh, const std::string& label) {
 
     auto expected = CleartextMatVec(ref, q_fp, c);
     if (decoded.size() != expected.size()) {
-      std::cerr << "[FAIL " << label << "] cluster=" << c
-                << " size mismatch\n";
+      std::cerr << "[FAIL " << label << "] cluster=" << c << " size mismatch\n";
       return false;
     }
     for (uint32_t row = 0; row < sh.M_max; ++row) {
       if (decoded[row] != expected[row]) {
-        std::cerr << "[FAIL " << label << "] cluster=" << c
-                  << " row=" << row << " expected=" << expected[row]
-                  << " got=" << decoded[row] << "\n";
+        std::cerr << "[FAIL " << label << "] cluster=" << c << " row=" << row
+                  << " expected=" << expected[row] << " got=" << decoded[row]
+                  << "\n";
         return false;
       }
     }
@@ -109,12 +109,14 @@ bool RunCase(const Shape& sh, const std::string& label) {
       }
     }
     auto q_fp = RandomQueryFp(sh.D, sh.seed * 97u + round);
-    auto [cq, aux] = cmvp.CombinedQueryPerChunk(q_fp, slots,
-                                                static_cast<int>(sh.D), sk);
+    auto [cq, aux] =
+        cmvp.CombinedQueryPerChunk(q_fp, slots, static_cast<int>(sh.D), sk);
     auto response = cmvp.Answer(cq);
     for (uint32_t chunk = 0; chunk < cmvp.NumChunks(); ++chunk) {
-      if (slots[chunk] < 0) continue;
-      const uint32_t cluster = chunk * sh.B + static_cast<uint32_t>(slots[chunk]);
+      if (slots[chunk] < 0)
+        continue;
+      const uint32_t cluster =
+          chunk * sh.B + static_cast<uint32_t>(slots[chunk]);
       auto decoded = cmvp.DecodeChunk(response, chunk, aux[chunk], sk);
       if (decoded != CleartextMatVec(ref, q_fp, cluster)) {
         std::cerr << "[FAIL " << label << "] per-chunk query, chunk=" << chunk
@@ -123,25 +125,26 @@ bool RunCase(const Shape& sh, const std::string& label) {
       }
     }
   }
-  std::cout << "[PASS] " << label
-            << " M=" << sh.M_max << " K=" << sh.K << " D=" << sh.D
-            << " B=" << sh.B << " num_chunks=" << cmvp.NumChunks()
+  std::cout << "[PASS] " << label << " M=" << sh.M_max << " K=" << sh.K
+            << " D=" << sh.D << " B=" << sh.B
+            << " num_chunks=" << cmvp.NumChunks()
             << " chunk_n=" << cmvp.ChunkDerived().n << "\n";
   return true;
 }
 
-}
+} // namespace
 
 int main() {
   const std::vector<std::pair<Shape, std::string>> cases = {
-      {{32, 16,  8, 16, 0xC0FFEE},   "single-chunk"},
-      {{32, 16,  8,  8, 0xBEEF01},   "two-chunks-aligned"},
-      {{32, 17,  8,  8, 0xBEEF02},   "two-chunks-tail"},
-      {{32, 12,  8,  4, 0xBEEF03},   "three-chunks-aligned"},
-      {{64,  8, 16,  4, 0xBEEF04},   "two-chunks-bigger-D"},
+      {{32, 16, 8, 16, 0xC0FFEE}, "single-chunk"},
+      {{32, 16, 8, 8, 0xBEEF01}, "two-chunks-aligned"},
+      {{32, 17, 8, 8, 0xBEEF02}, "two-chunks-tail"},
+      {{32, 12, 8, 4, 0xBEEF03}, "three-chunks-aligned"},
+      {{64, 8, 16, 4, 0xBEEF04}, "two-chunks-bigger-D"},
   };
-  for (const auto& [sh, label] : cases) {
-    if (!RunCase(sh, label)) return 1;
+  for (const auto &[sh, label] : cases) {
+    if (!RunCase(sh, label))
+      return 1;
   }
   std::cout << "All chunked correctness checks passed.\n";
   return 0;

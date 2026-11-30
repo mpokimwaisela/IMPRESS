@@ -8,19 +8,14 @@
 
 namespace IMPRESS {
 
-void PrintSizeExpansion(std::ostream& out,
-                        int n_samples,
-                        int dim,
-                        uint32_t kd,
-                        uint32_t m_max,
-                        const emvp::Matrix& payload) {
+void PrintSizeExpansion(std::ostream &out, int n_samples, int dim, uint32_t kd,
+                        uint32_t m_max, const emvp::Matrix &payload) {
   const double mib = 1024.0 * 1024.0;
   const double raw_bytes = static_cast<double>(n_samples) * dim * 4.0;
   const double padded_bytes =
       static_cast<double>(m_max) * static_cast<double>(kd) * 4.0;
-  const double payload_bytes =
-      static_cast<double>(payload.rows) * static_cast<double>(payload.cols) *
-      4.0;
+  const double payload_bytes = static_cast<double>(payload.rows) *
+                               static_cast<double>(payload.cols) * 4.0;
 
   out << "\n=== SIZE EXPANSION ===\n"
       << "Raw corpus          : " << n_samples << " x " << dim
@@ -30,8 +25,8 @@ void PrintSizeExpansion(std::ostream& out,
   if (raw_bytes > 0.0) {
     out << "  (x" << padded_bytes / raw_bytes << " vs raw)";
   }
-  out << "\nMatrix payload      : " << payload.rows << " x "
-      << payload.cols << " u32 = " << payload_bytes / mib << " MiB";
+  out << "\nMatrix payload      : " << payload.rows << " x " << payload.cols
+      << " u32 = " << payload_bytes / mib << " MiB";
   if (padded_bytes > 0.0) {
     out << "  (x" << payload_bytes / padded_bytes << " EMVP overhead";
     if (raw_bytes > 0.0) {
@@ -46,19 +41,23 @@ namespace {
 
 inline uint32_t NextPow2(uint32_t n) {
   uint32_t p = 1u;
-  while (p < n) p <<= 1;
+  while (p < n)
+    p <<= 1;
   return p;
 }
 
 inline uint32_t PrevPow2(uint32_t n) {
-  if (n == 0u) return 0u;
+  if (n == 0u)
+    return 0u;
   uint32_t p = 1u;
-  while ((p << 1) <= n) p <<= 1;
+  while ((p << 1) <= n)
+    p <<= 1;
   return p;
 }
 
 inline uint32_t LargestPow2Dividing(uint32_t n) {
-  if (n == 0u) return 0u;
+  if (n == 0u)
+    return 0u;
   uint32_t p = 1u;
   while ((n & 1u) == 0u) {
     p <<= 1;
@@ -67,7 +66,7 @@ inline uint32_t LargestPow2Dividing(uint32_t n) {
   return p;
 }
 
-}
+} // namespace
 
 uint32_t PickChunkB(uint32_t p, uint32_t D, uint32_t K, uint32_t M_max,
                     double security_bits, double expansion) {
@@ -90,27 +89,24 @@ uint32_t PickChunkB(uint32_t p, uint32_t D, uint32_t K, uint32_t M_max,
     if (need <= max_pow2) {
       return B;
     }
-    if (B == 1u) break;
+    if (B == 1u)
+      break;
   }
   throw std::runtime_error(
       "PickChunkB: no power-of-2 B in [1, prev_pow2(K)] satisfies the EMVP "
       "NTT divisibility for this (p, D)");
 }
 
-ChunkedRingMVP::ChunkedRingMVP(const ChunkedRingConfig& cfg,
-                               uint32_t M_max, uint32_t K, uint32_t D)
-    : cfg_(cfg),
-      M_max_(M_max),
-      K_(K),
-      D_(D),
-      B_(cfg.B),
-      chunk_params_(cfg.p),
+ChunkedRingMVP::ChunkedRingMVP(const ChunkedRingConfig &cfg, uint32_t M_max,
+                               uint32_t K, uint32_t D)
+    : cfg_(cfg), M_max_(M_max), K_(K), D_(D), B_(cfg.B), chunk_params_(cfg.p),
       combined_params_(cfg.p) {
   if (cfg.p < 2u) {
     throw std::invalid_argument("ChunkedRingMVP: prime p must be >= 2");
   }
   if (B_ == 0u) {
-    throw std::invalid_argument("ChunkedRingMVP: B (clusters per chunk) must be > 0");
+    throw std::invalid_argument(
+        "ChunkedRingMVP: B (clusters per chunk) must be > 0");
   }
   if (M_max_ == 0u || K_ == 0u || D_ == 0u) {
     throw std::invalid_argument("ChunkedRingMVP: M_max, K, D must all be > 0");
@@ -119,8 +115,8 @@ ChunkedRingMVP::ChunkedRingMVP(const ChunkedRingConfig& cfg,
   num_chunks_ = (K_ + B_ - 1u) / B_;
   const uint32_t L_chunk = B_ * D_;
 
-  chunk_derived_ = emvp::GetSlsnParams(cfg_.security_bits, cfg_.expansion,
-                                       L_chunk, M_max_);
+  chunk_derived_ =
+      emvp::GetSlsnParams(cfg_.security_bits, cfg_.expansion, L_chunk, M_max_);
 
   chunk_params_.s = chunk_derived_.s;
   chunk_params_.b = chunk_derived_.b;
@@ -140,15 +136,15 @@ ChunkedRingMVP::ChunkedRingMVP(const ChunkedRingConfig& cfg,
   combined_ = std::make_unique<emvp::SlsnMVP>(combined_params_);
 }
 
-const emvp::SlsnParams& ChunkedRingMVP::ChunkParams() const {
+const emvp::SlsnParams &ChunkedRingMVP::ChunkParams() const {
   return chunk_params_;
 }
 
-emvp::SecretKey ChunkedRingMVP::KeyGen(const emvp::Key128& key) {
+emvp::SecretKey ChunkedRingMVP::KeyGen(const emvp::Key128 &key) {
   return ring_->KeyGen(key);
 }
 
-void ChunkedRingMVP::Encode(MatrixData&& matrix, emvp::SecretKey& sk) {
+void ChunkedRingMVP::Encode(MatrixData &&matrix, emvp::SecretKey &sk) {
   if (matrix.M_max != M_max_ || matrix.K != K_ || matrix.D != D_) {
     throw std::invalid_argument(
         "ChunkedRingMVP::Encode: MatrixData shape mismatch");
@@ -173,34 +169,32 @@ void ChunkedRingMVP::Encode(MatrixData&& matrix, emvp::SecretKey& sk) {
 
     const uint32_t kd = matrix.K * matrix.D;
     for (uint32_t row = 0; row < m; ++row) {
-      const size_t src_off =
-          static_cast<size_t>(row) * kd + static_cast<size_t>(cluster_first) * D_;
+      const size_t src_off = static_cast<size_t>(row) * kd +
+                             static_cast<size_t>(cluster_first) * D_;
       const size_t dst_off = static_cast<size_t>(row) * L_pad;
       std::memcpy(chunk_plain.data.data() + dst_off,
                   matrix.matrix_data.data() + src_off,
                   static_cast<size_t>(cols_real) * sizeof(uint32_t));
       if (cols_real < L_pad) {
         std::memset(chunk_plain.data.data() + dst_off + cols_real, 0,
-                    static_cast<size_t>(L_pad - cols_real) *
-                        sizeof(uint32_t));
+                    static_cast<size_t>(L_pad - cols_real) * sizeof(uint32_t));
       }
     }
 
-    ring_->EncodeWithTdmSliceInto(
-        sk,
-        chunk_plain,
-        static_cast<int64_t>(b),
-        combined_payload_.data.data() + b * per_chunk_data);
+    ring_->EncodeWithTdmSliceInto(sk, chunk_plain, static_cast<int64_t>(b),
+                                  combined_payload_.data.data() +
+                                      b * per_chunk_data);
   }
 
   matrix = MatrixData{};
 }
 
-std::pair<emvp::SlsnQuery, emvp::SlsnAux> ChunkedRingMVP::CombinedQuery(
-    const std::vector<uint32_t>& q_fp, int cluster_id, int dim,
-    emvp::SecretKey& sk) const {
+std::pair<emvp::SlsnQuery, emvp::SlsnAux>
+ChunkedRingMVP::CombinedQuery(const std::vector<uint32_t> &q_fp, int cluster_id,
+                              int dim, emvp::SecretKey &sk) const {
   if (cluster_id < 0 || static_cast<uint32_t>(cluster_id) >= K_) {
-    throw std::out_of_range("ChunkedRingMVP::CombinedQuery: cluster_id out of range");
+    throw std::out_of_range(
+        "ChunkedRingMVP::CombinedQuery: cluster_id out of range");
   }
   if (static_cast<uint32_t>(dim) != D_) {
     throw std::invalid_argument("ChunkedRingMVP::CombinedQuery: dim mismatch");
@@ -209,20 +203,22 @@ std::pair<emvp::SlsnQuery, emvp::SlsnAux> ChunkedRingMVP::CombinedQuery(
   const uint32_t target_chunk = ClusterToChunk(cluster_id);
   std::vector<int> slots(num_chunks_, -1);
   slots[target_chunk] = static_cast<int>(ClusterToLocalIdx(cluster_id));
-  auto [combined_cq, aux_by_chunk] = CombinedQueryPerChunk(q_fp, slots, dim, sk);
+  auto [combined_cq, aux_by_chunk] =
+      CombinedQueryPerChunk(q_fp, slots, dim, sk);
   return {std::move(combined_cq), std::move(aux_by_chunk[target_chunk])};
 }
 
 std::pair<emvp::SlsnQuery, std::vector<emvp::SlsnAux>>
-ChunkedRingMVP::CombinedQueryPerChunk(const std::vector<uint32_t>& q_fp,
-                                      const std::vector<int>& slot_per_chunk,
-                                      int dim, emvp::SecretKey& sk) const {
+ChunkedRingMVP::CombinedQueryPerChunk(const std::vector<uint32_t> &q_fp,
+                                      const std::vector<int> &slot_per_chunk,
+                                      int dim, emvp::SecretKey &sk) const {
   if (slot_per_chunk.size() != num_chunks_) {
     throw std::invalid_argument(
         "ChunkedRingMVP::CombinedQueryPerChunk: need one slot per chunk");
   }
   if (static_cast<uint32_t>(dim) != D_) {
-    throw std::invalid_argument("ChunkedRingMVP::CombinedQueryPerChunk: dim mismatch");
+    throw std::invalid_argument(
+        "ChunkedRingMVP::CombinedQueryPerChunk: dim mismatch");
   }
   for (uint32_t chunk = 0; chunk < num_chunks_; ++chunk) {
     const int slot = slot_per_chunk[chunk];
@@ -245,7 +241,7 @@ ChunkedRingMVP::CombinedQueryPerChunk(const std::vector<uint32_t>& q_fp,
 
   std::vector<emvp::SlsnAux> aux_by_chunk(num_chunks_);
 
-  emvp::TDM& tdm = sk.tdm;
+  emvp::TDM &tdm = sk.tdm;
   tdm.PrepareMaskTasks();
   const uint32_t row_blocks = tdm.MaskRowBlocks();
   const uint32_t col_blocks = tdm.MaskColBlocks();
@@ -255,22 +251,26 @@ ChunkedRingMVP::CombinedQueryPerChunk(const std::vector<uint32_t>& q_fp,
   std::vector<std::vector<uint32_t>> query_vec(num_chunks_);
   std::vector<std::vector<uint32_t>> padded(num_chunks_);
 #if defined(_OPENMP)
-#pragma omp parallel for schedule(static) if(num_chunks_ > 1)
+#pragma omp parallel for schedule(static) if (num_chunks_ > 1)
 #endif
   for (uint32_t chunk = 0; chunk < num_chunks_; ++chunk) {
     const std::vector<uint32_t> extended =
         slot_per_chunk[chunk] >= 0
-            ? BuildExtendedQuery(q_fp, slot_per_chunk[chunk], dim, chunk_derived_.l)
+            ? BuildExtendedQuery(q_fp, slot_per_chunk[chunk], dim,
+                                 chunk_derived_.l)
             : std::vector<uint32_t>(chunk_derived_.l, 0);
-    query_vec[chunk] = ring_->BuildQueryVector(extended, nullspace_coeffs[chunk]);
+    query_vec[chunk] =
+        ring_->BuildQueryVector(extended, nullspace_coeffs[chunk]);
     padded[chunk] = query_vec[chunk];
-    padded[chunk].resize(std::max<size_t>(padded[chunk].size(), tdm.MaskPaddedCols()), 0);
+    padded[chunk].resize(
+        std::max<size_t>(padded[chunk].size(), tdm.MaskPaddedCols()), 0);
   }
 
   std::vector<std::vector<uint32_t>> col_masks(
       static_cast<size_t>(num_chunks_) * col_blocks,
       std::vector<uint32_t>(tdm.MaskPaddedRows(), 0));
-  const long long n_tasks = static_cast<long long>(num_chunks_ * tasks_per_chunk);
+  const long long n_tasks =
+      static_cast<long long>(num_chunks_ * tasks_per_chunk);
 #if defined(_OPENMP)
 #pragma omp parallel for schedule(dynamic, 1)
 #endif
@@ -279,19 +279,21 @@ ChunkedRingMVP::CombinedQueryPerChunk(const std::vector<uint32_t>& q_fp,
     const size_t r = static_cast<size_t>(t % tasks_per_chunk);
     const uint32_t j = static_cast<uint32_t>(r / row_blocks);
     const uint32_t i = static_cast<uint32_t>(r % row_blocks);
-    tdm.EvaluateMaskTask(padded[chunk].data(), static_cast<int64_t>(chunk), i, j,
-                         col_masks[static_cast<size_t>(chunk) * col_blocks + j].data() +
-                             static_cast<size_t>(i) * block);
+    tdm.EvaluateMaskTask(
+        padded[chunk].data(), static_cast<int64_t>(chunk), i, j,
+        col_masks[static_cast<size_t>(chunk) * col_blocks + j].data() +
+            static_cast<size_t>(i) * block);
   }
 
 #if defined(_OPENMP)
-#pragma omp parallel for schedule(static) if(num_chunks_ > 1)
+#pragma omp parallel for schedule(static) if (num_chunks_ > 1)
 #endif
   for (uint32_t chunk = 0; chunk < num_chunks_; ++chunk) {
     std::vector<uint32_t> masks(tdm.MaskPaddedRows(), 0);
     for (uint32_t j = 0; j < col_blocks; ++j) {
-      tdm.AccumulateMask(masks.data(),
-                         col_masks[static_cast<size_t>(chunk) * col_blocks + j].data());
+      tdm.AccumulateMask(
+          masks.data(),
+          col_masks[static_cast<size_t>(chunk) * col_blocks + j].data());
     }
     masks.resize(tdm.MaskRows(), 0);
     ring_->ScaleQueryBlocks(query_vec[chunk], coeffs[chunk]);
@@ -305,8 +307,8 @@ ChunkedRingMVP::CombinedQueryPerChunk(const std::vector<uint32_t>& q_fp,
   return {std::move(combined_cq), std::move(aux_by_chunk)};
 }
 
-std::vector<uint32_t> ChunkedRingMVP::Answer(
-    const emvp::SlsnQuery& combined_cq) const {
+std::vector<uint32_t>
+ChunkedRingMVP::Answer(const emvp::SlsnQuery &combined_cq) const {
   if (combined_cq.vec.size() < combined_params_.n) {
     throw std::invalid_argument(
         "ChunkedRingMVP::Answer: cq vector shorter than combined n");
@@ -314,32 +316,28 @@ std::vector<uint32_t> ChunkedRingMVP::Answer(
   return combined_->Answer(combined_payload_, combined_cq);
 }
 
-std::vector<uint32_t> ChunkedRingMVP::Decode(
-    const std::vector<uint32_t>& full_response,
-    int cluster_id,
-    const emvp::SlsnAux& aux,
-    const emvp::SecretKey& sk) const {
+std::vector<uint32_t>
+ChunkedRingMVP::Decode(const std::vector<uint32_t> &full_response,
+                       int cluster_id, const emvp::SlsnAux &aux,
+                       const emvp::SecretKey &sk) const {
   if (cluster_id < 0 || static_cast<uint32_t>(cluster_id) >= K_) {
     throw std::out_of_range("ChunkedRingMVP::Decode: cluster_id out of range");
   }
   return DecodeChunk(full_response, ClusterToChunk(cluster_id), aux, sk);
 }
 
-std::vector<uint32_t> ChunkedRingMVP::DecodeChunk(
-    const std::vector<uint32_t>& full_response,
-    uint32_t chunk_idx,
-    const emvp::SlsnAux& aux,
-    const emvp::SecretKey& sk) const {
+std::vector<uint32_t>
+ChunkedRingMVP::DecodeChunk(const std::vector<uint32_t> &full_response,
+                            uint32_t chunk_idx, const emvp::SlsnAux &aux,
+                            const emvp::SecretKey &sk) const {
   if (chunk_idx >= num_chunks_) {
     throw std::out_of_range("ChunkedRingMVP::DecodeChunk: chunk out of range");
   }
   const size_t per_chunk_resp =
       static_cast<size_t>(chunk_params_.s) * chunk_params_.m;
-  const size_t expected_len =
-      static_cast<size_t>(num_chunks_) * per_chunk_resp;
+  const size_t expected_len = static_cast<size_t>(num_chunks_) * per_chunk_resp;
   if (full_response.size() < expected_len) {
-    throw std::invalid_argument(
-        "ChunkedRingMVP::Decode: response too short");
+    throw std::invalid_argument("ChunkedRingMVP::Decode: response too short");
   }
   const auto begin = full_response.begin() +
                      static_cast<ptrdiff_t>(chunk_idx * per_chunk_resp);
@@ -347,4 +345,4 @@ std::vector<uint32_t> ChunkedRingMVP::DecodeChunk(
   return ring_->Decode(sk, slice, aux);
 }
 
-}
+} // namespace IMPRESS
