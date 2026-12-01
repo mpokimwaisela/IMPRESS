@@ -12,11 +12,10 @@ from typing import Optional
 
 import faiss
 import numpy as np
-import torch
-from FlagEmbedding import FlagModel
 from tqdm.auto import tqdm
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lib.core import fetch_zenodo  # noqa: E402
 from lib.ivf import bin_ready, read_bin, write_bin  # noqa: E402
 
 MODEL = "BAAI/bge-small-en-v1.5"
@@ -120,6 +119,8 @@ def build_beir_arrays(corpus: dict, queries: dict, qrels: dict) -> tuple[list[st
 
 
 def load_flag_model(device: str) -> FlagModel:
+    from FlagEmbedding import FlagModel
+
     return FlagModel(
         MODEL,
         query_instruction_for_retrieval=QUERY_INSTRUCTION,
@@ -178,6 +179,8 @@ def encode_to_fbin(
 
 
 def embed(force: bool = False) -> None:
+    import torch
+
     random.seed(SEED)
     np.random.seed(SEED)
     torch.manual_seed(SEED)
@@ -271,6 +274,8 @@ def msmarco_v21_queries(split: str) -> tuple[list[str], list[str]]:
 
 
 def embed_tune_queries(out_dir: Path, n: int = TUNE_QUERIES) -> None:
+    import torch
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     batch_size = 512 if device == "cuda" else 64
     model = load_flag_model(device)
@@ -309,9 +314,10 @@ def main() -> None:
     parser.add_argument(
         "mode",
         nargs="?",
-        choices=["embed", "all", "tune"],
+        choices=["fetch", "embed", "all", "tune"],
         default="all",
-        help="embed (= all): encode corpus, queries and qrels; tune: embed training queries",
+        help="fetch: the prepared embeddings from Zenodo; embed (= all): encode corpus, queries and qrels; "
+        "tune: embed training queries",
     )
 
     parser.add_argument(
@@ -326,6 +332,9 @@ def main() -> None:
 
     args = parser.parse_args()
 
+    if args.mode == "fetch":
+        fetch_zenodo("impress-msmarco.tar")
+        return
     if args.mode == "tune":
         embed_tune_queries(args.out_dir, args.tune_queries)
         return

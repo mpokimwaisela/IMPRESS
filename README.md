@@ -20,50 +20,43 @@ please coordinate time slots among reviewers. Once logged in, go to
 
 ## Setup
 
-Requirements: Ubuntu 22.04 (GCC 11.4, CMake 3.22) and UPMEM DPU SDK 2025.1.0.
+Requirements: Ubuntu 22.04 and the UPMEM DPU SDK 2025.1.0.
 
 ### 1. Install prerequisites
 
 ```sh
 sudo apt update
-sudo apt install build-essential cmake git python3 python3-pip python3-venv \
-     numactl rsync patch libopenblas-dev libblas-dev liblapack-dev libssl-dev \
-     fflas-ffpack libgivaro-dev
+sudo apt install build-essential cmake pkg-config git python3-venv numactl rsync patch \
+     libopenblas-dev libblas-dev liblapack-dev libssl-dev fflas-ffpack
 ```
 
-Install the UPMEM DPU SDK 2025.1.0 and check it with
-`dpu-upmem-dpurte-clang --version`.
-
-### 2. Create the Python environment
+### 2. Clone and set up Python
 
 ```sh
 git clone https://github.com/mpokimwaisela/IMPRESS.git
 cd IMPRESS
 python3 -m venv .venv
 . .venv/bin/activate
-pip install numpy scipy pandas matplotlib faiss-cpu scikit-learn tqdm requests \
-            torch sentence-transformers transformers datasets ir_datasets
+pip install numpy matplotlib faiss-cpu tqdm
 ```
 
 ### 3. Build
 
 ```sh
-make submodules
 make
 make compass
+scripts/driver.py test
 ```
 
 ### 4. Prepare datasets
 
-TripClick requires the benchmark TSV files from the TripClick authors in
-`datasets/tripclick/benchmark_tsv/`.
+The datasets come from [Zenodo](https://zenodo.org/records/24716537), DEEP1B from Yandex.
 
 ```sh
-python scripts/datasets/deep1b.py all --subsets 1M,10M,20M,50M,100M
-python scripts/datasets/msmarco.py all && python scripts/datasets/msmarco.py tune --out-dir datasets/ms_marco
-python scripts/datasets/tripclick.py all && python scripts/datasets/tripclick.py tune
+python scripts/datasets/msmarco.py fetch
+python scripts/datasets/tripclick.py fetch
+python scripts/datasets/deep1b.py fetch
 scripts/driver.py paper indexes
-scripts/driver.py test
 ```
 
 ## Running the Experiments
@@ -74,12 +67,14 @@ Run the groups one at a time on an otherwise idle machine; each takes hours:
 scripts/driver.py paper impress     # IMPreSS on PIM and CPU
 scripts/driver.py paper baselines   # Compass and HE-cluster
 scripts/driver.py paper setup       # setup cost
-scripts/driver.py plot all          # figures and tables into results/
+scripts/driver.py plot all          # figures and tables into results/figures/
 ```
 
 ## Output
 
-| Output | Content |
+In `results/figures/`:
+
+| File | Content |
 |---|---|
 | `figure2.pdf` | EMVP on the CPU: time breakdown and roofline |
 | `figure7.pdf` | End-to-end latency, PIM vs CPU, DEEP1B 1M–100M |
@@ -93,4 +88,4 @@ scripts/driver.py plot all          # figures and tables into results/
 
 ## Note
 
-Our server has two Xeon Silver 4216 CPUs and 512 DPUs.
+We ran our experiments on the server which has two Xeon Silver 4216 CPUs and 512 DPUs and used only 508 which were operational.

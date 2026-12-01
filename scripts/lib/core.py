@@ -9,10 +9,13 @@ import json
 import os
 import platform
 import shlex
+import shutil
 import socket
 import struct
 import subprocess
 import sys
+import tarfile
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
@@ -21,6 +24,7 @@ DATASETS = Path(os.environ.get("IMPRESS_DATASETS", ROOT / "datasets"))
 RESULTS = ROOT / "results"
 DATA = RESULTS / "data"
 PLOTS = RESULTS / "figures"
+ZENODO = "24716537"
 
 
 class CommandError(RuntimeError):
@@ -211,7 +215,15 @@ def write_csv(path, rows, fields=None, digits=None):
             )
 
 
-DEFAULT_SEARCH = ["deep1b-1M", "deep1b-5M", "deep1b-10M", "deep1b-20M", "deep1b-50M", "ms_marco", "tripclick"]
+DEFAULT_SEARCH = [
+    "deep1b-1M",
+    "deep1b-10M",
+    "deep1b-20M",
+    "deep1b-50M",
+    "deep1b-100M",
+    "ms_marco",
+    "tripclick",
+]
 
 DEEP1B_DEFAULT_QUERIES = 1000
 
@@ -287,3 +299,40 @@ class Dataset:
             return None
         with open(self.queries, "rb") as f:
             return struct.unpack("<i", f.read(4))[0]
+
+
+def download_file(url, out_path, force=False):
+    from tqdm.auto import tqdm
+
+    if out_path.exists() and not force:
+        print(f"Cached: {out_path}")
+        return
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
+    print(f"Downloading {url} -> {out_path}")
+    with urllib.request.urlopen(url) as resp, tmp_path.open("wb") as f:
+        total = int(resp.headers.get("Content-Length", "0") or 0)
+        progress = tqdm(total=total or None, unit="B", unit_scale=True, desc=out_path.name)
+        while chunk := resp.read(1 << 24):
+            f.write(chunk)
+            progress.update(len(chunk))
+        progress.close()
+    tmp_path.replace(out_path)
+
+
+def fetch_zenodo(archive):
+    if not ZENODO:
+        raise SystemExit("the Zenodo record id (core.ZENODO) is not set yet")
+    tmp = ROOT / "datasets" / ".zenodo"
+    url = f"https://zenodo.org/records/{ZENODO}/files/{{}}?download=1"
+    download_file(url.format("SHA256SUMS"), tmp / "SHA256SUMS", force=True)
+    sums = dict(line.split()[::-1] for line in (tmp / "SHA256SUMS").read_text().splitlines() if line)
+    path = tmp / archive
+    if not (path.is_file() and sha256(path) == sums[archive]):
+        download_file(url.format(archive), path, force=True)
+    if sha256(path) != sums[archive]:
+        raise SystemExit(f"checksum mismatch for {archive}")
+    with tarfile.open(path) as tar:
+        tar.extractall(ROOT, filter="data")
+    shutil.rmtree(tmp)
+    print(f"extracted {archive}", flush=True)

@@ -137,11 +137,16 @@ int main(void) {
                     const uint32_t row_addr = block_A_base + row * n_size_pad * sizeof(T);
                     mram_read((__mram_ptr void const *)(row_addr + read_col * sizeof(T)), cache_A, BLOCK_SIZE);
 
+                    // This is the most critical part of the code,
+                    // where we perform the dot product of a row of A and the vector B.
+                    // It's cost comes mainly from using the  64-bit accumulator 
+                    // which is needed to avoid overflow when multiplying two 32-bit numbers.
+                    // The modulus operation is also costly as we use % which is not natively supported on the DPU.
                     uint64_t acc = acc_tile[r];
                     uint32_t run = 0u;
                     for (uint32_t k = 0; k < chunk_elems; k++) {
                         const uint32_t idx = cache_offset + k;
-                        acc += (uint64_t)cache_A[idx] * (uint64_t)cache_B[idx];
+                        acc += (uint64_t)cache_A[idx] * cache_B[idx];
                         if (++run >= reduce_every) {
                             acc = acc % modulus;
                             run = 0u;

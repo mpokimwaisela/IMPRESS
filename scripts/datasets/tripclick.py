@@ -12,11 +12,10 @@ from typing import Iterator, Optional
 
 import faiss
 import numpy as np
-import torch
 from tqdm.auto import tqdm
-from transformers import AutoModel, AutoTokenizer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lib.core import fetch_zenodo  # noqa: E402
 from lib.ivf import bin_ready, read_bin, write_bin  # noqa: E402
 
 DOC_MODEL = "ncbi/MedCPT-Article-Encoder"
@@ -53,6 +52,8 @@ SEED = 12345
 
 
 def require_torch_gpu() -> str:
+    import torch
+
     if not torch.cuda.is_available():
         print("CUDA not available: embedding on the CPU")
         return "cpu"
@@ -278,6 +279,8 @@ def build_tripclick_qrels(
 
 
 def load_encoder(model_name: str, device: str) -> tuple[AutoTokenizer, AutoModel]:
+    from transformers import AutoModel, AutoTokenizer
+
     print(f"Loading encoder: {model_name}")
     print(f"Embedding device: {device}")
 
@@ -287,19 +290,18 @@ def load_encoder(model_name: str, device: str) -> tuple[AutoTokenizer, AutoModel
     return tokenizer, model
 
 
-@torch.no_grad()
 def encode_batch_cls(
     tokenizer: AutoTokenizer, model: AutoModel, items: list, *, max_length: int, device: str, normalize: bool
 ) -> np.ndarray:
+    import torch
+
     enc = tokenizer(items, truncation=True, padding=True, max_length=max_length, return_tensors="pt").to(
         device
     )
-
-    emb = model(**enc).last_hidden_state[:, 0]
-
-    if normalize:
-        emb = torch.nn.functional.normalize(emb, dim=1)
-
+    with torch.no_grad():
+        emb = model(**enc).last_hidden_state[:, 0]
+        if normalize:
+            emb = torch.nn.functional.normalize(emb, dim=1)
     return emb.float().cpu().numpy()
 
 
@@ -365,6 +367,8 @@ def encode_tsv_to_fbin(
 
 
 def embed(force: bool = False) -> None:
+    import torch
+
     random.seed(SEED)
     np.random.seed(SEED)
     torch.manual_seed(SEED)
@@ -483,9 +487,10 @@ def main() -> None:
     parser.add_argument(
         "mode",
         nargs="?",
-        choices=["embed", "all", "tune"],
+        choices=["fetch", "embed", "all", "tune"],
         default="all",
-        help="embed (= all): corpus + head.test queries/qrels; tune: head.val queries",
+        help="fetch: the prepared embeddings from Zenodo; embed (= all): corpus + head.test queries/qrels; "
+        "tune: head.val queries",
     )
     parser.add_argument("--out-dir", type=Path, default=OUT_DIR)
     parser.add_argument(
@@ -497,7 +502,9 @@ def main() -> None:
     args = parser.parse_args()
     configure(args.out_dir, args.tsv_root)
 
-    if args.mode == "tune":
+    if args.mode == "fetch":
+        fetch_zenodo("impress-tripclick.tar")
+    elif args.mode == "tune":
         embed_tune_queries(force=args.force_embed)
     else:
         embed(force=args.force_embed)

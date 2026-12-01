@@ -12,15 +12,11 @@ COMPASS_DIR := third_party/compass
 COMPASS_UPSTREAM := $(COMPASS_DIR)/upstream
 COMPASS_TARGETS := compass_init test_compass_ring test_compass_accuracy kmeans_cluster test_cluster_search
 
-.PHONY: all compass submodules clean
+.PHONY: all compass clean
 
 all:
 	$(CMAKE) -S $(SRC_DIR) -B $(BUILD_DIR) $(CMAKE_ARGS) -DCMAKE_BUILD_TYPE=Release
 	$(CMAKE) --build $(BUILD_DIR) -j $(JOBS)
-
-submodules:
-	git -c url."https://github.com/".insteadOf="git@github.com:" \
-	  submodule update --init --recursive $(COMPASS_UPSTREAM)
 
 compass: $(COMPASS_UPSTREAM)/CMakeLists.txt
 	mkdir -p $(BUILD_DIR)/compass/src
@@ -33,7 +29,8 @@ compass: $(COMPASS_UPSTREAM)/CMakeLists.txt
 	$(CMAKE) --build $(BUILD_DIR)/compass/build --target $(COMPASS_TARGETS) -j $(JOBS)
 
 $(COMPASS_UPSTREAM)/CMakeLists.txt:
-	$(MAKE) submodules
+	git -c url."https://github.com/".insteadOf="git@github.com:" \
+	  submodule update --init --recursive $(COMPASS_UPSTREAM)
 
 clean:
 	rm -rf $(BUILD_DIR)

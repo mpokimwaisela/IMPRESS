@@ -209,7 +209,8 @@ def run_paper(args):
             "setup": setup_steps,
             "impress": lambda: impress_steps(args.with_quality),
         }[g]()
-    check_machine()
+    if args.group != "indexes":
+        check_machine()
     if "impress" in groups:
         core.ensure(["client", "server"])
     driver = core.ROOT / "scripts" / "driver.py"

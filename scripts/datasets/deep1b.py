@@ -16,10 +16,11 @@ import numpy as np
 from tqdm.auto import tqdm
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lib.core import download_file, fetch_zenodo  # noqa: E402
 from lib.ivf import bin_ready, read_bin, write_bin  # noqa: E402
 
 DATA_ROOT = Path("datasets")
-DEFAULT_SUBSETS = "1M,5M,10M,20M,50M"
+DEFAULT_SUBSETS = "1M,10M,20M,50M,100M"
 
 BASE_URL = "https://storage.yandexcloud.net/yandex-research/ann-datasets/DEEP/base.1B.fbin"
 QUERY_URL = "https://storage.yandexcloud.net/yandex-research/ann-datasets/DEEP/query.public.10K.fbin"
@@ -101,29 +102,6 @@ def get_remote_header(url: str) -> tuple[int, int]:
     return struct.unpack("<II", header)
 
 
-def download_file(url: str, out_path: Path, force: bool = False) -> None:
-    if out_path.exists() and not force:
-        print(f"Cached: {out_path}")
-        return
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
-
-    print(f"Downloading {url} -> {out_path}")
-    with urlopen(url) as resp, tmp_path.open("wb") as f:
-        total = int(resp.headers.get("Content-Length", "0") or 0)
-        progress = tqdm(total=total if total > 0 else None, unit="B", unit_scale=True, desc=out_path.name)
-        while True:
-            chunk = resp.read(DOWNLOAD_CHUNK_BYTES)
-            if not chunk:
-                break
-            f.write(chunk)
-            progress.update(len(chunk))
-        progress.close()
-
-    tmp_path.replace(out_path)
-
-
 def download_first_n_from_fbin(url: str, out_path: Path, n: int, d: int, force: bool = False) -> None:
     if bin_ready(out_path, n, d) and not force:
         print(f"Cached: {out_path}")
@@ -175,7 +153,7 @@ def exact_qrels_l2(
     expected_n: int,
     force: bool = False,
 ) -> None:
-    if bin_ready(out_ibin, NQ_EXPECTED, k) and not force:
+    if bin_ready(out_ibin, cols=k) and not force:
         print(f"Cached: {out_ibin}")
         return
 
@@ -259,7 +237,7 @@ def run_subset(n_subset: int, args: argparse.Namespace) -> None:
     print(f"Subset: {subset_label(n_subset)} ({n_subset:,} vectors)  ->  {out_dir}")
     print("=" * 86)
 
-    if args.mode in {"download", "all"}:
+    if args.mode in {"download", "fetch", "all"}:
         download_first_n_from_fbin(BASE_URL, corpus_fbin, n=n_subset, d=DIM, force=args.force_download)
         download_file(QUERY_URL, queries_fbin, force=args.force_download)
 
@@ -289,15 +267,16 @@ def main() -> None:
     parser.add_argument(
         "mode",
         nargs="?",
-        choices=["download", "qrels", "all"],
+        choices=["download", "qrels", "fetch", "all"],
         default="all",
-        help="download: corpus/query files; qrels: exact top-k neighbors; all: both",
+        help="download: corpus/query files; qrels: exact top-k neighbors; all: both; "
+        "fetch: download, with the neighbors from Zenodo",
     )
     parser.add_argument(
         "--subsets",
         type=str,
         default=DEFAULT_SUBSETS,
-        help=f"Comma-separated subset sizes (e.g. '1M,5M,10M,20M,50M'). Default: {DEFAULT_SUBSETS}",
+        help=f"Comma-separated subset sizes (e.g. '1M,10M,100M'). Default: {DEFAULT_SUBSETS}",
     )
     parser.add_argument("--force-download", action="store_true")
     parser.add_argument("--force-qrels", action="store_true")
@@ -314,6 +293,9 @@ def main() -> None:
     subsets = parse_subsets(args.subsets)
     if not subsets:
         raise ValueError(f"No subsets parsed from --subsets={args.subsets!r}")
+
+    if args.mode == "fetch":
+        fetch_zenodo("impress-deep1b-truth.tar")
 
     print(f"Subsets: {', '.join(subset_label(n) for n in subsets)}")
 
