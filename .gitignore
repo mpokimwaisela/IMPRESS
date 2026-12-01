@@ -5,3 +5,4 @@ results/*
 !results/figures/
 
 __pycache__/
+pyproject.toml
